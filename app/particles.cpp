@@ -36,10 +36,10 @@ void Particles::update(double dt) {
         w.pos += w.vel * dt;
         w.angle += float(w.spin * dt);
         if (altitudeOf(w.pos) < 0) { w.vel = {}; w.spin = 0; w.age += float(dt * 6); }
-        if (w.smoke > 0 && air > 0.01) for (int n = int(dt * 60 * w.smoke * std::max(0.0, 1 - w.age / 9.0) + rng_.uniform()); n > 0; --n) {
+        if (w.smoke > 0 && air > 0.01) for (int n = int(dt * clamp(length(w.vel) / (w.size * 1.3 + 0.2), 60, 260) * w.smoke * std::max(0.0, 1 - w.age / 9.0) + rng_.uniform()); n > 0; --n) {
             Particle p;
             p.pos = w.pos - w.vel * (dt * rng_.uniform()); p.vel = w.vel * 0.12 + rng_.direction() * 1.2;
-            p.life = random(2.5, 6); p.size0 = w.size * 0.7f; p.size1 = w.size * 3.6f; p.swirl = 1.5f;
+            p.life = random(1.6, 4.5); p.size0 = w.size * float(random(0.6, 1.1)); p.size1 = w.size * 3.6f; p.swirl = 1.5f;
             p.alpha = 0.55f; p.heat = w.age < 3.5 ? 0.95f : 0.0f; p.cool = 0.5f; p.shade = 0.16f; p.clean = 0.5f; p.seed = random(0, 1); p.drag = 1.2f;
             add(p);
         }

@@ -96,7 +96,7 @@ void Hud::vehicle(const Body& b, float x, float y, float h) {
 }
 
 void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director, double warp, bool paused, double) {
-    const float w = float(GetScreenWidth()), h = float(GetScreenHeight());
+    const float w = float(width), h = float(height);
     u_ = h / 1080.0f;
     const float u = u_, pad = 48 * u;
     const double t = sim.time();
@@ -202,7 +202,7 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
 }
 
 void Hud::drawMenu(const std::vector<Scenario>& list, int selected) {
-    const float w = float(GetScreenWidth()), h = float(GetScreenHeight());
+    const float w = float(width), h = float(height);
     u_ = h / 1080.0f;
     const float u = u_;
     DrawRectangle(0, 0, int(w), int(h), Color{4, 8, 14, 150});
@@ -224,12 +224,12 @@ void Hud::drawMenu(const std::vector<Scenario>& list, int selected) {
 }
 
 void Hud::note(const std::string& s) {
-    u_ = float(GetScreenHeight()) / 1080.0f;
-    text(s, float(GetScreenWidth()) / 2, float(GetScreenHeight()) * 0.80f, 30, kText, true, 0.5f);
+    u_ = float(height) / 1080.0f;
+    text(s, float(width) / 2, float(height) * 0.80f, 30, kText, true, 0.5f);
 }
 
 void Hud::drawHelp() {
-    const float w = float(GetScreenWidth()), h = float(GetScreenHeight());
+    const float w = float(width), h = float(height);
     u_ = h / 1080.0f;
     const float u = u_;
     const char* rows[][2] = {

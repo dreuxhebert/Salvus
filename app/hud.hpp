@@ -12,6 +12,7 @@ public:
     void drawMenu(const std::vector<Scenario>& list, int selected);
     void drawHelp();
     void note(const std::string& s);   // a short message in the middle of the screen
+    int width = 1280, height = 720;    // of the picture it is drawn on
     static Texture2D makeLettering(const Font& font);
     const Font& bold() const { return bold_; }
 

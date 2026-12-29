@@ -234,14 +234,18 @@ public:
         Frame f;
         scene_.build(sim_, blend, director_.view(), f);
         if (slice == 0) BeginDrawing();
-        const double w = GetRenderWidth(), h = GetRenderHeight();
+        const double w = canvas_.id ? canvas_.texture.width : GetRenderWidth(), h = canvas_.id ? canvas_.texture.height : GetRenderHeight();
         renderer_.bars = bars_ ? std::max(0.0, 0.5 - w / h / 2.39 / 2) : 0;
         renderer_.draw(f, int(w), int(h), slice, slices);
         if (slice < slices - 1) return;
+        hud_.width = canvas_.id ? int(w) : GetScreenWidth();
+        hud_.height = canvas_.id ? int(h) : GetScreenHeight();
+        if (canvas_.id) BeginTextureMode(canvas_);
         if (opt_.hud && !menu_) hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
         if (menu_) hud_.drawMenu(scenarios(), choice_);
         if (help_) hud_.drawHelp();
         if (GetTime() < noteUntil_) hud_.note(note_);
+        if (canvas_.id) EndTextureMode();
     }
     void say(const std::string& s) { note_ = s; noteUntil_ = GetTime() + 2; }
 
@@ -273,6 +277,9 @@ public:
 
     void record() {
         std::filesystem::create_directories(opt_.record);
+        // Drawn off screen, so a recording can be larger than the monitor
+        canvas_ = LoadRenderTexture(opt_.width ? opt_.width : 1280, opt_.height ? opt_.height : 720);
+        renderer_.output = canvas_.id;
         const double dt = 1 / opt_.fps;
         while (sim_.time() < opt_.from && !sim_.outcome().finished) advance(Sim::kStep);
         const int frames = std::max(1, int(std::lround(opt_.seconds * opt_.fps)));
@@ -288,13 +295,16 @@ public:
                 render(i || k ? part : 0.02, k, n);
             }
             EndDrawing();
-            Image img = LoadImageFromScreen();
+            Image img = LoadImageFromTexture(canvas_.texture);
+            ImageFlipVertical(&img);
+            ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8);
             char name[32];
             std::snprintf(name, sizeof name, "frame_%05d.png", i);
             ExportImage(img, (std::filesystem::path(opt_.record) / name).string().c_str());
             UnloadImage(img);
             if (i % 60 == 0) { std::printf("frame %d of %d, T=%.1f\n", i, frames, sim_.time()); std::fflush(stdout); }
         }
+        UnloadRenderTexture(canvas_);
     }
 
     bool quit = false;
@@ -308,6 +318,7 @@ private:
     Renderer renderer_;
     Director director_;
     Hud hud_;
+    RenderTexture2D canvas_{};     // only while recording
     uint64_t seed_;
     double owed_ = 0, warp_ = 1;
     bool bars_ = false;
@@ -325,9 +336,9 @@ int main(int argc, char** argv) {
     const bool recording = !o.record.empty();
     SetTraceLogLevel(LOG_WARNING);
     unsigned flags = FLAG_VSYNC_HINT | FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI;
-    if (recording) flags = FLAG_WINDOW_UNDECORATED;
+    if (recording) flags = FLAG_WINDOW_HIDDEN;
     SetConfigFlags(flags);
-    InitWindow(o.width ? o.width : 1280, o.height ? o.height : 720, "Salvus");
+    InitWindow(o.width && !recording ? o.width : 1280, o.height && !recording ? o.height : 720, "Salvus");
     if (!IsWindowReady()) { std::puts("Could not open a window with OpenGL 3.3."); return 1; }
     SetExitKey(KEY_NULL);
     if (!recording && !o.window) ToggleBorderlessWindowed();

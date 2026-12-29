@@ -79,6 +79,7 @@ public:
     void setQuality(int q);
     int quality() const { return quality_; }
     float renderScale = 1.0f;
+    unsigned int output = 0;   // framebuffer that gets the finished picture, 0 for the window
     double bars = 0;           // cinema bars, 0..0.5 of the height each
     double exposureBias = 1;
 

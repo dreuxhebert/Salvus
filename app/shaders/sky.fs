@@ -168,7 +168,7 @@ vec3 water(vec3 dir, vec3 rel, vec3 q, vec3 up, float t, float foot, float depth
         float waveLine = sin(depth * 0.16 - uTime * 0.7 + detail(q.xz, 30.0, foot) * 7.0);
         float surf = smoothstep(0.55, 1.0, waveLine) * exp(-depth / 42.0) + smoothstep(5.0, 0.0, depth);
         surf *= smoothstep(0.30, 0.62, detail(q.xz + uTime * 0.4, 2.2, foot) * 0.6 + detail(q.xz, 0.6, foot) * 0.4);
-        surf += 0.5 * smoothstep(0.80, 0.90, detail(q.xz + vec2(uTime, 0.0), 14.0, foot) * 0.55 + detail(q.xz, 3.0, foot) * 0.45) * (1.0 - far);
+        surf += 0.5 * smoothstep(0.80, 0.90, detail(q.xz + vec2(uTime, 0.0), 14.0, foot) * 0.55 + detail(q.xz, 3.0, foot) * 0.45) * (1.0 - far) * (1.0 - smoothstep(2500.0, 7000.0, t));
         color = mix(color, vec3(0.85) * (sun * shade * 2.6 * max(dot(up, uSun), 0.12) * 1.6 + amb), clamp(surf, 0.0, 1.0));
     }
     return color;

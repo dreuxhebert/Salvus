@@ -263,7 +263,7 @@ void Renderer::use(const Lens& lens) {
 
 void Renderer::quad(Shader& s, unsigned int texture, const Target* out, int w, int h) {
     if (out) { rlEnableFramebuffer(out->fbo); rlViewport(0, 0, out->w, out->h); }
-    else if (w) { rlDisableFramebuffer(); rlViewport(0, 0, w, h); }
+    else if (w) { rlEnableFramebuffer(output); rlViewport(0, 0, w, h); }
     rlEnableShader(s.id);
     if (texture) {
         const int unit = 0;
@@ -644,9 +644,9 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     rlDisableColorBlend();
     set(fxaa_, "uTexel", Vector2{1.0f / ldr_.w, 1.0f / ldr_.h});
     if (slice == slices - 1) quad(fxaa_, graded->color, nullptr, width, height);
-    else rlDisableFramebuffer();
 
     // Hand the state back for 2D drawing
+    rlDisableFramebuffer();
     for (int unit : {int(kRays), int(kBloom), int(kDepth), int(kMirror), int(kNoise), int(kShadow), int(kShadowWide), int(kSmoke)}) bindTexture(unit, 0);
     rlViewport(0, 0, width, height);
     rlEnableColorBlend();
