@@ -165,13 +165,13 @@ void Particles::follow(const Sim& sim, double dt) {
                 }
             }
             // and a long black smear behind it that shows from far away
-            if (k.fire > 0.05 && air > 0.003) for (int i = int(dt * (40 + 110 * k.fire) + rng_.uniform()); i > 0; --i) {
+            if (k.fire > 0.05 && air > 0.003) for (int i = int(dt * (70 + 160 * k.fire) + rng_.uniform()); i > 0; --i) {
                 const double angle = rng_.range(0, 2 * kPi), back = rng_.uniform();
                 Particle p;
-                p.pos = pos + rot.rotate({k.radius * 1.2 * std::cos(angle), base + rng_.range(-3, 6) - b.cg, k.radius * 1.2 * std::sin(angle)}) - vel * (dt * back);
-                p.vel = vel * 0.45 + rng_.direction() * 7;
-                p.life = random(3, 8); p.size0 = 1.6f; p.size1 = random(9, 20);
-                p.heat = random(0.3, 0.9); p.cool = random(0.15, 0.5); p.alpha = 0.6f; p.shade = 0.05f; p.clean = 0.4f; p.seed = random(0, 1); p.drag = 0.9f; p.swirl = 3;
+                p.pos = pos + rot.rotate({k.radius * 1.2 * std::cos(angle), base + rng_.range(-3, 6) - b.cg, k.radius * 1.2 * std::sin(angle)}) - vel * (dt * back * 0.14);
+                p.vel = vel * 0.86 + rot.rotate({std::cos(angle), 0, std::sin(angle)}) * rng_.range(4, 16) + rng_.direction() * 5;
+                p.life = random(2, 6); p.size0 = 2.2f; p.size1 = random(12, 26);
+                p.heat = random(0.3, 0.9); p.cool = random(0.15, 0.5); p.alpha = 0.8f; p.shade = 0.05f; p.clean = 0.4f; p.seed = random(0, 1); p.drag = 0.9f; p.swirl = 3;
                 add(p);
             }
             // Leaking propellant: a cold white jet
@@ -182,7 +182,7 @@ void Particles::follow(const Sim& sim, double dt) {
                 for (int i = 0; i < n; ++i) {
                     Particle p;
                     p.pos = pos + rot.rotate(k.leakPoint + Vec3{0, base - b.cg, 0});
-                    p.vel = vel * (air > 0.003 ? 0.9 : 1.0) + dir * rng_.range(14, 40) * (1 + 0.6 * big) + rng_.direction() * (air > 0.003 ? 3 : 7);
+                    p.vel = vel * (air > 0.003 ? lerp(0.90, 0.96, big) : 1.0) + dir * rng_.range(14, 40) * (1 + 1.6 * big) + rng_.direction() * (air > 0.003 ? 3 : 7);
                     p.life = random(0.8, 2.4); p.size0 = 0.3f; p.size1 = float((3 + std::sqrt(k.leak) * 0.35) * (air > 0.003 ? 1 : 1.8));
                     p.alpha = float(air > 0.003 ? 0.30 + 0.25 * big : 0.09 + 0.08 * big); p.seed = random(0, 1); p.drag = float(1.5 * std::min(1.0, air * 3)); p.shade = 1.0f;
                     add(p);
