@@ -154,7 +154,7 @@ void Hud::emergency(const Sim& sim, const Emergency& e, float x, float y) {
     static const struct { Plan plan; const char* about; } ways[] = {
         {Plan::Escape, "Crew lives, ship is lost"},
         {Plan::HoldThenSplit, "Saves both, if the booster lasts"},
-        {Plan::SplitNow, "The booster may ram the ship"},
+        {Plan::SplitNow, "Too heavy to steer in thick air"},
         {Plan::CarryOn, "Only if the booster can still make it"}};
     for (const auto& w : ways) {
         const bool on = w.plan == e.choice;

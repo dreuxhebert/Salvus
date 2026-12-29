@@ -86,9 +86,8 @@ TEST_CASE("the ending names its cause and lists the turning points in order") {
     }
 }
 
-// The targets from the plan. They need the new damage and engine work as well, so they only
-// report for now. Take off may_fail once the branches are joined and tuned.
-TEST_CASE("how often each choice works" * doctest::may_fail()) {
+// The targets from the plan. Tuned with the fuse and relight numbers in damage.cpp and kThinAir.
+TEST_CASE("how often each choice works") {
     const int flights = 200;
     const Odds nothing = odds(Plan::CarryOn, flights), escape = odds(Plan::Escape, flights), hold = odds(Plan::HoldThenSplit, flights);
     CHECK(nothing.crew <= 0.05);

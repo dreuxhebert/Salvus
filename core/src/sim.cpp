@@ -474,6 +474,12 @@ void Sim::updateOutcome() {
         for (const Engine& e : m.engines) clean = clean && e.usable();
         outcome_.ship = clean ? ShipFate::Recovered : ShipFate::Damaged;
     }
+    // A capsule left circling with nothing to brake with runs out of air.
+    if (c && !c->atRest() && c->modules.size() == 1 && outcome_.crewHealth > 0 && time_ > 9000 && !c->modules[0].fed() &&
+        orbitOf(c->pos, c->vel).perigee > 110000) {
+        outcome_.crewHealth = 0;
+        emit(EventType::Note, *c, "Stranded in orbit: the air has run out");
+    }
     if (!c || outcome_.crewHealth <= 0) { outcome_.crew = CrewFate::Lost; outcome_.crewHealth = 0; }
     else if (c->atRest()) outcome_.crew = outcome_.crewHealth > 0.75 ? CrewFate::Safe : CrewFate::Injured;
     const bool crewDown = !c || c->atRest() || outcome_.crewHealth <= 0;

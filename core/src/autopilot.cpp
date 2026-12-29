@@ -371,7 +371,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             const Vec3 east = normalize(cross(planet::spinVector(), b.pos));
             // Tip over as the air thins, but never point far from where we are going
             // while the air is thick: that is what tears rockets apart.
-            const double f = clamp((alt - 400) / 40000, 0, 1);
+            const double f = clamp((alt - 400) / 34000, 0, 1);
             double pitch = 84 * kDeg * std::pow(f, 0.85);
             // With engines out there may be little thrust to spare: hold the nose high
             // enough to keep climbing until the ship can take over.

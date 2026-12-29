@@ -110,6 +110,7 @@ struct Module {
     double nextEngine = 0;                   // s of full fire left before it takes another engine
     double brokenLines = 0;                  // engines torn open and spilling both propellants into the bay
     double bayTemp = 288;                    // K, in the engine bay
+    bool smouldering = false;                // put out, but still hot and leaking: it can light again
     bool purged = false;                     // the one bottle of inert gas is spent
     double leak = 0;                         // kg/s of propellant going overboard, worked out from the holes
     Vec3 leakPoint, leakDir;                 // module frame

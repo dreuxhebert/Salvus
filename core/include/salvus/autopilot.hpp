@@ -45,7 +45,7 @@ struct Verdict {
 
 class Autopilot {
 public:
-    static constexpr double kThinAir = 4000;    // Pa, below this the stages come apart cleanly
+    static constexpr double kThinAir = 1000;    // Pa, below this the stages come apart cleanly
     static constexpr double kLaunchTime = 8.0;  // seconds of countdown
 
     void reset() { const Plan keep = plan; *this = Autopilot{}; plan = keep; }

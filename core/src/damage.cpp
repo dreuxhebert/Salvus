@@ -11,6 +11,8 @@ namespace {
 constexpr double kBendLimitFull = 300000, kBendLimitFlat = 100000;   // Pa degrees
 constexpr double kStructuralLimitShip = 60000;    // Pa of sideways air pressure, built to fall belly first
 constexpr double kStructuralLimitCapsule = 200000;
+constexpr double kRelight = 1.0 / 80;             // per second, for a well-fed fire that was put out
+constexpr double kThrownClear = 0.6;              // chance that the capsule comes out of an explosion in one piece
 constexpr double kBoiling = 100000;               // Pa a leaking tank keeps while cold liquid boils inside
 
 Tank* nearestTank(Module& m, double y, double reach) {
@@ -107,7 +109,7 @@ void Sim::updateTanks(Body& b, Module& m) {
 
 void Sim::ignite(Body& b, Module& m, double size, const std::string& what) {
     if (m.fire <= 0) {
-        m.fuse = rng_.range(25, 66);
+        m.fuse = rng_.range(22, 52);
         m.nextEngine = rng_.range(8, 20);
         emit(EventType::Damage, b, what);
     }
@@ -123,6 +125,7 @@ void Sim::updateFire(Body& b, Module& m) {
             emit(EventType::Note, b, std::string(name(m.kind)) + " fire bottle used");
         } else if (rng_.chance(0.6)) {
             m.fire = 0;
+            m.smouldering = true;
             emit(EventType::Note, b, std::string(name(m.kind)) + " fire is out");
         } else {
             const double bought = rng_.range(10, 20);
@@ -133,7 +136,7 @@ void Sim::updateFire(Body& b, Module& m) {
         }
     }
     m.bayTemp += (288 + 900 * m.fire - m.bayTemp) * kStep / 3;  // the probe takes a few seconds to warm up
-    if (m.fire <= 0) return;
+    if (m.fire <= 0 && !m.smouldering) return;
 
     double throttle = 0;
     for (const Engine& e : m.engines) throttle += e.throttle / double(m.engines.size());
@@ -141,7 +144,15 @@ void Sim::updateFire(Body& b, Module& m) {
     const double fuel = 0.35 * lines * (0.6 + 0.4 * throttle) + m.tanks[1].leak / 100;
     const double air = planet::atmosphere(planet::altitude(b.pos)).density;
     const double oxygen = air / 0.1 + std::min(0.6, m.tanks[0].leak / 500 + 0.15 * lines);
-    m.fire = approach(m.fire, std::min(fuel, 1.0) * std::min(oxygen, 1.0), 0.04 * kStep);
+    const double feed = std::min(fuel, 1.0) * std::min(oxygen, 1.0);
+    if (m.fire <= 0) {
+        // The gas from the bottle blows away while hot metal and leaking propellant stay.
+        if (!rng_.chance(feed * kRelight * kStep)) return;
+        m.smouldering = false;
+        m.fire = 0.3;
+        emit(EventType::Damage, b, std::string(name(m.kind)) + " fire is back");
+    }
+    m.fire = approach(m.fire, feed, 0.04 * kStep);
     if (m.fire <= 0) {
         emit(EventType::Note, b, std::string(name(m.kind)) + " fire burned out");
         return;
@@ -421,8 +432,9 @@ void Sim::explode(Body& b, const std::string& why) {
     const int id = b.id;
     const int cap = b.find(ModuleKind::Capsule);
     if (cap > 0) {
-        // The capsule is the strongest part. Now and then it is thrown clear in one piece.
-        if (rng_.chance(0.25)) {
+        // The capsule is the strongest part. Challenger's cabin and the 2015 cargo
+        // capsule both came out of the breakup whole.
+        if (rng_.chance(kThrownClear)) {
             Body c;
             c.id = nextId_++;
             c.modules = {b.modules[cap]};
