@@ -2,9 +2,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <string>
+#include <utility>
 #include "director.hpp"
+#include "home.hpp"
 #include "hud.hpp"
+#include "menu.hpp"
 #include "salvus/autopilot.hpp"
 #include "scene.hpp"
 
@@ -13,7 +17,7 @@ using namespace salvus;
 namespace {
 
 struct Options {
-    std::string scenario = "nominal";
+    std::string scenario;          // empty: start on the home page
     uint64_t seed = 1;
     bool window = false, hud = true;
     int width = 0, height = 0;
@@ -27,11 +31,12 @@ struct Options {
     bool bars = false;
     double yaw = 0, pitch = 0, zoom = 1;
     bool smart = true;
+    std::vector<std::pair<double, int>> presses;   // keys to press by itself: when, which
 };
 
 void usage() {
     std::puts(
-        "salvus [mission|random] [options]\n"
+        "salvus [mission|random] [options]     no mission: start on the home page\n"
         "  --seed N              repeat a flight exactly\n"
         "  --window              start in a window (F11 switches)\n"
         "  --size W H            window or recording size\n"
@@ -47,7 +52,26 @@ void usage() {
         "  --from T --seconds S  which part of the flight (mission seconds)\n"
         "  --fps N               frames per second (60)\n"
         "  --blur N              motion blur, N pictures averaged per frame (try 8)\n"
-        "  --real-time           do not skip the quiet parts");
+        "  --real-time           do not skip the quiet parts\n"
+        "  --press LIST          press keys by itself, for example 2:down,3:enter");
+}
+
+// "2:down,3.5:enter" into times and key codes
+std::vector<std::pair<double, int>> parsePresses(const std::string& list) {
+    static const std::pair<const char*, int> names[] = {{"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"enter", KEY_ENTER}, {"esc", KEY_ESCAPE}, {"space", KEY_SPACE}};
+    std::vector<std::pair<double, int>> out;
+    for (size_t i = 0; i < list.size();) {
+        const size_t end = std::min(list.find(',', i), list.size());
+        const std::string one = list.substr(i, end - i);
+        i = end + 1;
+        const size_t colon = one.find(':');
+        if (colon == std::string::npos) continue;
+        const std::string key = one.substr(colon + 1);
+        int code = key.size() == 1 ? std::toupper((unsigned char)key[0]) : 0;    // raylib uses ASCII for letters and digits
+        for (auto& [name, k] : names) if (key == name) code = k;
+        if (code) out.push_back({std::atof(one.c_str()), code});
+    }
+    return out;
 }
 
 bool parse(int argc, char** argv, Options& o) {
@@ -81,11 +105,12 @@ bool parse(int argc, char** argv, Options& o) {
             for (int k = 0; k < int(std::size(kQualities)); ++k) if (n == kQualities[k].name) o.quality = k;
         }
         else if (a == "--blur" && left) o.blur = int(clamp(num(), 1, 32));
+        else if (a == "--press" && left) o.presses = parsePresses(argv[++i]);
         else if (a == "--cinema") { o.bars = true; o.hud = false; }
         else if (a[0] != '-') o.scenario = a;
         else { usage(); return false; }
     }
-    if (o.scenario != "random" && !findScenario(o.scenario)) {
+    if (!o.scenario.empty() && o.scenario != "random" && !findScenario(o.scenario)) {
         std::printf("There is no mission called '%s'. Choose from:\n", o.scenario.c_str());
         for (const Scenario& s : scenarios()) std::printf("  %-15s %s\n", s.id.c_str(), s.summary.c_str());
         return false;
@@ -101,9 +126,13 @@ public:
         renderer_.load(o.scale, o.quality);
         scene_.daylight = o.daylight;
         bars_ = o.bars;
-        renderer_.setDecal(Hud::makeLettering(hud_.bold()));
+        home_.load();
+        logo_ = Hud::loadLogo();
+        menu_.load(logo_);
+        renderer_.setDecal(logo_);
         director_.shot = o.shot;
-        start(o.scenario == "random" ? randomScenario(seed_) : *findScenario(o.scenario));
+        if (o.scenario.empty()) goHome();
+        else start(o.scenario == "random" ? randomScenario(seed_) : *findScenario(o.scenario));
         director_.orbitBy(-o.yaw, o.pitch);
         director_.zoomBy(o.zoom);
     }
@@ -117,10 +146,60 @@ public:
         director_.reset();
         director_.shot = keep;
         owed_ = 0;
+        paused_ = false;
+        atHome_ = false;
+        menu_.close();
+    }
+    // The rocket waits on the pad behind the main menu.
+    void goHome() {
+        start(scenarios()[0]);
+        director_.shot = opt_.shot;
+        warp_ = 1;
+        atHome_ = true;
+        menu_.open(Menu::Page::Home);
     }
     void randomFlight() {
         seed_ = uint64_t(GetTime() * 1000) + seed_ * 31 + 1;
         start(randomScenario(seed_));
+    }
+
+    // The menu fades away, then the picture goes through black to whatever `next` sets up.
+    void fadeTo(std::function<void()> next) { next_ = std::move(next); leaving_ = 0; }
+    static constexpr double kMenuFade = 0.6, kBlackAt = 1.25;
+    float menuAlpha() const { return next_ ? float(1 - smoothstep(0, kMenuFade, leaving_)) : 1.0f; }
+    float blackness() const { return float(next_ ? smoothstep(kMenuFade, kBlackAt, leaving_) : 1 - smoothstep(0, 0.9, arrived_)); }
+
+    void act(const Choice& c) {
+        switch (c.what) {
+            case Choice::Nothing: break;
+            case Choice::Mission: fadeTo([this, c] { warp_ = 1; start(scenarios()[size_t(c.mission)]); }); break;
+            case Choice::Random: fadeTo([this] { warp_ = 1; randomFlight(); }); break;
+            case Choice::Restart: fadeTo([this] { start(scenario_); }); break;
+            case Choice::Home: fadeTo([this] { goHome(); }); break;
+            case Choice::Resume: menu_.close(); break;
+            case Choice::Quit: fadeTo([this] { quit = true; }); break;
+        }
+    }
+
+    // Let `dt` seconds pass, in the menus or in flight.
+    void pass(double dt) {
+        clock_ += dt;
+        if (next_) {
+            leaving_ += dt;
+            if (leaving_ >= kBlackAt) {
+                const auto next = std::exchange(next_, nullptr);
+                arrived_ = 0;
+                next();
+            }
+        } else arrived_ += dt;
+        if (atHome_) { home_.update(dt); scene_.idle(sim_, dt); }
+        else if (!paused_ && !menu_.isOpen() && !next_) advance(dt * warp());
+    }
+    // A key went down, on the keyboard or in the --press list
+    bool hit(int key) const {
+        if (IsKeyPressed(key)) return true;
+        for (const auto& [when, k] : opt_.presses) if (k == key && when > lastInput_ && when <= clock_) return true;
+        return false;
     }
 
     // How fast the quiet stretches should pass.
@@ -165,64 +244,64 @@ public:
     }
 
     void input() {
-        if (IsKeyPressed(KEY_F1)) help_ = !help_;
-        if (IsKeyPressed(KEY_M)) menu_ = !menu_;
-        if (IsKeyPressed(KEY_F11)) ToggleBorderlessWindowed();
-        if (IsKeyPressed(KEY_ESCAPE)) { if (menu_ || help_) menu_ = help_ = false; else quit = true; }
-        if (menu_) {
-            const int n = int(scenarios().size()) + 1;
-            if (IsKeyPressed(KEY_DOWN)) choice_ = (choice_ + 1) % n;
-            if (IsKeyPressed(KEY_UP)) choice_ = (choice_ + n - 1) % n;
-            if (IsKeyPressed(KEY_ENTER)) {
-                menu_ = false;
-                if (choice_ == n - 1) randomFlight(); else start(scenarios()[size_t(choice_)]);
-            }
+        readKeys();
+        lastInput_ = clock_;
+    }
+    void readKeys() {
+        if (hit(KEY_F11)) ToggleBorderlessWindowed();
+        if (next_) return;                      // on the way somewhere else
+        if (hit(KEY_L)) {
+            scene_.daylight = Daylight((int(scene_.daylight) + 1) % int(Daylight::Count));
+            say(std::string("Time of day: ") + name(scene_.daylight));
+        }
+        if (hit(KEY_G)) {
+            renderer_.setQuality((renderer_.quality() + 1) % int(std::size(kQualities)));
+            say(std::string("Quality: ") + kQualities[renderer_.quality()].name);
+        }
+        if (hit(KEY_P)) {
+            char file[64];
+            std::snprintf(file, sizeof file, "salvus-%d.png", int(GetTime() * 10));
+            TakeScreenshot(file);
+        }
+        if (menu_.isOpen()) {
+            const Vector2 d = GetMouseDelta();
+            act(menu_.update({[this](int key) { return hit(key); }, GetMousePosition(), d.x != 0 || d.y != 0, IsMouseButtonPressed(MOUSE_BUTTON_LEFT)}, hud_));
             return;
         }
-        if (IsKeyPressed(KEY_R)) start(scenario_);
-        if (IsKeyPressed(KEY_N)) randomFlight();
-        if (IsKeyPressed(KEY_SPACE)) paused_ = !paused_;
-        if (IsKeyPressed(KEY_PERIOD)) warp_ = std::min(64.0, warp_ * 2);
-        if (IsKeyPressed(KEY_COMMA)) warp_ = std::max(0.125, warp_ / 2);
-        if (IsKeyPressed(KEY_T)) smart_ = !smart_;
-        if (IsKeyPressed(KEY_H)) opt_.hud = !opt_.hud;
-        if (IsKeyPressed(KEY_TAB)) director_.toggleSubject();
-        for (int k = 0; k < 9; ++k) if (IsKeyPressed(KEY_ONE + k)) director_.shot = Shot(k);
-        if (IsKeyPressed(KEY_ZERO)) director_.shot = Shot::Flyby;
-        if (IsKeyPressed(KEY_V)) director_.shot = director_.shot == Shot::Free ? Shot::Auto : Shot::Free;
+        if (hit(KEY_F1)) help_ = !help_;
+        if (hit(KEY_ESCAPE)) { if (help_) help_ = false; else menu_.open(Menu::Page::Paused); return; }
+        if (hit(KEY_M)) { help_ = false; menu_.openMissions(); return; }
+        if (hit(KEY_R)) start(scenario_);
+        if (hit(KEY_N)) randomFlight();
+        if (hit(KEY_SPACE)) paused_ = !paused_;
+        if (hit(KEY_PERIOD)) warp_ = std::min(64.0, warp_ * 2);
+        if (hit(KEY_COMMA)) warp_ = std::max(0.125, warp_ / 2);
+        if (hit(KEY_T)) smart_ = !smart_;
+        if (hit(KEY_H)) opt_.hud = !opt_.hud;
+        if (hit(KEY_TAB)) director_.toggleSubject();
+        for (int k = 0; k < 9; ++k) if (hit(KEY_ONE + k)) director_.shot = Shot(k);
+        if (hit(KEY_ZERO)) director_.shot = Shot::Flyby;
+        if (hit(KEY_V)) director_.shot = director_.shot == Shot::Free ? Shot::Auto : Shot::Free;
         if (director_.shot == Shot::Free) {
             auto axis = [](int plus, int minus) { return double(IsKeyDown(plus)) - double(IsKeyDown(minus)); };
             const double speed = IsKeyDown(KEY_LEFT_SHIFT) ? 120 : IsKeyDown(KEY_LEFT_CONTROL) ? 4 : 25;
             director_.fly(Vec3{axis(KEY_D, KEY_A), axis(KEY_E, KEY_Q), axis(KEY_W, KEY_S)} * speed, std::min(0.05, double(GetFrameTime())));
         }
-        if (IsKeyPressed(KEY_L)) {
-            scene_.daylight = Daylight((int(scene_.daylight) + 1) % int(Daylight::Count));
-            say(std::string("Time of day: ") + name(scene_.daylight));
-        }
-        if (IsKeyPressed(KEY_G)) {
-            renderer_.setQuality((renderer_.quality() + 1) % int(std::size(kQualities)));
-            say(std::string("Quality: ") + kQualities[renderer_.quality()].name);
-        }
-        if (IsKeyPressed(KEY_C)) bars_ = !bars_;
+        if (hit(KEY_C)) bars_ = !bars_;
         if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
             const Vector2 d = GetMouseDelta();
             director_.orbitBy(d.x * 0.004, d.y * 0.004);
         }
         if (const float wheel = GetMouseWheelMove(); wheel != 0) director_.zoomBy(std::pow(0.88, wheel));
-        if (IsKeyPressed(KEY_X) || IsKeyPressed(KEY_Z)) {
+        if (hit(KEY_X) || hit(KEY_Z)) {
             Rng r(uint64_t(GetTime() * 1e6));
             Hazard h;
-            h.type = IsKeyPressed(KEY_X) ? HazardType::Meteoroid : HazardType(r.index(int(HazardType::Count)));
+            h.type = hit(KEY_X) ? HazardType::Meteoroid : HazardType(r.index(int(HazardType::Count)));
             h.severity = r.range(0.35, 1.0);
             h.target = r.chance(0.6) ? ModuleKind::Booster : ModuleKind::Ship;
             h.height = r.uniform();
             h.azimuth = r.range(0, 2 * kPi);
             sim_.inject(h);
-        }
-        if (IsKeyPressed(KEY_P)) {
-            char file[64];
-            std::snprintf(file, sizeof file, "salvus-%d.png", int(GetTime() * 10));
-            TakeScreenshot(file);
         }
     }
 
@@ -230,9 +309,16 @@ public:
     void render(double dt, int slice = 0, int slices = 1) {
         const double blend = clamp(owed_ / Sim::kStep, 0, 1);
         director_.sun = Scene::sunDirection(sim_.time(), scene_.daylight);
-        director_.update(sim_, pilot_, blend, dt, scene_.shake());
         Frame f;
-        scene_.build(sim_, blend, director_.view(), f);
+        if (atHome_) {
+            View v = home_.view();
+            if (next_) v.fov -= 7 * smoothstep(0, kBlackAt, leaving_);     // lean in on the way out
+            scene_.build(sim_, 1, v, f);
+            home_.build(f);
+        } else {
+            director_.update(sim_, pilot_, blend, menu_.isOpen() ? 0 : dt, scene_.shake());
+            scene_.build(sim_, blend, director_.view(), f);
+        }
         if (slice == 0) BeginDrawing();
         const double w = canvas_.id ? canvas_.texture.width : GetRenderWidth(), h = canvas_.id ? canvas_.texture.height : GetRenderHeight();
         renderer_.bars = bars_ ? std::max(0.0, 0.5 - w / h / 2.39 / 2) : 0;
@@ -241,10 +327,11 @@ public:
         hud_.width = canvas_.id ? int(w) : GetScreenWidth();
         hud_.height = canvas_.id ? int(h) : GetScreenHeight();
         if (canvas_.id) BeginTextureMode(canvas_);
-        if (opt_.hud && !menu_) hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
-        if (menu_) hud_.drawMenu(scenarios(), choice_);
+        if (opt_.hud && !atHome_ && !menu_.isOpen()) hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
+        menu_.draw(hud_, menuAlpha());
         if (help_) hud_.drawHelp();
         if (GetTime() < noteUntil_) hud_.note(note_);
+        if (blackness() > 0) DrawRectangle(0, 0, hud_.width, hud_.height, Fade(BLACK, blackness()));
         if (canvas_.id) EndTextureMode();
     }
     void say(const std::string& s) { note_ = s; noteUntil_ = GetTime() + 2; }
@@ -264,11 +351,11 @@ public:
         while (!WindowShouldClose() && !quit) {
             const Vector2 d = GetMouseDelta();
             still = d.x != 0 || d.y != 0 ? 0 : still + GetFrameTime();
-            if (still > 1.5 && !IsCursorHidden()) HideCursor();
-            if (still == 0 && IsCursorHidden()) ShowCursor();
+            if (still > 1.5 && !menu_.isOpen() && !IsCursorHidden()) HideCursor();
+            if ((still == 0 || menu_.isOpen()) && IsCursorHidden()) ShowCursor();
             input();
             const double dt = std::min(0.05, double(GetFrameTime()));
-            if (!paused_ && !menu_) advance(dt * warp());
+            pass(dt);
             render(dt);
             EndDrawing();
             keepUp();
@@ -281,12 +368,14 @@ public:
         canvas_ = LoadRenderTexture(opt_.width ? opt_.width : 1280, opt_.height ? opt_.height : 720);
         renderer_.output = canvas_.id;
         const double dt = 1 / opt_.fps;
-        while (sim_.time() < opt_.from && !sim_.outcome().finished) advance(Sim::kStep);
+        arrived_ = opt_.scenario.empty() ? 0 : 1;           // a mission starts straight away, without the fade
+        while (!atHome_ && sim_.time() < opt_.from && !sim_.outcome().finished) advance(Sim::kStep);
         const int frames = std::max(1, int(std::lround(opt_.seconds * opt_.fps)));
         auto run = [&](double left) {      // small slices keep smoke and warp changes smooth
-            while (left > 1e-9) { const double s = std::min(left, 1.0 / 60); advance(s * warp()); left -= s; }
+            while (left > 1e-9) { const double s = std::min(left, 1.0 / 60); pass(s); left -= s; }
         };
-        for (int i = 0; i < frames; ++i) {
+        for (int i = 0; i < frames && !quit; ++i) {
+            input();
             // Shutter open for half of each frame, like a film camera
             const int n = opt_.blur;
             for (int k = 0; k < n; ++k) {
@@ -318,14 +407,19 @@ private:
     Renderer renderer_;
     Director director_;
     Hud hud_;
+    Texture2D logo_{};
     RenderTexture2D canvas_{};     // only while recording
     uint64_t seed_;
     double owed_ = 0, warp_ = 1;
     bool bars_ = false;
     std::string note_;
     double noteUntil_ = 0, slow_ = 0, nextLook_ = 0;
-    bool smart_, paused_ = false, menu_ = false, help_ = false;
-    int choice_ = 0;
+    bool smart_, paused_ = false, help_ = false;
+    Menu menu_;
+    HomeScene home_;
+    bool atHome_ = false;
+    std::function<void()> next_;   // set while fading out
+    double leaving_ = 0, arrived_ = 0, clock_ = 0, lastInput_ = -1;
 };
 
 }  // namespace

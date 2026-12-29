@@ -19,13 +19,18 @@ cmake --build build --config Release --parallel
 
 Then run `build/bin/salvus` (`build\bin\salvus.exe` on Windows). The first build downloads raylib, so it takes a few minutes. Linux also needs `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
 
-It opens in borderless full screen. It lowers its own sharpness if your computer can't keep up. Press G to pick a graphics quality, or start with `salvus --quality low`.
+It opens in borderless full screen on the home page. **Play** flies a good day, **Mission select** has every mission, and Esc during a flight pauses it and brings up the menu. `salvus meteor-ascent` skips the home page and starts that mission.
+
+It lowers its own sharpness if your computer can't keep up. Press G to pick a graphics quality, or start with `salvus --quality low`.
+
+![The home page](docs/home.jpg)
 
 ## Controls
 
 | Key | What it does |
 | --- | --- |
-| M | Choose a mission |
+| Esc | Pause and menu |
+| M | Mission select |
 | N | Random disaster |
 | R | Restart this flight |
 | Space | Pause |
@@ -45,7 +50,6 @@ It opens in borderless full screen. It lowers its own sharpness if your computer
 | P | Save a screenshot |
 | F11 | Borderless full screen or window |
 | F1 | Help |
-| Esc | Quit |
 
 ## Recording
 
@@ -68,7 +72,7 @@ Add any of these to change the look:
 | `--blur 8` | Real motion blur: 8 pictures averaged into every frame |
 | `--cinema` | Widescreen bars and no text |
 
-`salvus --help` lists the rest.
+`--press 2:down,3:enter` presses keys at set times, so the menus can be recorded too. `salvus --help` lists the rest.
 
 ![The booster explodes](docs/explosion.jpg)
 

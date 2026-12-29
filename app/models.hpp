@@ -10,6 +10,11 @@ namespace salvus {
 enum Surface { kPlain = 0, kHull = 1, kTiles = 2, kBell = 3, kWindow = 4, kConcrete = 5, kShipHull = 6, kLamp = 7, kLettering = 8,
                kFoliage = 9, kCladding = 10, kSteelwork = 11, kColdTank = 12, kGlass = 13 };
 
+// Pieces of assets/logo.png, in texture coordinates. The menu draws from the same picture.
+struct LogoPart { float u, v, w, h, aspect; };
+constexpr LogoPart kLogo{16 / 2048.0f, 16 / 1024.0f, 2016 / 2048.0f, 347.2f / 1024.0f, 929.0f / 160};   // mark and name
+constexpr LogoPart kMark{16 / 2048.0f, 400 / 1024.0f, 560 / 2048.0f, 600 / 1024.0f, 224.0f / 240};       // the S alone
+
 struct Paint {
     Color color{255, 255, 255, 255};
     float metal = 0, rough = 0.5f;
@@ -34,8 +39,10 @@ public:
     // Hanging cable or bent pipe through points
     void pipe(const std::vector<Vec3>& points, double radius, const Paint& p, int sides = 8);
     void sagging(Vec3 a, Vec3 b, double sag, double radius, const Paint& p);
-    // One word from the decal texture, letters side by side, facing `cross(right, up)`
-    void word(Vec3 centre, Vec3 right, Vec3 up, double height, const Paint& p);
+    // The logo in black on a flat wall, facing `cross(right, up)`
+    void sign(Vec3 centre, Vec3 right, Vec3 up, double height, const LogoPart& part);
+    // The logo wrapped round a hull of this radius, `centre` being the angle it faces. `up` reads from bottom to top.
+    void hullSign(double centre, double radius, double y, double height, const LogoPart& part, bool up);
     void vertexAt(Vec3 pos, Vec3 normal, double u, double v, const Paint& p) { vertex(pos, normal, u, v, p); }
     Mesh upload();
 
@@ -56,5 +63,10 @@ struct Models {
     Mesh ball;               // unit sphere
     void load();
 };
+
+// For building other sets out of the same parts
+void railing(MeshBuilder& b, Vec3 centre, double halfX, double halfZ);
+enum class Wheels { Car, Truck, Tanker };
+void vehicle(MeshBuilder& b, Vec3 at, double yaw, Wheels kind, Color c);
 
 }  // namespace salvus
