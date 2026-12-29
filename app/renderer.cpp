@@ -13,7 +13,7 @@ namespace {
 
 constexpr double kEarth = 6371000.0;
 // Texture units that raylib leaves alone
-enum Unit { kRays = 7, kBloom = 8, kDepth = 10, kMirror = 11, kNoise = 12, kShadow = 13, kShadowWide = 14, kSmoke = 15 };
+enum Unit { kScreens = 6, kRays = 7, kBloom = 8, kKeyShadow = 9, kDepth = 10, kMirror = 11, kNoise = 12, kShadow = 13, kShadowWide = 14, kSmoke = 15 };
 constexpr int kHdr = PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
 
 Vector3 f3(Vec3 v) { return {float(v.x), float(v.y), float(v.z)}; }
@@ -49,7 +49,8 @@ Shader compile(const assets::Blob& vs, const assets::Blob& fs, bool commonVs, bo
     if (s.id == rlGetShaderIdDefault()) TraceLog(LOG_ERROR, "SALVUS: a shader did not compile");
     rlEnableShader(s.id);
     const std::pair<const char*, int> samplers[] = {{"uRays", kRays}, {"uBloom", kBloom}, {"uDepth", kDepth}, {"uMirror", kMirror},
-        {"uNoise", kNoise}, {"uShadowMap", kShadow}, {"uShadowWideMap", kShadowWide}, {"uSmokeMap", kSmoke}};
+        {"uNoise", kNoise}, {"uShadowMap", kShadow}, {"uShadowWideMap", kShadowWide}, {"uSmokeMap", kSmoke},
+        {"uScreens", kScreens}, {"uKeyMap", kKeyShadow}};
     for (const auto& [name, unit] : samplers) {
         const int loc = rlGetLocationUniform(s.id, name);
         if (loc >= 0) rlSetUniform(loc, &unit, SHADER_UNIFORM_INT, 1);
@@ -156,15 +157,20 @@ void Renderer::load(float scale, int quality) {
     up_ = compile(quad_vs, up_fs, false, false);
     final_ = compile(quad_vs, final_fs, false, false);
     fxaa_ = compile(quad_vs, fxaa_fs, false, false);
+    cabin_ = compile(cabin_vs, cabin_fs, false, true);
+    ao_ = compile(quad_vs, ao_fs, false, false);
     smokeShadow_ = LoadShaderFromMemory(nullptr, smoke_shadow_fs.text().c_str());
 
     lit_.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(lit_, "matModel");
     lit_.locs[SHADER_LOC_MAP_NORMAL] = GetShaderLocation(lit_, "uDecal");
     plume_.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(plume_, "matModel");
+    cabin_.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(cabin_, "matModel");
+    cabinMat_ = LoadMaterialDefault(); cabinMat_.shader = cabin_;
     litMat_ = LoadMaterialDefault(); litMat_.shader = lit_;
     shadowMat_ = LoadMaterialDefault(); shadowMat_.shader = shadow_;
     plumeMat_ = LoadMaterialDefault(); plumeMat_.shader = plume_;
 
+    keyMap_ = makeTarget(1024, 1024, 0, true);
     noise_ = makeNoise();
     smokeMap_ = makeTarget(512, 512, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, false);
     MeshBuilder b;
@@ -293,9 +299,45 @@ void Renderer::drawItems(const Frame& f, const Lens& lens, Shader& s, bool shado
             set(s, "uInflate", plasma ? 0.06f : 0.0f);
             const int n = std::min<int>(6, int(d.scars.size()));
             set(s, "uScarCount", n);
+            const int g = std::min<int>(4, int(d.gaps.size()));
+            set(s, "uGapCount", g);
+            if (g) SetShaderValueV(s, GetShaderLocation(s, "uGaps"), d.gaps.data(), SHADER_UNIFORM_VEC4, g);
             if (n) SetShaderValueV(s, GetShaderLocation(s, "uScars"), d.scars.data(), SHADER_UNIFORM_VEC4, n);
         }
         DrawMesh(*d.mesh, mat, place(d.pos - lens.pos, d.rot, d.scale));
+    }
+}
+
+void Renderer::drawInside(const Frame& f, const Lens& lens, bool shadow, bool glass) {
+    const Interior& in = f.inside;
+    if (!shadow) {
+        bindScene(cabin_, f, lens);
+        // Camera-relative ground axes to room axes, and on to the lamps' shadow map
+        const Vec3 x = in.rot.unrotate({1, 0, 0}), y = in.rot.unrotate({0, 1, 0}), z = in.rot.unrotate({0, 0, 1}), t = in.rot.unrotate(lens.pos - in.pos);
+        Matrix m{};
+        m.m0 = float(x.x); m.m1 = float(x.y); m.m2 = float(x.z);
+        m.m4 = float(y.x); m.m5 = float(y.y); m.m6 = float(y.z);
+        m.m8 = float(z.x); m.m9 = float(z.y); m.m10 = float(z.z);
+        m.m12 = float(t.x); m.m13 = float(t.y); m.m14 = float(t.z);
+        m.m15 = 1;
+        set(cabin_, "uToRoom", m);
+        set(cabin_, "uKeyMat", keyMatrix_);
+        set(cabin_, "uExposure", float(exposure_));
+        set(cabin_, "uAlarm", float(in.alarm));
+        set(cabin_, "uLamps", float(in.lamps));
+        set(cabin_, "uPlasma", float(in.plasma));
+        set(cabin_, "uGlass", glass ? 1.0f : 0.0f);
+        set(cabin_, "uScreenAt", in.screenAt);
+        const Vector3 light[3] = {f3(in.screenLight[0]), f3(in.screenLight[1]), f3(in.screenLight[2])};
+        SetShaderValueV(cabin_, GetShaderLocation(cabin_, "uScreenLight"), light, SHADER_UNIFORM_VEC3, 3);
+    }
+    for (const Interior::Item& d : glass ? in.glass : in.items) {
+        if (shadow && !d.castsShadow) continue;
+        if (!shadow) {
+            set(cabin_, "uGlow", d.glow);
+            set(cabin_, "uFace", d.face);
+        }
+        DrawMesh(*d.mesh, shadow ? shadowMat_ : cabinMat_, place(in.pos - lens.pos + in.rot.rotate(d.pos), in.rot * d.rot, {1, d.stretch, 1}));
     }
 }
 
@@ -307,7 +349,8 @@ void Renderer::shadowPass(const Frame& f, const Target& map, const Matrix& view,
     rlSetMatrixModelview(view);
     Lens lens;
     lens.pos = f.view.pos;
-    drawItems(f, lens, shadow_, true, false, fixedOnly);
+    if (f.inside.on && !fixedOnly) drawInside(f, lens, true, false);    // walls and crew are all that can shade the room
+    else drawItems(f, lens, shadow_, true, false, fixedOnly);
 }
 
 // Smoke shades itself: walk the puffs from the sunny side to the dark side, adding up how
@@ -445,7 +488,7 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     lens.tanHalf = std::tan(f.view.fov * kDeg / 2);
     lens.aspect = double(width) / height;
     auto finish = [&](Lens& l) {
-        l.proj = openProjection(f.view.fov * kDeg, l.aspect, 0.15);
+        l.proj = openProjection(f.view.fov * kDeg, l.aspect, f.inside.on ? 0.03 : 0.15);
         const Vector3 r = f3(l.right), u = f3(l.up), b = f3(-l.fwd);
         l.view = {r.x, r.y, r.z, 0, u.x, u.y, u.z, 0, b.x, b.y, b.z, 0, 0, 0, 0, 1};
     };
@@ -453,6 +496,13 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     Lens under = lens;
     for (Vec3* v : {&under.pos, &under.fwd, &under.right, &under.up}) v->y = -v->y;
     finish(under);
+
+    // How bright the picture will be
+    const double camAlt = length(f.view.pos + Vec3{0, kEarth, 0}) - kEarth;
+    const double sunHeight = dot(f.sun, normalize(f.view.pos + Vec3{0, kEarth, 0}));
+    const double away = length(f.firePos - f.view.pos);
+    const double fire = 1.1 * (f.fireColor.x + f.fireColor.y) / (away * away * 0.25 + 40000) * (1 - smoothstep(-0.02, 0.2, sunHeight));
+    exposure_ = exposureFor(std::max(0.0, camAlt), sunHeight, f.inside.on ? 0 : fire) * exposureBias;
 
     // Shadows, seen from the sun: a sharp map around the subject and a wide one of the base
     auto sunView = [&](const Vec3& centre, double r, Matrix& view, Matrix& proj) {
@@ -471,6 +521,15 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
             wideSun_ = f.sun;
         }
     }
+    if (f.inside.on) {         // the ceiling lamps shine from over the console down on the seats
+        const Vec3 c = f.inside.pos + f.inside.rot.rotate({0, 0.2, -0.4}) - f.view.pos, from = f.inside.rot.rotate(normalize(Vec3{0.12, 1.0, -0.55}));
+        view = MatrixLookAt(f3(c + from * 1.45), f3(c), f3(f.inside.rot.rotate({1, 0, 0})));
+        proj = MatrixOrtho(-1.75, 1.75, -1.75, 1.75, 0.15, 3.6);
+        keyMatrix_ = MatrixMultiply(view, proj);
+        shadowPass(f, keyMap_, view, proj, false);
+    }
+    bindTexture(kKeyShadow, f.inside.on ? keyMap_.depth : 0);
+    bindTexture(kScreens, f.inside.on ? f.inside.screens : 0);
     bindTexture(kShadow, shadowMap_.depth);
     bindTexture(kShadowWide, shadowWide_.depth);
 
@@ -554,9 +613,11 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     bindScene(lit_, f, lens);
     set(lit_, "uWind", f.wind);
     drawItems(f, lens, lit_, false, false);
+    if (f.inside.on) drawInside(f, lens, false, false);
     bindScene(sky_, f, lens);
     set(sky_, "uPixel", float(2 * lens.tanHalf / solid_.h));
     set(sky_, "uScreen", Vector2{float(solid_.w), float(solid_.h)});
+    set(sky_, "uClear", f.inside.on ? float(std::log2(1.0 + 4.0) / 26.575425) : 0.0f);
     set(sky_, "uMirrorOn", mirror ? 1.0f : 0.0f);
     glDepthFunc(GL_LEQUAL);
     quad(sky_, 0, nullptr, 0, 0);
@@ -571,8 +632,17 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     Target open = solid_;
     open.fbo = openFbo_;
 
+    if (f.inside.on) {         // darker corners in the cabin
+        rlDisableDepthTest();
+        rlEnableColorBlend();
+        rlSetBlendFactors(GL_ZERO, GL_SRC_COLOR, GL_FUNC_ADD);
+        rlSetBlendMode(RL_BLEND_CUSTOM);
+        set(ao_, "uTan", Vector2{float(lens.tanHalf * lens.aspect), float(lens.tanHalf)});
+        quad(ao_, 0, &open, 0, 0);
+        rlDisableColorBlend();
+    }
+
     // Clouds
-    const double camAlt = length(f.view.pos + Vec3{0, kEarth, 0}) - kEarth;
     if (camAlt < 34000) {
         rlDisableDepthTest();
         bindScene(clouds_, f, lens);
@@ -590,6 +660,11 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     drawPuffs(f, lens, true);
     use(lens);
     drawPlumes(f, lens, true);
+    if (f.inside.on) {         // visors and window panes, in front of everything else
+        rlDrawRenderBatchActive();
+        use(lens);
+        drawInside(f, lens, false, true);
+    }
     stopBlend();
     rlDisableDepthTest();
 
@@ -621,10 +696,7 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     rlDisableColorBlend();
 
     // Film
-    const double sunHeight = dot(f.sun, normalize(f.view.pos + Vec3{0, kEarth, 0}));
-    const double away = length(f.firePos - f.view.pos);
-    const double fire = 1.1 * (f.fireColor.x + f.fireColor.y) / (away * away * 0.25 + 40000) * (1 - smoothstep(-0.02, 0.2, sunHeight));
-    set(final_, "uExposure", float(exposureFor(std::max(0.0, camAlt), sunHeight, fire) * exposureBias));
+    set(final_, "uExposure", float(exposure_));
     set(final_, "uTime", float(std::fmod(f.time, 100.0)));
     set(final_, "uFlash", float(f.flash));
     set(final_, "uRayPower", float(rayPower * 0.55));
@@ -647,7 +719,7 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
 
     // Hand the state back for 2D drawing
     rlDisableFramebuffer();
-    for (int unit : {int(kRays), int(kBloom), int(kDepth), int(kMirror), int(kNoise), int(kShadow), int(kShadowWide), int(kSmoke)}) bindTexture(unit, 0);
+    for (int unit : {int(kRays), int(kBloom), int(kDepth), int(kMirror), int(kNoise), int(kShadow), int(kShadowWide), int(kSmoke), int(kScreens), int(kKeyShadow)}) bindTexture(unit, 0);
     rlViewport(0, 0, width, height);
     rlEnableColorBlend();
     rlSetBlendMode(RL_BLEND_ALPHA);

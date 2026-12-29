@@ -59,7 +59,7 @@ if(SALVUS_BUILD_APP)
         COMMAND ${CMAKE_COMMAND} -DOUT=${generated} "-DFILES=${asset_list}" -P ${CMAKE_SOURCE_DIR}/app/embed.cmake
         DEPENDS ${assets} app/embed.cmake VERBATIM)
     add_executable(salvus
-        app/main.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp ${generated})
+        app/main.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp ${generated})
     target_include_directories(salvus PRIVATE app)
     target_include_directories(salvus SYSTEM PRIVATE ${raylib_SOURCE_DIR}/src)  # for the OpenGL loader inside raylib
     target_link_libraries(salvus PRIVATE salvus_core raylib)

@@ -37,21 +37,38 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 | , and . | Slow down, speed up time |
 | F, or the button at the top right | Fast forward. Offered in slow moments, such as the parachute descent, and turns itself off when something happens |
 | T | Skip the quiet parts automatically |
-| 1 to 6 | Camera: auto, tracking, chase, onboard, pad, wide |
-| 7 8 9 0 | Camera: lagoon, engines, tower, fly-by |
+| 1 | Third person: drag to move all round the rocket, wheel to zoom, right drag to look higher or lower along it |
+| 2 | Down the body: from the nose, over the heat shield tiles. Missing tiles show here |
+| 3 | Up the body: from the bottom, along the whole rocket |
+| 4 | Engines: on a fin, looking at the bells |
+| 5 | Stage joint: inside, where the stages come apart |
+| 6 | Flap and heat shield |
+| 7, 8 | On the ground: long lens, launch pad |
+| 9 | Cabin: inside with the crew. Press 9 again to move to the next of seven seats and corners |
+| 0 | Automatic: cuts between shots by itself. Drag or zoom to take over |
 | V | Free camera: WASD to move, Q and E for down and up, Shift for fast, Ctrl for slow, drag to look |
-| Mouse drag, wheel | Move the chase camera, zoom |
+| Mouse drag, wheel | Work in every view: a fixed camera turns on its mount and zooms. Press its key again to put it back |
 | B, - and = | Sound on or off, quieter, louder |
 | L | Time of day: morning, day, sunset, twilight |
 | G | Graphics quality: low, medium, high, ultra |
 | C | Widescreen cinema bars |
-| Tab | Switch between ship and capsule |
+| Tab | Follow the ship or the capsule |
 | X | Throw a meteoroid at it |
 | Z | Break something at random |
 | H | Hide all text, for recording |
 | P | Save a screenshot |
 | F11 | Borderless full screen or window |
 | F1 | Help |
+
+Cameras 2 to 6 are bolted to the rocket. They stay with the part they sit on, so after the stages come apart camera 3 falls back to the sea with the booster. When that part is destroyed the picture breaks up and the view moves to the next part that has one. Once only the capsule is left, 3 and 5 look up at the parachutes.
+
+## In the cabin
+
+Four people sit on board: commander, pilot, engineer and specialist. They read the gauges out loud, look at whoever is talking, and reach for the control that carries out the decision: the fire bottle, the stage split, the parachutes or the escape handle. What they decide is what the autopilot really does, and every number on the three displays comes from the flight. Alarm lights, g forces, weightlessness and re-entry glow follow the flight too.
+
+![The crew during an emergency](docs/cabin.jpg)
+
+The displays say who is in charge. Today that is always the crew. `--in-charge salvus` shows what it looks like once the AI makes the decisions: the crew keeps its hands off, and Salvus speaks. It is only a preview, since the same autopilot still flies underneath. In code it is `Cabin::inCharge` in `app/cabin.hpp`. The layout follows what NASA and others have published about real capsules, with a design of its own.
 
 ## Recording
 
@@ -69,7 +86,7 @@ Add any of these to change the look:
 | Option | What it does |
 | --- | --- |
 | `--time sunset` | Light: `morning`, `day`, `sunset` or `twilight` |
-| `--camera engines` | One shot for the whole clip. `auto` cuts between shots by itself |
+| `--camera engines` | One view for the whole clip: `third-person`, `body-down`, `body-up`, `engines`, `staging`, `flap`, `tracking`, `pad` or `cabin`. Without it a recording uses `auto`, which cuts between shots by itself |
 | `--quality ultra` | Sharpest shadows, clouds and edges |
 | `--blur 8` | Real motion blur: 8 pictures averaged into every frame |
 | `--cinema` | Widescreen bars and no text |

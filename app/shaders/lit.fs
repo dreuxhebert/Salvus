@@ -8,6 +8,8 @@ in vec4 vColor;
 uniform sampler2D uDecal;
 uniform vec4 uScars[6];      // hits on this part: local position, radius
 uniform int uScarCount;
+uniform vec4 uGaps[4];       // where tiles have come off: local position, radius
+uniform int uGapCount;
 uniform float uSoot;         // 0..1
 uniform float uHeat;         // skin temperature, K
 uniform float uThrottle;     // engine glow
@@ -22,13 +24,14 @@ vec3 blackbody(float t) {    // rough glow colour, zero below about 750 K
     float x = max(0.0, (t - 750.0) / 1000.0);
     return vec3(1.0, 0.22 + 0.25 * min(x, 1.6), 0.04 + 0.12 * x * x) * x * x * 6.0;
 }
-float hexTiles(vec2 p, out vec2 id) {
+float hexTiles(vec2 p, out vec2 id, out vec2 centre) {
     vec2 s = vec2(1.0, 1.7320508);
     vec4 c = floor(vec4(p, p - vec2(0.5, 1.0)) / s.xyxy) + 0.5;
     vec4 h = vec4(p - c.xy * s, p - (c.zw + 0.5) * s);
     bool a = dot(h.xy, h.xy) < dot(h.zw, h.zw);
     vec2 q = abs(a ? h.xy : h.zw);
     id = a ? c.xy : c.zw + 7.5;
+    centre = p - (a ? h.xy : h.zw);
     return 0.5 - max(dot(q, s * 0.5), q.x);
 }
 // Bend the normal by a height field sampled around the point.
@@ -96,12 +99,25 @@ void main() {
             rough = mix(rough, 0.95, ice); coat *= 1.0 - ice;
         }
     } else if (mat == 2) {
-        vec2 id;
-        float e = hexTiles(vUv * 2.6, id);
+        vec2 id, mid;
+        float e = hexTiles(vUv * 2.6, id, mid);
         float tone = hash3(ivec3(floor(id * 2.0), 9));
         albedo = vec3(0.020, 0.021, 0.024) * (0.7 + 0.9 * tone);
         albedo = mix(albedo, vec3(0.055), smoothstep(0.035, 0.0, e) * fine * 1.4);
         rough = 0.55 + 0.2 * tone; metal = 0.0;
+        // Whole tiles are missing: bare steel with glue left on it, set back behind its neighbours
+        mid /= 2.6;
+        float r = length(vLocal.xz), bare = 0.0;
+        vec3 at = vec3(cos(mid.x / 3.0) * r, mid.y, sin(mid.x / 3.0) * r);
+        for (int i = 0; i < uGapCount; ++i)
+            bare = max(bare, step(length(at - uGaps[i].xyz), uGaps[i].w * (0.55 + 0.75 * hash3(ivec3(floor(id * 2.0), 31 + i)))));
+        if (bare > 0.0) {
+            float glue = noise3(vLocal * 9.0) * 0.6 + noise3(vLocal * 27.0) * 0.4;
+            albedo = mix(vec3(0.50, 0.49, 0.47), vec3(0.30, 0.09, 0.045), smoothstep(0.42, 0.62, glue));
+            albedo *= mix(0.12, 1.0, smoothstep(0.02, 0.09, e));      // shadow of the tiles around it
+            rough = 0.5; metal = 0.35;
+            emit += blackbody(uHeat * 1.25) * 1.6;                    // the heat gets in here first
+        }
     } else if (mat == 3) {
         float rib = abs(fract(atan(vLocal.z, vLocal.x) * 14.0) - 0.5) * 2.0;     // cooling channels
         albedo *= mix(1.0, 0.72 + 0.5 * rib, smoothstep(0.02, 0.005, pixel));

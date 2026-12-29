@@ -328,7 +328,18 @@ void Particles::burst(const Event& e) {
     }
 }
 
-void Particles::collect(Frame& f, double lag, const Mesh* panel, const Mesh* rock) const {
+void Particles::shed(const Vec3& pos, const Vec3& vel, const Vec3& out, double spread, int count) {
+    for (int i = 0; i < count; ++i) {
+        Wreck w;
+        w.tile = true;
+        w.pos = pos + reject(rng_.direction(), out) * (spread * std::sqrt(rng_.uniform())) + out * 0.15;
+        w.vel = vel + out * rng_.range(1.0, 5.0) + rng_.direction() * 1.2;
+        w.axis = rng_.direction(); w.spin = random(1, 8); w.size = rng_.chance(0.6) ? 0.21f : random(0.07, 0.17);
+        wrecks_.push_back(w);
+    }
+}
+
+void Particles::collect(Frame& f, double lag, const Mesh* panel, const Mesh* rock, const Mesh* tile) const {
     f.puffs.reserve(f.puffs.size() + list_.size());
     for (const Particle& p : list_) {
         const float k = p.age / p.life;
@@ -351,12 +362,12 @@ void Particles::collect(Frame& f, double lag, const Mesh* panel, const Mesh* roc
     }
     for (const Wreck& w : wrecks_) {
         DrawItem d;
-        d.mesh = w.rock ? rock : panel;
+        d.mesh = w.rock ? rock : w.tile ? tile : panel;
         d.pos = w.pos - w.vel * lag;
         d.rot = axisAngle(w.axis, w.angle);
-        d.scale = {w.size, w.size * 1.4, w.size};
-        d.soot = 0.8;
-        d.heat = 288 + 1100 * std::max(0.0, 1.0 - w.age / 5.0);
+        d.scale = {w.size, w.tile ? w.size : w.size * 1.4, w.size};
+        d.soot = w.tile ? 0 : 0.8;
+        d.heat = w.tile ? 288 : 288 + 1100 * std::max(0.0, 1.0 - w.age / 5.0);
         d.castsShadow = false;
         f.items.push_back(d);
     }
