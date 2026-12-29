@@ -164,6 +164,16 @@ void Particles::follow(const Sim& sim, double dt) {
                     add(p);
                 }
             }
+            // and a long black smear behind it that shows from far away
+            if (k.fire > 0.05 && air > 0.003) for (int i = int(dt * (40 + 110 * k.fire) + rng_.uniform()); i > 0; --i) {
+                const double angle = rng_.range(0, 2 * kPi), back = rng_.uniform();
+                Particle p;
+                p.pos = pos + rot.rotate({k.radius * 1.2 * std::cos(angle), base + rng_.range(-3, 6) - b.cg, k.radius * 1.2 * std::sin(angle)}) - vel * (dt * back);
+                p.vel = vel * 0.45 + rng_.direction() * 7;
+                p.life = random(3, 8); p.size0 = 1.6f; p.size1 = random(9, 20);
+                p.heat = random(0.3, 0.9); p.cool = random(0.15, 0.5); p.alpha = 0.6f; p.shade = 0.05f; p.clean = 0.4f; p.seed = random(0, 1); p.drag = 0.9f; p.swirl = 3;
+                add(p);
+            }
             // Leaking propellant: a cold white jet
             if (k.leak > 0 && k.prop > 0) {
                 const Vec3 dir = rot.rotate(k.leakDir);
