@@ -10,6 +10,9 @@ public:
     void load();
     void draw(const Sim& sim, const Autopilot& pilot, const Director& director, double warp, bool paused, double clock);
     void drawHelp();
+    // The fast forward button, top right, offered in slow moments
+    Rectangle skipButton() const;
+    void drawSkip(bool on, bool hovered);
     void note(const std::string& s);   // a short message in the middle of the screen
     int width = 1280, height = 720;    // of the picture it is drawn on
     static Texture2D loadLogo();
