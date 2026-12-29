@@ -29,11 +29,14 @@ public:
 
 private:
     struct Scar { Vector4 v; };
+    void watchShield(const Sim& sim, size_t firstEvent);
     void addBody(const Sim& sim, const Body& b, double blend, Frame& f);
 
     Models models_;
     Particles particles_;
     std::map<std::pair<int, int>, std::vector<Vector4>> scars_;  // by ModuleKind, separate body ids share a kind
+    std::vector<Vector4> gaps_;       // missing tiles on the ship
+    double shield_ = 1;               // of the ship, on the last step
     size_t seen_ = 0;
     double waited_ = 0;       // seconds spent idle: keeps clouds and water moving, and in step afterwards
     double flash_ = 0, shake_ = 0, legs_ = 0, arm_ = 0;

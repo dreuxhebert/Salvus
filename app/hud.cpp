@@ -291,7 +291,9 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
     if (!inside && (e.active || (e.end >= 0 && t - e.end < 7))) emergency(sim, e, w - pad - 470 * u, 118 * u);
 
     text(paused ? "Paused" : warp < 0.99 ? "Slow motion" : warp != 1 ? print("%.0fx time", warp) : "", w - pad, 34 * u, 28, kAccent, true, 1);
-    text(std::string(name(director.current())) + (director.shot == Shot::Auto ? "  (auto)" : ""), w - pad, 66 * u, 22, kDim, false, 1);
+    const ViewKey* key = findView(director.shot);
+    text((key ? std::string(1, key->key) + "   " : "") + name(director.shot) + (director.shot == Shot::Auto ? std::string(": ") + name(director.current()) : ""), w - pad, 66 * u, 22, kDim, false, 1);
+    views(director);
     text(sim.scenario().title, pad, 34 * u, 32, kText, true);
     text("Esc menu   F1 help", pad, 72 * u, 20, Fade(kDim, 0.8f));
 
@@ -324,6 +326,42 @@ void Hud::drawSkip(bool on, bool hovered) {
     text("F", key.x + key.width / 2 + u, key.y + 4 * u, 30, ink, true, 0.5f);
 }
 
+// The list of cameras, for a few seconds after a flight starts or the view changes.
+void Hud::views(const Director& director) {
+    const float a = float(clamp((5.5 - director.sincePick()) / 0.8, 0, 1)), u = u_;
+    if (a <= 0) return;
+    const float row = 34 * u, x = 48 * u, wide = 300 * u;
+    float y = 878 * u - row * float(kViews.size());
+    DrawRectangleRounded({x - 12 * u, y - 8 * u, wide + 24 * u, row * float(kViews.size()) + 14 * u}, 0.05f, 8, Fade(Color{8, 12, 18, 255}, 0.55f * a));
+    for (const ViewKey& v : kViews) {
+        const bool on = v.shot == director.shot;
+        if (on) DrawRectangleRec({x - 4 * u, y, wide + 8 * u, row - 2 * u}, Fade(WHITE, 0.94f * a));
+        const Color ink = on ? Color{14, 15, 17, 255} : kText;
+        text(std::string(1, v.key), x + 16 * u, y + 3 * u, 26, Fade(ink, a), true, 0.5f);
+        text(name(v.shot), x + 42 * u, y + 3 * u, 26, Fade(ink, a), on);
+        y += row;
+    }
+}
+
+void Hud::drawStatic(const Director& director, double time) {
+    const float k = float(director.noise()), w = float(width), h = float(height), u = u_ = h / 1080.0f;
+    if (k <= 0) return;
+    Rng r(uint64_t(time * 24 + director.sincePick() * 24) + 7);
+    if (director.signalLost()) DrawRectangle(0, 0, width, height, Color{9, 11, 14, 255});
+    // Torn lines and snow
+    for (int i = 0; i < int(70 * k); ++i) {
+        const float y = float(r.uniform()) * h, tall = float(r.range(1, 9)) * u;
+        DrawRectangleRec({0, y, w, tall}, Fade(r.chance(0.5) ? WHITE : BLACK, float(r.range(0.03, 0.22)) * k));
+    }
+    for (int i = 0; i < int(2600 * k); ++i) {
+        const float s = float(r.range(2, 5)) * u;
+        DrawRectangleRec({float(r.uniform()) * w, float(r.uniform()) * h, s * float(r.range(1, 5)), s}, Fade(WHITE, float(r.range(0.05, 0.45)) * k));
+    }
+    if (!director.signalLost()) return;
+    text("SIGNAL LOST", w / 2, h * 0.45f, 64, kText, true, 0.5f);
+    text("This camera is gone. Moving to the next one.", w / 2, h * 0.45f + 70 * u, 28, kDim, false, 0.5f);
+}
+
 void Hud::note(const std::string& s) {
     u_ = float(height) / 1080.0f;
     text(s, float(width) / 2, float(height) * 0.80f, 30, kText, true, 0.5f);
@@ -336,20 +374,36 @@ void Hud::drawHelp() {
     const char* rows[][2] = {
         {"Esc", "Pause and menu"}, {"M", "Mission select"}, {"N", "Random disaster"}, {"R", "Fly this mission again, with new luck"}, {"Space", "Pause"},
         {", and .", "Slow down, speed up time"}, {"F", "Fast forward, in slow moments"}, {"T", "Skip the quiet parts automatically"},
-        {"1 to 6", "Camera: auto, tracking, chase, onboard, pad, wide"}, {"7 8 9 0", "Camera: lagoon, engines, tower, fly-by"},
-        {"V", "Free camera: W A S D, Q E, Shift, drag to look"}, {"Mouse drag, wheel", "Move the chase camera, zoom"},
         {"L", "Time of day"}, {"G", "Graphics quality"}, {"C", "Cinema bars"},
-        {"Tab", "Switch between ship and capsule"}, {"X", "Throw a meteoroid at it"}, {"Z", "Break something at random"},
+        {"Tab", "Follow the ship or the capsule"}, {"X", "Throw a meteoroid at it"}, {"Z", "Break something at random"},
         {"H", "Hide all text, for recording"}, {"P", "Save a screenshot"}, {"F11", "Borderless full screen or window"}};
-    const float pw = 760 * u, ph = 76 * u + float(std::size(rows)) * 38 * u, x = w / 2 - pw / 2;
+    const char* mouse[][2] = {{"Drag", "Move round the rocket, or turn a fixed camera"}, {"Wheel", "Zoom"}, {"Right drag", "Look higher or lower along the rocket"}, {"Same key again", "Put the camera back"}};
+    const float col = 700 * u, pw = 2 * col + 72 * u, x = w / 2 - pw / 2;
+    const size_t right = kViews.size() + std::size(mouse) + 1;
+    const float ph = 118 * u + float(std::max(std::size(rows), right)) * 38 * u;
     float y = h / 2 - ph / 2;
     DrawRectangleRounded({x, y, pw, ph}, 0.04f, 8, Color{8, 12, 18, 225});
     text("Controls", x + 36 * u, y + 20 * u, 34, kText, true);
-    y += 70 * u;
+    text("Cameras", x + 36 * u + col, y + 20 * u, 34, kText, true);
+    y += 78 * u;
+    float at = y;
     for (auto& r : rows) {
-        text(r[0], x + 36 * u, y, 26, kAccent, true);
-        text(r[1], x + 270 * u, y, 26, kText);
-        y += 38 * u;
+        text(r[0], x + 36 * u, at, 26, kAccent, true);
+        text(r[1], x + 190 * u, at, 26, kText);
+        at += 38 * u;
+    }
+    at = y;
+    for (const ViewKey& v : kViews) {
+        text(std::string(1, v.key), x + 36 * u + col, at, 26, kAccent, true);
+        text(name(v.shot), x + 76 * u + col, at, 26, kText, true);
+        text(v.about, x + 304 * u + col, at + 2 * u, 22, kDim);
+        at += 38 * u;
+    }
+    at += 38 * u;
+    for (auto& r : mouse) {
+        text(r[0], x + 36 * u + col, at, 26, kAccent, true);
+        text(r[1], x + 230 * u + col, at, 26, kText);
+        at += 38 * u;
     }
 }
 

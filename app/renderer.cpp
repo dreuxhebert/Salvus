@@ -299,6 +299,9 @@ void Renderer::drawItems(const Frame& f, const Lens& lens, Shader& s, bool shado
             set(s, "uInflate", plasma ? 0.06f : 0.0f);
             const int n = std::min<int>(6, int(d.scars.size()));
             set(s, "uScarCount", n);
+            const int g = std::min<int>(4, int(d.gaps.size()));
+            set(s, "uGapCount", g);
+            if (g) SetShaderValueV(s, GetShaderLocation(s, "uGaps"), d.gaps.data(), SHADER_UNIFORM_VEC4, g);
             if (n) SetShaderValueV(s, GetShaderLocation(s, "uScars"), d.scars.data(), SHADER_UNIFORM_VEC4, n);
         }
         DrawMesh(*d.mesh, mat, place(d.pos - lens.pos, d.rot, d.scale));
