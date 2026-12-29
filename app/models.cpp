@@ -874,7 +874,7 @@ void Models::load() {
     rock = b.upload();
     b.plate({{-1, -0.7f}, {0.8f, -1}, {1, 0.5f}, {-0.3f, 0.9f}}, {}, {0, 1, 0}, {1, 0, 0}, 0.12, kWhite);
     panel = b.upload();
-    Paint back{{120, 60, 40, 255}, 0.0f, 0.8f, kPlain}, face{{34, 35, 38, 255}, 0.0f, 0.6f, kPlain};     // glue on one side
+    Paint back{{214, 176, 150, 255}, 0.0f, 0.7f, kPlain}, face{{50, 51, 56, 255}, 0.0f, 0.6f, kPlain};     // glue on one side
     b.tube({0, -0.13, 0}, {0, 0.13, 0}, 1, face, 6);
     b.revolve({{0.9f, -0.14f}, {0, -0.14f}}, back, {}, 6);
     tile = b.upload();

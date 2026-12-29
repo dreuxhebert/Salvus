@@ -60,8 +60,9 @@ void Scene::watchShield(const Sim& sim, size_t firstEvent) {
         const double r = 0.45 + 2.0 * std::sqrt(lost);
         if (gaps_.size() == 4) gaps_.erase(gaps_.begin());
         gaps_.push_back({float(on.x), float(on.y), float(on.z), float(r)});
-        const Quat g = planet::groundRotation(sim.time());
-        particles_.shed(p.pos + p.rot.rotate(on + Vec3{0, b.baseOf(at) - b.cg, 0}), g.unrotate(b.vel - planet::airVelocity(b.pos)), p.rot.rotate(out), r, int(20 + 60 * lost));
+        const Vec3 vel = planet::groundRotation(sim.time()).unrotate(b.vel - planet::airVelocity(b.pos));
+        // The particles still have this step to move
+        particles_.shed(p.pos + p.rot.rotate(on + Vec3{0, b.baseOf(at) - b.cg, 0}) - vel * Sim::kStep, vel, p.rot.rotate(out), r, int(30 + 110 * lost));
         return;
     }
 }
@@ -329,7 +330,7 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
 
     if (view.lamp >= 1 || (view.lamp > 0 && brightest < 0.01 && blastPower_ <= 0.02)) {
         f.firePos = view.pos;
-        f.fireColor = Vec3{1.0, 0.95, 0.86} * (view.lamp * 1500);
+        f.fireColor = Vec3{1.0, 0.95, 0.86} * (view.lamp * (view.lamp < 1 && dot(f.sun, up) > 0 ? 7000 : 1500));   // must hold its own against a daylight exposure
     }
 
     // Near the pad the tower should cast shadows too.
