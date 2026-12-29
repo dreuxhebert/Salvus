@@ -149,7 +149,8 @@ void main() {
         if (texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < gl_FragDepth) discard;
         float f = 0.035 + 0.965 * pow(1.0 - nv, 5.0);
         if (mat == 9) {
-            vec3 c = plasma * 0.55 + roomSeen(room, toRoomR, 0.05, lamp, vec3(0.0)) * f * 0.5;
+            float streaks = noise3(vec3(room.x * 7.0, room.y * 7.0, room.z * 2.0 + uTime * 14.0));
+            vec3 c = plasma * (0.12 + 0.75 * streaks * streaks) * 1.2 + roomSeen(room, toRoomR, 0.05, lamp, vec3(0.0)) * f * 0.5;
             outColor = vec4(c / uExposure, 0.06);
         } else {
             vec3 c = roomSeen(room, toRoomR, 0.02, lamp, sky) * f * 1.35;

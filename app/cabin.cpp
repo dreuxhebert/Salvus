@@ -414,7 +414,8 @@ void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
         Person& p = crew_[i];
         const Vec3 at = kSeats[i];
         p.limp = health < 0.35 || sim.outcome().crew == CrewFate::Lost ? 1 : 0;
-        p.tension = clamp((fighting ? 0.75 : 0) + 0.10 * (load - 2.0) + 0.5 * plasma_ * 0.5 + (1 - health) * 0.6, 0, 1);
+        const bool falling = !aboard && flying && alt < 4000 && length(home.vel - planet::airVelocity(home.pos)) > 70;
+        p.tension = clamp((fighting || falling ? 0.75 : 0) + 0.10 * (load - 2.0) + 0.5 * plasma_ * 0.5 + (1 - health) * 0.6, 0, 1);
         p.lean = fighting && load < 3 ? 0.10 : 0;
         p.talking = line && line->who == i && clock_ < line->end - 0.35 ? 1 : 0;
 
@@ -496,7 +497,10 @@ void Cabin::update(const Sim& sim, const Autopilot& pilot, double dt) {
     const double to = home.active() ? clamp(0.32 * push + 0.55 * air + (pilot.emergency().active ? 0.15 : 0) + (pilot.capsulePhase() == CapsulePhase::Escape && push > 0.1 ? 0.5 : 0), 0, 1) : 0;
     rattle_ += (to - rattle_) * (1 - std::exp(-dt * 5));
 
+    const bool late = lastTime_ < 0 && sim.time() > 3;      // looking in for the first time in the middle of a flight
     listen(sim, pilot);
+    if (late) { lines_.clear(); for (double& p : pressedAt_) p = -100; }
+    lastTime_ = sim.time();
     if (!lines_.empty() && lines_.front().start >= 0 && clock_ > lines_.front().end) lines_.pop_front();
     if (!lines_.empty() && lines_.front().start < 0) { Line& l = lines_.front(); l.start = clock_ + 0.15; l.end += l.start; }
     act(sim, pilot, dt);
@@ -539,10 +543,10 @@ struct Angle { const char* name; Vec3 from, to; double fov; };
 const Angle kAngles[] = {
     {"Cabin: the crew", {0.0, 1.08, -1.05}, {0.0, 0.41, 0.0}, 64},
     {"Cabin: over their shoulders", {0.0, 1.05, 0.10}, {0.0, 0.37, -0.78}, 62},
+    {"Cabin: the controls", {-0.62, 0.62, -0.40}, {0.02, 0.19, -0.74}, 54},
     {"Cabin: commander", {-0.02, 0.76, -0.74}, {-0.36, 0.53, 0.0}, 46},
     {"Cabin: pilot", {0.05, 0.76, -0.74}, {0.37, 0.53, 0.0}, 46},
     {"Cabin: from the hatch", {-1.36, 0.80, -0.92}, {0.18, 0.36, -0.14}, 58},
-    {"Cabin: the controls", {-0.62, 0.62, -0.40}, {0.02, 0.19, -0.74}, 54},
     {"Cabin: window", {0.24, 0.80, -0.42}, {0.76, 1.46, -1.22}, 60}};
 }  // namespace
 
@@ -604,6 +608,9 @@ void Cabin::build(const Sim& sim, double blend, Frame& f) const {
     in.items.push_back({&thread_, top, lookAlong(normalize(up), anyPerpendicular(normalize(up))), 0, false, {}});
     in.items.back().stretch = float(length(up));
     for (int i = 0; i < CrewModels::kPeople; ++i) people_.add(crew_[i], i, rattle_, in);
+
+    // Smoke and spray stay outside
+    std::erase_if(f.puffs, [&](const Puff& p) { return length(p.pos - f.view.pos) < 3.5 + p.size + length(p.streak); });
 
     // The sharp shadow map only has to cover the room
     f.shadowCentre = room.pos + room.rot.rotate({0, 0, -0.85});

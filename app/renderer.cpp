@@ -617,6 +617,7 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     bindScene(sky_, f, lens);
     set(sky_, "uPixel", float(2 * lens.tanHalf / solid_.h));
     set(sky_, "uScreen", Vector2{float(solid_.w), float(solid_.h)});
+    set(sky_, "uClear", f.inside.on ? float(std::log2(1.0 + 4.0) / 26.575425) : 0.0f);
     set(sky_, "uMirrorOn", mirror ? 1.0f : 0.0f);
     glDepthFunc(GL_LEQUAL);
     quad(sky_, 0, nullptr, 0, 0);

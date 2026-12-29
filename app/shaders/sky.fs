@@ -1,6 +1,7 @@
 // The whole planet, sky and sea, traced per pixel. No terrain mesh, so it holds up from
 // beach level to orbit. Clouds near the ground are added later by clouds.fs.
 in vec2 vUv;
+uniform float uClear;         // nothing is drawn nearer than this depth: keeps the sea out of the cabin
 uniform vec3 uRight;      // scaled by tan(fov/2) * aspect
 uniform vec3 uUpv;        // scaled by tan(fov/2)
 uniform float uPixel;     // angle covered by one pixel
@@ -310,5 +311,5 @@ void main() {
         }
     }
     outColor = vec4(max(color, vec3(0.0)), 1.0);
-    gl_FragDepth = ground ? logDepth(tEnd * alongView) : 1.0;
+    gl_FragDepth = max(ground ? logDepth(tEnd * alongView) : 1.0, uClear);
 }
