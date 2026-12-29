@@ -173,7 +173,6 @@ public:
         switch (c.what) {
             case Choice::Nothing: break;
             case Choice::Mission: fadeTo([this, c] { warp_ = 1; start(scenarios()[size_t(c.mission)]); }); break;
-            case Choice::Random: fadeTo([this] { warp_ = 1; randomFlight(); }); break;
             case Choice::Restart: fadeTo([this] { start(scenario_); }); break;
             case Choice::Home: fadeTo([this] { goHome(); }); break;
             case Choice::Resume: menu_.close(); break;

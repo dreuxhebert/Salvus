@@ -19,7 +19,7 @@ cmake --build build --config Release --parallel
 
 Then run `build/bin/salvus` (`build\bin\salvus.exe` on Windows). The first build downloads raylib, so it takes a few minutes. Linux also needs `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
 
-It opens in borderless full screen on the home page. **Play** flies a good day, **Mission select** has every mission, and Esc during a flight pauses it and brings up the menu. `salvus meteor-ascent` skips the home page and starts that mission.
+It opens in borderless full screen on the home page. **Play** flies a good day, **Mission select** has the missions that are ready (the others still start by name, see below), and Esc during a flight pauses it and brings up the menu. `salvus meteor-ascent` skips the home page and starts that mission.
 
 It lowers its own sharpness if your computer can't keep up. Press G to pick a graphics quality, or start with `salvus --quality low`.
 
@@ -103,7 +103,7 @@ The viewer only reads the simulation, so the graphics can be replaced or improve
 
 ### Where the AI will go
 
-`Sim::observe()` returns the state as 48 numbers, and a `Command` flies the vehicle. The built-in autopilot uses only that `Command`, so a trained policy can take its place. Python bindings and training come later.
+`Sim::observe()` returns the state as 48 numbers, and there are two ways to fly: a simple `Command` (this much thrust, point there), or `Controls`, which will set every engine, flap, jet and parachute on its own. A mixer turns the first into the second. The built-in autopilot uses only `Command`, so a trained policy can take its place. Python bindings and training come later.
 
 ## Notes
 

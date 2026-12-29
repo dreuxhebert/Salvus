@@ -4,6 +4,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include "salvus/controls.hpp"
 #include "salvus/planet.hpp"
 #include "salvus/vehicle.hpp"
 
@@ -40,7 +41,7 @@ struct Incoming {
     Vec3 point;                 // body frame
 };
 
-// ---- What a pilot (autopilot, person or AI) can do -----------------------------
+// ---- The simple way to fly: the mixer turns this into Controls ------------------
 
 struct Command {
     double thrust = 0;          // N wanted along the nose, shared among working engines
@@ -53,7 +54,7 @@ struct Command {
     bool drogues = false, mains = false, legs = false;
     bool dumpPropellant = false, isolateRcs = false;
 };
-enum Seat { kStack = 0, kCapsule = 1 };  // the capsule seat only matters once it is free
+enum Seat { kNobody = -1, kStack = 0, kCapsule = 1 };  // the capsule seat only matters once it is free
 
 // ---- What happened -------------------------------------------------------------
 
@@ -87,6 +88,7 @@ struct Scenario {
     std::string id, title, summary;
     StartPoint start = StartPoint::Pad;
     std::vector<Hazard> hazards;
+    bool ready = false;         // finished enough for the menu
 };
 
 class Sim {
@@ -98,7 +100,10 @@ public:
     void step();                       // advance kStep seconds
     void inject(Hazard hazard);        // make something go wrong right now
 
+    // Fly it with `command`, or set `useMixer` to false and drive every part through `controls`.
     Command command[2];
+    Controls controls;
+    bool useMixer = true;
 
     double time() const { return time_; }
     const Scenario& scenario() const { return scenario_; }
@@ -106,6 +111,7 @@ public:
     const std::vector<Incoming>& incoming() const { return incoming_; }
     const std::vector<Event>& events() const { return events_; }
     const Outcome& outcome() const { return outcome_; }
+    const Gauges& gauges() const { return gauges_; }
     bool stagingJammed() const { return stagingJammed_; }
 
     const Body* stack() const;         // whatever the ship is part of, or null
@@ -118,9 +124,8 @@ public:
 
 private:
     struct Load { Vec3 force, torque; };   // force inertial, torque body
-    void stepBody(Body& b, const Command* cmd);
-    void runEngines(Body& b, const Command* cmd, Vec3& force, Vec3& torque);
-    Vec3 controlTorque(const Body& b, const Command& cmd) const;
+    void stepBody(Body& b, int seat);
+    void runEngines(Body& b, int seat, Vec3& force, Vec3& torque);
     Load airLoads(const Body& b, const Vec3& pos, const Vec3& vel, const Quat& rot, const Vec3& spin) const;
     void updateHeat(Body& b);
     void updateDamage(Body& b);
@@ -136,6 +141,7 @@ private:
     void blast(const Vec3& pos, double propellant, int skipId);
     void emit(EventType type, const Body& b, const std::string& text, double size = 0);
     void updateOutcome();
+    void readGauges();
     Body* findById(int id);
 
     Scenario scenario_;
@@ -148,6 +154,7 @@ private:
     std::vector<Incoming> incoming_;
     std::vector<Event> events_;
     Outcome outcome_;
+    Gauges gauges_;
 };
 
 // ---- Orbit helpers ------------------------------------------------------------

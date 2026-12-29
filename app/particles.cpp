@@ -203,7 +203,7 @@ void Particles::follow(const Sim& sim, double dt) {
                 add(p);
             }
         }
-        if (sim.command[kStack].dumpPropellant && b.has(ModuleKind::Ship) && m.prop > 0) {
+        if (sim.controls.dumpPropellant && b.has(ModuleKind::Ship) && m.prop > 0) {
             Particle p;
             p.pos = pos + rot.rotate({0, 1 - b.cg, -3.1}); p.vel = vel * 0.95 + rot.rotate({0, -6, -24}) + rng_.direction() * 3;
             p.life = 2.2f; p.size0 = 0.6f; p.size1 = 9; p.alpha = air > 0.003 ? 0.3f : 0.05f; p.seed = random(0, 1); p.shade = 1; p.drag = 0.8f;

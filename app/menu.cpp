@@ -16,14 +16,22 @@ const Entry kHome[] = {{"PLAY", "A good day"},
 const Entry kPaused[] = {{"RESUME", ""}, {"RESTART MISSION", ""}, {"MISSION SELECT", ""}, {"CONTROLS", ""}, {"MAIN MENU", ""}};
 constexpr int kColumns = 4;
 
-int missions() { return int(scenarios().size()) + 1; }   // the last one is a random disaster
+// Only finished missions are offered. The rest still run by name from the command line.
+const std::vector<int>& missions() {
+    static const std::vector<int> list = [] {
+        std::vector<int> ready;
+        for (size_t i = 0; i < scenarios().size(); ++i) if (scenarios()[i].ready) ready.push_back(int(i));
+        return ready;
+    }();
+    return list;
+}
 }  // namespace
 
 int Menu::count() const {
     switch (page_) {
         case Page::Home: return int(std::size(kHome));
         case Page::Paused: return int(std::size(kPaused));
-        case Page::Missions: return missions();
+        case Page::Missions: return int(missions().size());
         default: return 0;
     }
 }
@@ -38,7 +46,7 @@ Rectangle Menu::area(int i, const Hud& hud) const {
 }
 
 Choice Menu::choose() {
-    if (page_ == Page::Missions) return mission_ == missions() - 1 ? Choice{Choice::Random, 0} : Choice{Choice::Mission, mission_};
+    if (page_ == Page::Missions) return {Choice::Mission, missions()[size_t(mission_)]};
     if (page_ == Page::Home) switch (selected_) {
         case 0: return {Choice::Mission, 0};
         case 1: go(Page::Missions); return {};
@@ -68,8 +76,9 @@ Choice Menu::update(const Input& in, const Hud& hud) {
     const int n = count();
     int& at = page_ == Page::Missions ? mission_ : selected_;
     const int row = page_ == Page::Missions ? kColumns : 1;
-    if (in.pressed(KEY_DOWN) || in.pressed(KEY_S)) at = (at + row) % n;
-    if (in.pressed(KEY_UP) || in.pressed(KEY_W)) at = (at + n - row) % n;
+    const int step = row < n ? row : 0;  // one row of missions: up and down have nowhere to go
+    if (in.pressed(KEY_DOWN) || in.pressed(KEY_S)) at = (at + step) % n;
+    if (in.pressed(KEY_UP) || in.pressed(KEY_W)) at = (at + n - step) % n;
     if (page_ == Page::Missions) {
         if (in.pressed(KEY_RIGHT) || in.pressed(KEY_D)) at = (at + 1) % n;
         if (in.pressed(KEY_LEFT) || in.pressed(KEY_A)) at = (at + n - 1) % n;
@@ -118,20 +127,20 @@ void Menu::drawMissions(Hud& hud, float alpha) const {
     DrawRectangle(0, 0, int(w), int(h), Fade(Color{4, 6, 10, 255}, 0.58f * alpha));
     const float left = area(0, hud).x;
     hud.text("MISSION SELECT", left, 112 * u, 84, Fade(kText, alpha), true);
-    for (int i = 0; i < missions(); ++i) {
+    for (int i = 0; i < count(); ++i) {
         const Rectangle r = area(i, hud);
-        const bool on = i == mission_, random = i == missions() - 1;
+        const bool on = i == mission_;
         DrawRectangleRec(r, on ? Fade(WHITE, 0.96f * alpha) : Fade(Color{10, 13, 18, 255}, 0.74f * alpha));
         DrawRectangleLinesEx(r, 1.5f * u, Fade(WHITE, (on ? 1.0f : 0.20f) * alpha));
         const Color main = Fade(on ? kInk : kText, alpha), soft = Fade(on ? kInkDim : kDim, alpha);
         char number[16];
         std::snprintf(number, sizeof number, "%02d", i + 1);
         const float x = r.x + 24 * u;
-        hud.text(random ? "??" : number, x, r.y + 18 * u, 26, soft, true);
-        const Scenario* s = random ? nullptr : &scenarios()[size_t(i)];
-        hud.text(s ? (s->start == StartPoint::Pad ? "FROM THE PAD" : "FROM ORBIT") : "ANYWHERE", r.x + r.width - 24 * u, r.y + 20 * u, 22, soft, false, 1);
-        hud.text(s ? s->title : "Random disaster", x, r.y + 60 * u, 37, main, true);
-        hud.paragraph(s ? s->summary : "A different failure every time.", x, r.y + 112 * u, 26, r.width - 48 * u, soft);
+        hud.text(number, x, r.y + 18 * u, 26, soft, true);
+        const Scenario& s = scenarios()[size_t(missions()[size_t(i)])];
+        hud.text(s.start == StartPoint::Pad ? "FROM THE PAD" : "FROM ORBIT", r.x + r.width - 24 * u, r.y + 20 * u, 22, soft, false, 1);
+        hud.text(s.title, x, r.y + 60 * u, 37, main, true);
+        hud.paragraph(s.summary, x, r.y + 112 * u, 26, r.width - 48 * u, soft);
     }
     hud.text(root_ == Page::None ? "Enter to launch, Esc to go back to the flight" : "Enter to launch, Esc to go back", left, h - 82 * u, 24, Fade(kDim, 0.85f * alpha));
 }
