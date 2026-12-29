@@ -34,7 +34,8 @@ endfunction()
 
 # The simulation. Depends on nothing but the standard library.
 add_library(salvus_core STATIC
-    core/src/planet.cpp core/src/vehicle.cpp core/src/sim.cpp core/src/autopilot.cpp core/src/scenarios.cpp)
+    core/src/planet.cpp core/src/vehicle.cpp core/src/sim.cpp core/src/mixer.cpp core/src/propulsion.cpp
+    core/src/aero.cpp core/src/damage.cpp core/src/crew.cpp core/src/gauges.cpp core/src/autopilot.cpp core/src/scenarios.cpp)
 target_include_directories(salvus_core PUBLIC core/include)
 salvus_warnings(salvus_core)
 
@@ -72,7 +73,7 @@ if(SALVUS_BUILD_TESTS)
         SOURCE_SUBDIR do_not_configure)
     FetchContent_MakeAvailable(doctest)
     enable_testing()
-    add_executable(salvus_tests tests/test_core.cpp)
+    add_executable(salvus_tests tests/test_core.cpp tests/test_physics.cpp tests/test_controls.cpp tests/test_mission.cpp)
     target_include_directories(salvus_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
     target_link_libraries(salvus_tests PRIVATE salvus_core)
     salvus_warnings(salvus_tests)

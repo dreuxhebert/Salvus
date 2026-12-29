@@ -7,7 +7,7 @@
 namespace salvus {
 
 struct Choice {
-    enum What { Nothing, Mission, Random, Resume, Restart, Home, Quit } what = Nothing;
+    enum What { Nothing, Mission, Resume, Restart, Home, Quit } what = Nothing;
     int mission = 0;          // index into scenarios()
 };
 
