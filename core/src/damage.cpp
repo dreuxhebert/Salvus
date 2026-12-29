@@ -6,14 +6,33 @@
 
 namespace salvus {
 namespace {
-constexpr double kStructuralLimitStack = 11000;   // Pa of sideways air pressure, booster attached
-constexpr double kStructuralLimitShip = 60000;
+// What a stack survives: air pressure times degrees off course. A tank stiffens like a
+// full drink can, so losing pressure loses most of the strength.
+constexpr double kBendLimitFull = 300000, kBendLimitFlat = 100000;   // Pa degrees
+constexpr double kStructuralLimitShip = 60000;    // Pa of sideways air pressure, built to fall belly first
 constexpr double kStructuralLimitCapsule = 200000;
+constexpr double kBoiling = 100000;               // Pa a leaking tank keeps while cold liquid boils inside
+
+Tank* nearestTank(Module& m, double y, double reach) {
+    Tank* best = nullptr;
+    for (Tank& t : m.tanks) {
+        if (t.capacity <= 0) continue;
+        const double away = std::max({0.0, t.base - y, y - t.base - t.height});
+        if (away < reach) { reach = away; best = &t; }
+        if (away == 0) break;
+    }
+    return best;
 }
+
+void puncture(Tank& t, double across, Vec3 at) {
+    at.y = clamp(at.y, t.base, t.base + t.height);
+    if (t.hole <= 0 || at.y < t.holePoint.y) { t.holePoint = at; t.holeDir = normalize(Vec3{at.x, 0, at.z}, {1, 0, 0}); }
+    t.hole += kPi / 4 * across * across;
+}
+}  // namespace
 
 void Sim::updateDamage(Body& b) {
     if (b.status != BodyStatus::Flying) return;
-    const double airDensity = planet::atmosphere(planet::altitude(b.pos)).density;
     // While the capsule is attached, everything on the stack answers to the ship's valves.
     const auto& pods = b.has(ModuleKind::Ship) ? controls.shipPodClosed : controls.capsulePodClosed;
     const bool podsClosed = std::all_of(pods.begin(), pods.end(), [](bool closed) { return closed; });
@@ -21,19 +40,11 @@ void Sim::updateDamage(Body& b) {
     double weakest = 1;
     for (Module& m : b.modules) {
         weakest = std::min(weakest, m.hull);
-        if (m.leak > 0) {
-            m.prop = std::max(0.0, m.prop - m.leak * kStep);
-            // Fire needs fuel and either air or a running engine to feed it.
-            if (m.fire > 0) m.fire += (airDensity > 0.01 ? 0.03 : -0.03) * kStep;
-        } else if (m.fire > 0) {
-            m.fire -= 0.004 * kStep;
-        }
-        if (m.prop <= 0) m.fire = std::min(m.fire, 0.1);
-        m.fire = clamp(m.fire, 0, 1);
-        m.hull -= m.fire * 0.028 * kStep;
+        updateTanks(b, m);
+        updateFire(b, m);
         if (m.cabinLeak > 0) m.cabinPressure = std::max(0.0, m.cabinPressure - m.cabinLeak * kStep);
         if (podsClosed && length(m.stuckRcs) > 0) { m.stuckRcs = {}; m.rcs *= 0.5; }
-        if (controls.dumpPropellant && m.kind == ModuleKind::Ship) m.prop = std::max(0.0, m.prop - 1400 * kStep);
+        if (controls.dumpPropellant && m.kind == ModuleKind::Ship) m.burn(1400 * kStep);
         if (m.kind == ModuleKind::Ship && controls.legs && !m.legsDeployed) m.legsDeployed = true;
     }
     for (const Module& m : b.modules) {
@@ -45,8 +56,10 @@ void Sim::updateDamage(Body& b) {
     }
 
     const double sideways = b.dynamicPressure * std::abs(std::sin(b.angleOfAttack));
-    double limit = b.has(ModuleKind::Booster) ? kStructuralLimitStack
-                 : b.has(ModuleKind::Ship) ? kStructuralLimitShip : kStructuralLimitCapsule;
+    double pressure = 1;
+    for (const Module& m : b.modules) if (m.kind != ModuleKind::Capsule) pressure = std::min(pressure, m.tankPressure());
+    double limit = b.has(ModuleKind::Booster) ? lerp(kBendLimitFlat, kBendLimitFull, pressure) * kDeg
+                 : b.has(ModuleKind::Ship) ? kStructuralLimitShip * lerp(0.5, 1.0, pressure) : kStructuralLimitCapsule;
     limit *= 0.35 + 0.65 * weakest;
     if (b.has(ModuleKind::Booster) && b.modules.size() == 1) limit *= 5;  // short and nearly empty
     if (sideways > limit) {
@@ -55,6 +68,104 @@ void Sim::updateDamage(Body& b) {
     } else {
         b.overload = std::max(0.0, b.overload - kStep);
     }
+}
+
+// Holes drain the tanks and let the pressure out; running engines feed gas back in.
+void Sim::updateTanks(Body& b, Module& m) {
+    const double outside = planet::atmosphere(planet::altitude(b.pos)).pressure;
+    const double push = std::max(0.0, b.felt.y) * planet::kG0;  // what the liquid weighs against the tank floor
+    const double area = kPi * m.radius * m.radius;
+    double burning = 0;
+    for (const Engine& e : m.engines) burning += e.massFlow();
+
+    m.leak = 0;
+    m.leakPoint = {};
+    m.leakDir = {0, -1, 0};
+    double worst = 0;
+    for (Tank& t : m.tanks) {
+        if (t.capacity <= 0) continue;
+        t.leak = t.jet = 0;
+        double gasOut = 0;  // m^3/s
+        const double head = t.base + t.depth() - t.holePoint.y;
+        if (t.hole > 0 && t.mass > 0 && head > 0) {
+            const double drive = std::max(0.0, t.pressure - outside + t.density * push * head);
+            t.leak = std::min(0.6 * t.hole * std::sqrt(2 * t.density * drive), t.mass / kStep);
+            t.jet = t.leak * std::sqrt(2 * drive / t.density);
+            t.mass -= t.leak * kStep;
+        } else if (t.hole > 0 && t.pressure > outside) {
+            gasOut = 0.6 * t.hole * 200;  // choked flow, about 200 m/s for cold gas
+            t.jet = std::max(0.0, t.hole * (1.2 * t.pressure - outside));
+        }
+        const double used = burning * t.capacity / m.propCapacity / t.density;
+        const double room = area * t.height * (1.03 - t.level());
+        const double in = Tank::kPressure * (1.3 * used + 0.3), out = t.pressure * (used + t.leak / t.density + gasOut);
+        const double floor = std::max(outside, t.mass > 0 ? kBoiling : 0.0);
+        t.pressure = clamp(t.pressure + (in - out) / room * kStep, std::min(floor, Tank::kPressure), Tank::kPressure);
+        m.leak += t.leak;
+        if (t.leak > worst) { worst = t.leak; m.leakPoint = t.holePoint; m.leakDir = t.holeDir; }
+    }
+    const double spill = m.fed() ? 6 * m.brokenLines : 0;
+    m.burn(spill * kStep);  // also brings the total up to date
+    m.leak += spill;
+}
+
+void Sim::ignite(Body& b, Module& m, double size, const std::string& what) {
+    if (m.fire <= 0) {
+        m.fuse = rng_.range(25, 66);
+        m.nextEngine = rng_.range(8, 20);
+        emit(EventType::Damage, b, what);
+    }
+    m.fire = std::max(m.fire, size);
+}
+
+// A fire is as big as what feeds it: fuel spilling into the bay, and air or spilled oxygen.
+void Sim::updateFire(Body& b, Module& m) {
+    const bool purge = m.kind == ModuleKind::Booster ? controls.boosterPurge : m.kind == ModuleKind::Ship && controls.shipPurge;
+    if (purge && !m.purged) {
+        m.purged = true;
+        if (m.fire <= 0) {
+            emit(EventType::Note, b, std::string(name(m.kind)) + " fire bottle used");
+        } else if (rng_.chance(0.6)) {
+            m.fire = 0;
+            emit(EventType::Note, b, std::string(name(m.kind)) + " fire is out");
+        } else {
+            const double bought = rng_.range(10, 20);
+            m.fire *= 0.3;
+            m.fuse += bought;
+            m.nextEngine += bought;
+            emit(EventType::Note, b, std::string(name(m.kind)) + " fire is smaller but still burning");
+        }
+    }
+    m.bayTemp += (288 + 900 * m.fire - m.bayTemp) * kStep / 3;  // the probe takes a few seconds to warm up
+    if (m.fire <= 0) return;
+
+    double throttle = 0;
+    for (const Engine& e : m.engines) throttle += e.throttle / double(m.engines.size());
+    const double lines = m.fed() ? m.brokenLines : 0;
+    const double fuel = 0.35 * lines * (0.6 + 0.4 * throttle) + m.tanks[1].leak / 100;
+    const double air = planet::atmosphere(planet::altitude(b.pos)).density;
+    const double oxygen = air / 0.1 + std::min(0.6, m.tanks[0].leak / 500 + 0.15 * lines);
+    m.fire = approach(m.fire, std::min(fuel, 1.0) * std::min(oxygen, 1.0), 0.04 * kStep);
+    if (m.fire <= 0) {
+        emit(EventType::Note, b, std::string(name(m.kind)) + " fire burned out");
+        return;
+    }
+
+    const double burned = std::min(1.0, m.fire * 1.25) * kStep;
+    m.hull -= 0.01 * burned;
+    m.nextEngine -= burned;
+    if (m.nextEngine <= 0) {
+        m.nextEngine = rng_.range(8, 20);
+        std::vector<Engine*> running;
+        for (Engine& e : m.engines) if (e.usable()) running.push_back(&e);
+        if (!running.empty()) {
+            running[size_t(rng_.index(int(running.size())))]->health = 0;
+            m.brokenLines += 0.3;
+            emit(EventType::Damage, b, std::string(name(m.kind)) + format(": fire took out an engine, %.0f left", double(running.size() - 1)));
+        }
+    }
+    m.fuse -= burned;
+    if (m.fuse <= 0) m.hull = 0;
 }
 
 void Sim::inject(Hazard h) {
@@ -81,17 +192,24 @@ void Sim::inject(Hazard h) {
     const Vec3 up = normalize(body->pos);
     Vec3 from = body->rot.rotate(out) + rng_.direction() * 0.5;
     if (h.type == HazardType::Meteoroid) from += up * 0.9;
+    const bool known = h.mass > 0 && h.speed > 0;
     // Nothing arrives through the planet.
     if (dot(from, up) < 0.05) from += up * (0.05 - dot(from, up));
-    const double speed = h.type == HazardType::Meteoroid ? rng_.range(1500, 4000) : rng_.range(6000, 12000);
+    double speed = h.type == HazardType::Meteoroid ? rng_.range(1500, 4000) : rng_.range(6000, 12000);
+    if (known) speed = h.speed;
     in.closing = normalize(from) * -speed;
-    const double energy = std::pow(10.0, 5.2 + 2.4 * h.severity);
+    const double energy = known ? 0.5 * h.mass * speed * speed : std::pow(10.0, 5.2 + 2.4 * h.severity);
     in.radius = std::cbrt(2 * energy / (speed * speed) / 3000 * 0.75 / kPi);
     incoming_.push_back(in);
     emit(EventType::Note, *body, h.type == HazardType::Meteoroid ? "Meteoroid on collision course" : "Debris on collision course");
 }
 
-void Sim::hit(Body& b, int mi, const Vec3& point, double energy, const Vec3& closing) {
+void Sim::hit(Body& b, const Incoming& in) {
+    const int mi = in.module;
+    const Vec3 point = in.point, closing = in.closing;
+    const Hazard& h = in.hazard;
+    const bool known = h.mass > 0 && h.speed > 0;  // the mission spells out the damage to engines and tanks
+    const double energy = known ? 0.5 * h.mass * h.speed * h.speed : std::pow(10.0, 5.2 + 2.4 * h.severity);
     Module& m = b.modules[mi];
     const double reach = 0.9 * std::cbrt(energy / 1e6);  // m, how far the damage spreads
     const Vec3 local = point - Vec3{0, b.baseOf(mi), 0};
@@ -100,7 +218,7 @@ void Sim::hit(Body& b, int mi, const Vec3& point, double energy, const Vec3& clo
 
     // The knock. Fast debris splashes, so it delivers several times its own momentum.
     const double speed = length(closing);
-    const Vec3 push = b.rot.unrotate(closing / speed) * (2 * energy / speed * 3.0);
+    const Vec3 push = b.rot.unrotate(closing / speed) * (2 * energy / speed * (speed > 1000 ? 3.0 : 1.0));
     if (b.status == BodyStatus::Flying) {
         b.vel += b.rot.rotate(push) / b.mass;
         const Vec3 L = cross(point - Vec3{0, b.cg, 0}, push);
@@ -114,7 +232,15 @@ void Sim::hit(Body& b, int mi, const Vec3& point, double energy, const Vec3& clo
 
     m.hull -= 0.18 * std::pow(energy / 1e7, 0.7) * rng_.range(0.7, 1.4);
     int dead = 0;
-    for (Engine& e : m.engines) {
+    if (known) {
+        for (; dead < h.enginesLost; ++dead) {
+            Engine* nearest = nullptr;
+            for (Engine& e : m.engines)
+                if (e.usable() && (!nearest || length(e.pos - local) < length(nearest->pos - local))) nearest = &e;
+            if (!nearest) break;
+            nearest->health = 0;
+        }
+    } else for (Engine& e : m.engines) {
         const bool ok = e.usable();
         // The bells hang below the module, so engines catch hits near the base.
         e.health -= harm(std::max(0.0, length(e.pos - local) - 1.0));
@@ -122,14 +248,18 @@ void Sim::hit(Body& b, int mi, const Vec3& point, double energy, const Vec3& clo
         else if (ok && e.health < 0.8 && rng_.chance(0.5)) e.gimbalJammed = true;
     }
     if (dead) say(format(dead > 1 ? "%.0f engines lost" : "%.0f engine lost", dead));
-    if (m.propCapacity > 0 && local.y > m.tankBase - reach && local.y < m.tankTop + reach && m.prop > 0) {
-        m.leak += 90 * reach * reach * rng_.range(0.4, 1.3) * (m.kind == ModuleKind::Capsule ? 0.05 : 1);
-        m.leakPoint = local;
-        m.leakDir = normalize(Vec3{local.x, 0, local.z});
-        say(std::string(name(m.kind)) + format(" tank leaking %.0f kg/s", m.leak));
-        if (rng_.chance(0.35)) { m.fire = std::max(m.fire, 0.15); say(std::string(name(m.kind)) + " on fire"); }
+    m.brokenLines += dead;
+    double across = known ? h.hole : std::min(0.35, 0.25 * std::cbrt(energy / 2.4e6) * rng_.range(0.7, 1.2));
+    if (m.kind == ModuleKind::Capsule) across *= 0.1;  // small tanks behind the cabin wall
+    bool fuelOut = false;
+    if (Tank* t = nearestTank(m, local.y, known ? 1e9 : reach); t && across > 0) {
+        puncture(*t, across, local);
+        if (rng_.chance(0.1)) t->gaugeStuck = true;
+        fuelOut = t == &m.tanks[1];
+        say(std::string(name(m.kind)) + (m.kind == ModuleKind::Capsule ? " tank" : fuelOut ? " methane tank" : " oxygen tank") + format(" torn open, %.0f cm hole", across * 100));
     }
-    if (dead && m.fire <= 0 && rng_.chance(0.3)) { m.fire = 0.12; say(std::string(name(m.kind)) + " engine bay on fire"); }
+    if (known ? h.startsFire : (dead && rng_.chance(0.4)) || (fuelOut && rng_.chance(0.35)))
+        ignite(b, m, 0.3, std::string(name(m.kind)) + " engine bay on fire");
     if (m.finArea > 0 && std::abs(local.y - m.finY) < 4 + reach) {
         const double before = m.fins;
         m.fins = std::max(0.0, m.fins - 0.6 * harm(std::max(0.0, std::abs(local.y - m.finY) - 3)));
@@ -189,22 +319,22 @@ void Sim::apply(const Hazard& h) {
             int dead = 0;
             for (Engine& e : m.engines) if (length(e.pos - at) < 0.8 + 2.0 * h.severity) { e.health = 0; ++dead; }
             m.hull -= 0.1 + 0.3 * h.severity * rng_.uniform();
-            if (rng_.chance(0.3 + 0.6 * h.severity)) { m.fire = 0.2; m.leak += 60 * h.severity; m.leakPoint = at; m.leakDir = {0, -1, 0}; }
+            m.brokenLines += dead;
             say(who + format(": engine blew up, %.0f lost", dead), 2e6);
+            if (rng_.chance(0.3 + 0.6 * h.severity)) ignite(*body, m, 0.2, who + " engine bay on fire");
             break;
         }
         case HazardType::TankLeak: {
-            m.leak += lerp(30, 500, h.severity) * (m.kind == ModuleKind::Capsule ? 0.02 : 1);
-            m.leakDir = {std::cos(h.azimuth), 0, std::sin(h.azimuth)};
-            m.leakPoint = m.leakDir * m.radius + Vec3{0, lerp(m.tankBase, m.tankTop, h.height), 0};
-            say(who + format(" tank leaking %.0f kg/s", m.leak));
+            const Tank& last = m.tanks[m.tanks[1].capacity > 0 ? 1 : 0];
+            const double y = lerp(m.tanks[0].base, last.base + last.height, h.height);
+            const double across = lerp(0.04, 0.18, h.severity) * (m.kind == ModuleKind::Capsule ? 0.1 : 1);
+            puncture(*nearestTank(m, y, 1e9), across, Vec3{std::cos(h.azimuth), 0, std::sin(h.azimuth)} * m.radius + Vec3{0, y, 0});
+            say(who + format(" tank leaking through a %.0f cm hole", across * 100));
             break;
         }
         case HazardType::Fire:
-            m.fire = std::max(m.fire, 0.15 + 0.4 * h.severity);
-            m.leak += 15; m.leakDir = {std::cos(h.azimuth), 0, std::sin(h.azimuth)};
-            m.leakPoint = m.leakDir * m.radius + Vec3{0, 2, 0};
-            say(who + " on fire");
+            m.brokenLines += 2;
+            ignite(*body, m, 0.15 + 0.4 * h.severity, who + " on fire");
             break;
         case HazardType::GimbalJam: {
             int jammed = 0;

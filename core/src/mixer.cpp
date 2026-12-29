@@ -63,7 +63,7 @@ void mixFlight(const Body& b, const Command* cmd, Rng& rng, Controls& out) {
     // Which engines are allowed, and how many are needed for the thrust asked for.
     std::vector<int> usable;
     double demand = 0;
-    if (cmd && m.prop > 0) {
+    if (cmd && m.fed()) {
         for (int pass = 0; pass < 3; ++pass)
             for (size_t i = 0; i < m.engines.size(); ++i) {
                 const Engine& e = m.engines[i];

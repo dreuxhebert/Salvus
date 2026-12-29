@@ -6,7 +6,7 @@
 namespace salvus {
 
 double nextThrottle(const Module& m, const Engine& e, double wanted) {
-    const bool dead = !e.usable() || m.prop <= 0;
+    const bool dead = !e.usable() || !m.fed();
     double t = approach(e.throttle, dead ? 0 : wanted, Sim::kStep * (e.group == EngineGroup::Abort ? 8.0 : 2.2));
     if (dead) t = std::max(0.0, t - Sim::kStep * 10);
     return t;
@@ -39,14 +39,14 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
         Engine& e = m.engines[i];
         const EngineControl* slot = engineSlot(controls, m.kind, i);
         const double wanted = seat == kNobody ? 0 : slot ? slot->throttle : controls.escape[2 * i];
-        e.throttleCmd = wanted > 0 && e.usable() && m.prop > 0 ? clamp(wanted, e.minThrottle, 1.0) : 0;
+        e.throttleCmd = wanted > 0 && e.usable() && m.fed() ? clamp(wanted, e.minThrottle, 1.0) : 0;
         const bool wasOn = e.throttle > 0.05;
         e.throttle = nextThrottle(m, e, e.throttleCmd);
         if (!wasOn && e.throttle > 0.05 && push.total == 0 && push.steerable == 0) emit(EventType::Ignition, b, "", e.thrustVac);
         burned += e.massFlow() * kStep;
         push.add(e, b.cg, e.throttle * e.maxThrust(pressure));
     }
-    m.prop = std::max(0.0, m.prop - burned);
+    m.burn(burned);
 
     // Holding steady against lopsided thrust takes a constant bell angle. Work out where the
     // total push then points, so that the pilot can aim the push rather than the nose.

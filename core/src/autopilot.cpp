@@ -113,7 +113,7 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
         if (fuse < 14) abandon("Fire is spreading: getting the crew off");
         else if (hull < 0.3) abandon("Hull is failing: getting the crew off");
         else if (spinning_ > 2.5) abandon("Tumbling out of control: getting the crew off");
-        else if (!boosting && orbit.perigee > 90000 && ship.prop < 200) abandon("Stranded in orbit: crew takes the capsule home");
+        else if (!boosting && orbit.perigee > 90000 && ship.usable() < 200) abandon("Stranded in orbit: crew takes the capsule home");
         else if (boosting && b.overload > 0.02) abandon("About to break apart: getting the crew off");
         else if (phase_ == Phase::Ascent && alt < 50000 && dot(b.vel, normalize(b.pos)) < (alt < 3000 ? -4 : -25)) abandon("Falling back: getting the crew off");
         else if (!landing && !boosting && phase_ != Phase::ShipBurn && phase_ != Phase::Orbit && phase_ != Phase::Return && alt < 9000 && alt > 2500) {
@@ -224,7 +224,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             if (b.dynamicPressure > 27000) thrust *= lerp(1.0, 0.65, clamp((b.dynamicPressure - 27000) / 8000, 0, 1));
             thrust = std::min(thrust, b.mass * planet::kG0 * 4.0);  // keep it to 4 g
             c.thrust = thrust;
-            if (first.prop < 0.004 * first.propCapacity) {
+            if (first.usable() < 0.004 * first.propCapacity) {
                 c.thrust = 0;
                 if (first.engines[0].throttle < 0.1) {
                     c.separateStage = true;

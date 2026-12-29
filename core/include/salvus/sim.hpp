@@ -2,6 +2,7 @@
 // the same commands always give the same flight, so it can be replayed on screen
 // or run thousands of times in parallel to train a model.
 #pragma once
+#include <array>
 #include <string>
 #include <vector>
 #include "salvus/controls.hpp"
@@ -29,6 +30,12 @@ struct Hazard {
     ModuleKind target = ModuleKind::Ship;  // falls back to another module if it is gone
     double height = 0.5;        // where along the module, 0..1
     double azimuth = 0;         // around it, rad
+    // A hit described by the rock itself instead of `severity`. Used when `mass` > 0.
+    double mass = 0;            // kg
+    double speed = 0;           // m/s, closing
+    double hole = 0;            // m across, torn in the tank it strikes
+    int enginesLost = 0;        // engines knocked out for certain
+    bool startsFire = false;
 };
 
 // A rock or a piece of junk on its way in. Visible for a few seconds before it hits.
@@ -129,12 +136,16 @@ private:
     Load airLoads(const Body& b, const Vec3& pos, const Vec3& vel, const Quat& rot, const Vec3& spin) const;
     void updateHeat(Body& b);
     void updateDamage(Body& b);
+    void updateTanks(Body& b, Module& m);
+    void updateFire(Body& b, Module& m);
+    void ignite(Body& b, Module& m, double size, const std::string& what);
+    void checkSplits();
     void updateCrew(const Body& b);
     void checkGround(Body& b);
     void handleSwitches();
     int split(int body, int firstModule, double pushSpeed);
 
-    void hit(Body& b, int module, const Vec3& point, double energy, const Vec3& closing);
+    void hit(Body& b, const Incoming& in);
     void apply(const Hazard& h);
     void explode(Body& b, const std::string& why);
     void breakUp(Body& b);
@@ -152,9 +163,15 @@ private:
     std::vector<Body> bodies_;
     std::vector<Hazard> pending_;
     std::vector<Incoming> incoming_;
+    // Two bodies that have just come apart and can still run into each other.
+    struct Split { int low, top; double time, touched = -1e9; };
+    std::vector<Split> splits_;
     std::vector<Event> events_;
     Outcome outcome_;
     Gauges gauges_;
+    Rng sensorRng_{1};                 // gauge flicker, kept apart so reading gauges never changes a flight
+    // How much of what the crew can take is used up, by push along x, y, z and by spin. Harm starts at 1.
+    std::array<double, 4> strain_{};
 };
 
 // ---- Orbit helpers ------------------------------------------------------------

@@ -12,10 +12,56 @@ const char* name(ModuleKind k) {
 }
 
 double Module::cg() const {
-    // Propellant settles at the bottom of the tank, so the cg drops as it burns.
-    const double fill = propCapacity > 0 ? prop / propCapacity : 0;
-    const double propCg = tankBase + 0.5 * fill * (tankTop - tankBase);
-    return ((dryMass + rcsProp) * dryCg + prop * propCg) / mass();
+    // Propellant settles at the bottom of its tank, so the cg moves as it burns.
+    double moment = (dryMass + rcsProp) * dryCg;
+    for (const Tank& t : tanks) moment += t.mass * (t.base + 0.5 * t.depth());
+    return moment / mass();
+}
+
+void Module::setTanks(double base, double oxygen, double methane, double gap) {
+    const double area = kPi * radius * radius;
+    tanks = {};
+    tanks[0].density = methane > 0 ? 1141 : 1200;
+    tanks[1].density = 422;
+    tanks[0].capacity = oxygen;
+    tanks[1].capacity = methane;
+    for (Tank& t : tanks) {
+        t.base = base;
+        t.height = t.capacity / (t.density * area);
+        base += t.height + gap;
+    }
+    propCapacity = oxygen + methane;
+    fill(propCapacity);
+}
+
+void Module::fill(double kg) {
+    prop = 0;
+    for (Tank& t : tanks) prop += t.mass = clamp(kg / propCapacity, 0, 1) * t.capacity;
+}
+
+void Module::burn(double kg) {
+    prop = 0;
+    for (Tank& t : tanks) {
+        if (t.capacity > 0) t.mass = std::max(0.0, t.mass - kg * t.capacity / propCapacity);
+        prop += t.mass;
+    }
+}
+
+double Module::usable() const {
+    double least = 1;
+    for (const Tank& t : tanks) if (t.capacity > 0) least = std::min(least, t.level());
+    return least * propCapacity;
+}
+
+bool Module::fed() const {
+    for (const Tank& t : tanks) if (t.capacity > 0 && t.mass <= 0) return false;
+    return propCapacity > 0;
+}
+
+double Module::tankPressure() const {
+    double p = 1;
+    for (const Tank& t : tanks) if (t.capacity > 0) p = std::min(p, t.pressure / Tank::kPressure);
+    return p;
 }
 
 void Body::updateMassProperties() {
@@ -31,13 +77,13 @@ void Body::updateMassProperties() {
     base = 0;
     for (const Module& m : modules) {
         const double r2 = m.radius * m.radius;
-        const double fill = m.propCapacity > 0 ? m.prop / m.propCapacity : 0;
-        const double propLen = fill * (m.tankTop - m.tankBase);
         const double dry = m.dryMass + m.rcsProp;
         const double dDry = base + m.dryCg - cg;
-        const double dProp = base + m.tankBase + 0.5 * propLen - cg;
         inertiaSide += dry * ((3 * r2 + m.length * m.length) / 12 + dDry * dDry);
-        inertiaSide += m.prop * ((3 * r2 + propLen * propLen) / 12 + dProp * dProp);
+        for (const Tank& t : m.tanks) {
+            const double d = base + t.base + 0.5 * t.depth() - cg;
+            inertiaSide += t.mass * ((3 * r2 + t.depth() * t.depth()) / 12 + d * d);
+        }
         inertiaRoll += dry * r2 * 0.8 + m.prop * r2 * 0.25;  // liquid barely follows a roll
         base += m.length;
     }
@@ -48,7 +94,7 @@ Module makeBooster() {
     m.kind = ModuleKind::Booster;
     m.length = 44; m.radius = 3;
     m.dryMass = 35000; m.dryCg = 17;
-    m.prop = m.propCapacity = 600000; m.tankBase = 5; m.tankTop = 39;
+    m.setTanks(5, 469565, 130435, 5);  // 3.6 to 1 by weight
     Engine e;
     e.thrustVac = 1350000; e.thrustSea = 1220000; e.ispVac = 345;
     e.maxGimbal = 8 * kDeg;
@@ -70,7 +116,7 @@ Module makeShip() {
     m.kind = ModuleKind::Ship;
     m.length = 22; m.radius = 3;
     m.dryMass = 18000; m.dryCg = 9.5;
-    m.prop = m.propCapacity = 130000; m.tankBase = 2.5; m.tankTop = 15;
+    m.setTanks(2.5, 101739, 28261, 3);
     Engine e;
     e.thrustVac = 400000; e.thrustSea = 330000; e.ispVac = 365;
     e.maxGimbal = 14 * kDeg;
@@ -97,7 +143,7 @@ Module makeCapsule() {
     m.kind = ModuleKind::Capsule;
     m.length = 4.6; m.radius = 2.2;
     m.dryMass = 8800; m.dryCg = 1.35;
-    m.prop = m.propCapacity = 1500; m.tankBase = 0.4; m.tankTop = 1.2;
+    m.setTanks(0.4, 1500, 0, 0);
     Engine e;
     e.group = EngineGroup::Abort;
     e.thrustVac = 190000; e.thrustSea = 175000; e.ispVac = 290;
