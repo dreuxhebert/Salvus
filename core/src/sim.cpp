@@ -303,7 +303,8 @@ void Sim::checkSplits() {
             const Vec3 inTop = top->rot.unrotate(q - top->pos) + y * top->cg;
             if (inTop.y < topLength && std::hypot(inTop.x, inTop.z) < topRadius && inTop.y > depth) { depth = inTop.y; where = q; }
         }
-        low->drafting = depth > -1e8 ? clamp(1 + depth / 30, 0, 1) : 0;
+        const double shelter = std::min(1.0, topRadius * topRadius / (lowRadius * lowRadius));
+        low->drafting = depth > -1e8 ? shelter * clamp(1 + depth / 30, 0, 1) : 0;
         if (depth <= 0) continue;
 
         const Vec3 toLow = where - low->pos, toTop = where - top->pos;

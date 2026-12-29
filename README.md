@@ -97,7 +97,7 @@ The same mission and seed always give the same flight.
 | `tools/` | The command line runner. |
 | `tests/` | Unit tests and whole-flight tests. Run with `ctest --test-dir build -C Release`. |
 
-The physics is six degrees of freedom in double precision, stepped 50 times a second with RK4, over a round rotating Earth with a layered atmosphere and entry heating. The vehicle is a list of modules (tanks, engines, flaps, parachutes and so on), each with its own mass and health. Damage changes the modules, and the flight changes because the forces do.
+The physics is six degrees of freedom in double precision, stepped 50 times a second with RK4, over a round rotating Earth with a layered atmosphere and entry heating. The vehicle is a list of modules (tanks, engines, flaps, parachutes and so on), each with its own mass and health. Damage changes the modules, and the flight changes because the forces do. Oxygen and methane sit in separate pressurised tanks, leaks follow the size of the hole, fire takes engines one at a time, stages can run into each other, and the crew's limits are NASA's. `tests/test_physics.cpp` checks these against real flights.
 
 The viewer only reads the simulation, so the graphics can be replaced or improved without touching the physics.
 

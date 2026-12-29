@@ -174,6 +174,12 @@ private:
     std::array<double, 4> strain_{};
 };
 
+// ---- What a crew can take -----------------------------------------------------
+
+// Share of the crew's limit used up per second by the g they feel (body frame) and by spin
+// (rad/s): sideways, along the nose, along the belly, spinning. 0 = bearable for a whole flight.
+std::array<double, 4> crewStrain(const Vec3& felt, double spin);
+
 // ---- Orbit helpers ------------------------------------------------------------
 
 struct Orbit { double perigee, apogee; };  // altitudes, m (apogee is huge if escaping)

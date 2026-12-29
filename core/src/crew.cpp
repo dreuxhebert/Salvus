@@ -28,18 +28,19 @@ template <size_t N> double strainRate(const Limit (&limits)[N], double load) {
 
 }  // namespace
 
+std::array<double, 4> crewStrain(const Vec3& g, double spin) {
+    // The crew lie on their backs, faces to the nose, heads away from the ship's belly.
+    return {strainRate(kSideways, std::abs(g.x)),
+            g.y > 0 ? strainRate(kIntoSeat, g.y) : strainRate(kOutOfSeat, -g.y),
+            g.z < 0 ? strainRate(kHeadToFeet, -g.z) : strainRate(kFeetToHead, g.z),
+            strainRate(kSpinning, spin * 30 / kPi)};
+}
+
 void Sim::updateCrew(const Body& b) {
     if (outcome_.crewHealth <= 0) return;
     const Module& c = b.modules[b.find(ModuleKind::Capsule)];
     double harm = 0;
-    // The crew lie on their backs, faces to the nose, heads away from the ship's belly.
-    const Vec3& g = b.felt;
-    const double rates[4] = {
-        strainRate(kSideways, std::abs(g.x)),
-        g.y > 0 ? strainRate(kIntoSeat, g.y) : strainRate(kOutOfSeat, -g.y),
-        g.z < 0 ? strainRate(kHeadToFeet, -g.z) : strainRate(kFeetToHead, g.z),
-        strainRate(kSpinning, length(b.spin) * 30 / kPi),
-    };
+    const std::array<double, 4> rates = crewStrain(b.felt, length(b.spin));
     for (size_t i = 0; i < 4; ++i) {
         strain_[i] = rates[i] > 0 ? strain_[i] + rates[i] * kStep : std::max(0.0, strain_[i] - kStep / 120);
         if (strain_[i] > 1) harm += 0.4 * rates[i];  // three and a half times the limit is fatal
