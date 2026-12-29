@@ -284,7 +284,7 @@ void Player::explain(const Sim& sim, const Autopilot& crew, Guide& g) const {
                 g.text = e.fire && !b->modules[0].purged ? "Fire in the engine bay. The bottle is the first thing to try."
                        : e.thinAir ? "The air is thin enough. Split off now and fly the ship home."
                        : "Your call: leave in the capsule now, or hold on until the air is thin and save the ship too.";
-            } else if (alt < 500) { g.title = "Straight up"; g.text = "Clear the tower. Keep the needle on the orange ring."; }
+            } else if (alt < 500) { g.title = "Straight up"; g.text = "Clear the tower. Keep the cross on the ring."; }
             else if (b->dynamicPressure > 25000) { g.title = "Hardest part of the climb"; g.text = "The air pushes hardest here. Small, slow turns only."; }
             else if (g.ready) { g.title = "The booster is empty"; g.text = "Drop it, then light the ship's own engines."; }
             else { g.title = "Leaning over"; g.text = "Follow the ring as it moves. Orbit is mostly sideways speed, not height."; }
@@ -315,7 +315,7 @@ void Player::explain(const Sim& sim, const Autopilot& crew, Guide& g) const {
         case Phase::Landing: {
             const double height = std::max(0.0, alt - b->cg - 2.5);
             g.title = "Flip and land";
-            g.text = g.off > 40 * kDeg ? "Swing the nose up to the ring, engines lit." : "Keep the throttle on the mark and the needle on the ring.";
+            g.text = g.off > 40 * kDeg ? "Swing the nose up to the ring, engines lit." : "Keep the throttle on the mark and the cross on the ring.";
             const double brake = clamp(0.62 * most / b->mass - planet::kG0, 0.8, 16);
             g.sink = -dot(wind, up);
             g.sinkWanted = std::sqrt(2 * brake * std::max(0.0, height - 2)) * 0.94 + 1.2;

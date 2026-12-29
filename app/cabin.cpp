@@ -766,7 +766,7 @@ void Cabin::drawTalk(Hud& hud) const {
     if (!l) return;
     const float a = float(clamp(std::min((clock_ - l->start) / 0.12, (l->end - clock_) / 0.25), 0, 1));
     const Color who = l->who == Salvus ? kAi : l->who == Commander ? Color{255, 206, 96, 255} : Color{150, 226, 184, 255};
-    const float wide = 1120 * u, tall = hud.paragraph(l->text, 0, 0, 36, wide, BLANK, true), y = float(hud.height) - 236 * u - tall;
+    const float wide = 1120 * u, tall = hud.paragraph(l->text, 0, 0, 36, wide, BLANK, true), y = float(hud.height) - (inCharge == Flier::You ? 400 : 236) * u - tall;
     DrawRectangleRounded({w / 2 - wide / 2 - 28 * u, y - 44 * u, wide + 56 * u, tall + 60 * u}, 0.10f, 8, Fade(Color{8, 12, 18, 255}, 0.70f * a));
     hud.text(kRoles[l->who], w / 2, y - 36 * u, 24, Fade(who, a), true, 0.5f);
     hud.paragraph(l->text, w / 2, y - 4 * u, 36, wide, Fade(kInk, a), true, 0.5f);

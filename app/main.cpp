@@ -515,7 +515,7 @@ public:
             hud_.inside = inCabin();
             hud_.flier = flier_;
             hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
-            if (byHand()) hud_.drawFlying(sim_, player_);
+            if (byHand() && !help_) hud_.drawFlying(sim_, player_);
             if (!paused_ && canSkip()) hud_.drawSkip(fast_, !canvas_.id && CheckCollisionPointRec(GetMousePosition(), hud_.skipButton()));
         }
         if (inCabin() && opt_.hud && !menu_.isOpen()) cabin_.drawTalk(hud_);
