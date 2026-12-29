@@ -2,6 +2,7 @@
 #pragma once
 #include <vector>
 #include "director.hpp"
+#include "player.hpp"
 
 namespace salvus {
 
@@ -14,6 +15,8 @@ public:
     // The fast forward button, top right, offered in slow moments
     Rectangle skipButton() const;
     void drawSkip(bool on, bool hovered);
+    // The dial, the throttle and the next step, for a person at the controls
+    void drawFlying(const Sim& sim, const Player& player);
     void note(const std::string& s);   // a short message in the middle of the screen
     int width = 1280, height = 720;    // of the picture it is drawn on
     static Texture2D loadLogo();
@@ -23,6 +26,7 @@ public:
     float paragraph(const std::string& s, float x, float y, float size, float width, Color c, bool bold = false, float align = 0);
     // The rocket as a small diagram, `h` tall. Also used on the displays in the cabin.
     void vehicle(const Body& b, float x, float y, float h);
+    Flier flier = Flier::Crew;
     bool inside = false;      // in the cabin the crew says what is going on, so leave the panels out
 
 private:

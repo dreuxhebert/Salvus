@@ -53,14 +53,35 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 | G | Graphics quality: low, medium, high, ultra |
 | C | Widescreen cinema bars |
 | Tab | Follow the ship or the capsule |
-| X | Throw a meteoroid at it |
-| Z | Break something at random |
+| U | Throw a meteoroid at it |
+| J | Break something at random |
+| Y | Take the controls, or give them back to the crew |
 | H | Hide all text, for recording |
 | P | Save a screenshot |
 | F11 | Borderless full screen or window |
 | F1 | Help |
 
 Cameras 2 to 6 are bolted to the rocket. They stay with the part they sit on, so after the stages come apart camera 3 falls back to the sea with the booster. When that part is destroyed the picture breaks up and the view moves to the next part that has one. Once only the capsule is left, 3 and 5 look up at the parachutes.
+
+### Flying it yourself
+
+Mission select has a row that says who flies: the crew, or you. Salvus AI is shown there too, but it has not been trained yet. You can also press Y at any moment of a flight to take over or hand back.
+
+| Key | What it does |
+| --- | --- |
+| W, S | Nose over, nose up |
+| A, D | Nose left, right |
+| Q, E | Roll |
+| Shift, Ctrl | Throttle up, down |
+| Z, X | Full power, engines off |
+| Enter | Do the next step: light the engines, drop the booster, use the fire bottle, open parachutes. When it is too early it asks you to press again |
+| Backspace | Send the crew off in the capsule |
+| O | Let the computer steer, while you do the throttle and the decisions |
+| I | Safety limits on or off. On, they hold the nose close to the airflow in thick air and the push under 4 g |
+
+You don't need to know how to fly a rocket. The cross on the dial is where the nose points, the ring is where it should point, and the letters round it are the keys that move it there. The arrow beside the throttle shows the right power, and the box explains what is going on. The clock waits on the pad until you light the engines.
+
+![Flying it yourself](docs/fly.jpg)
 
 ## In the cabin
 

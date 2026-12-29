@@ -335,7 +335,7 @@ void Cabin::listen(const Sim& sim, const Autopilot& pilot) {
     const Body* home = sim.crewBody();
     const Body* stack = sim.stack();
     const bool aboard = home && home == stack;             // the capsule still sits on the ship
-    const bool ai = inCharge == InCharge::Salvus;
+    const bool ai = inCharge == Flier::Salvus;
     const bool well = sim.outcome().crewHealth > 0.05 && sim.outcome().crew != CrewFate::Lost;
     auto number = [](int n) { static const char* const w[] = {"No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"}; return std::string(w[std::clamp(n, 0, 9)]); };
     if (!well) { lines_.clear(); return; }
@@ -381,7 +381,7 @@ void Cabin::listen(const Sim& sim, const Autopilot& pilot) {
     if (pilot.decisionTime() > 0 && pilot.decisionTime() != known_.decision) {
         known_.decision = pilot.decisionTime();
         const bool fresh = t - known_.decision < 5;
-        if (fresh) say(ai ? Salvus : Commander, pilot.decision(), 2);
+        if (fresh && inCharge != Flier::You) say(ai ? Salvus : Commander, pilot.decision(), 2);   // whoever flies decides for themselves
         if (fresh && ai && (e.active || pilot.capsulePhase() == CapsulePhase::Escape)) say(Commander, "Copy, Salvus.");
     }
     if (const CapsulePhase c = pilot.capsulePhase(); c != known_.capsule) {
@@ -403,7 +403,7 @@ void Cabin::listen(const Sim& sim, const Autopilot& pilot) {
 void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
     const Body& home = *sim.crewBody();
     const Emergency& e = pilot.emergency();
-    const bool aboard = &home == sim.stack(), boosting = aboard && home.has(ModuleKind::Booster), ai = inCharge == InCharge::Salvus;
+    const bool aboard = &home == sim.stack(), boosting = aboard && home.has(ModuleKind::Booster), ai = inCharge == Flier::Salvus;
     const double health = sim.outcome().crewHealth, load = length(weight_), alt = planet::altitude(home.pos);
     const bool flying = home.active();
     const bool escaping = pilot.capsulePhase() == CapsulePhase::Escape;
@@ -590,7 +590,7 @@ void Cabin::build(const Sim& sim, double blend, Frame& f) const {
     in.alarm = alarm_;
     in.lamps = lamps_;
     in.plasma = plasma_;
-    const bool ai = inCharge == InCharge::Salvus;
+    const bool ai = inCharge == Flier::Salvus;
     for (int i = 0; i < 3; ++i) in.screenLight[i] = lerp(ai && i == 1 ? Vec3{0.35, 0.75, 1.1} : Vec3{0.62, 0.74, 0.92}, Vec3{1.25, 0.42, 0.34}, alarm_ * (i == 1 ? 0.9 : 0.45));
 
     in.items.push_back({&room_, {}, {}, 0, true, {}});
@@ -627,7 +627,7 @@ void Cabin::drawScreens(Hud& hud, const Sim& sim, const Autopilot& pilot) {
     ClearBackground(BLACK);
     const Body& home = *sim.crewBody();
     const Emergency& e = pilot.emergency();
-    const bool ai = inCharge == InCharge::Salvus, aboard = &home == sim.stack();
+    const bool ai = inCharge == Flier::Salvus, aboard = &home == sim.stack();
     const double t = sim.time(), alt = std::max(0.0, planet::altitude(home.pos));
     const Color back{5, 9, 15, 255}, line{40, 56, 74, 255};
     auto head = [&](float x, const std::string& s, Color c, Color ink = kInk) {
@@ -677,7 +677,7 @@ void Cabin::drawScreens(Hud& hud, const Sim& sim, const Autopilot& pilot) {
         if (trouble) head(x, pilot.capsulePhase() == CapsulePhase::Escape ? "ESCAPE" : "BOOSTER EMERGENCY", flash ? kBad : Color{110, 24, 20, 255});
         else head(x, "Decisions", {16, 26, 38, 255});
         const Color who = ai ? kAi : kInk;
-        const std::string badge = ai ? "SALVUS IN CHARGE" : "CREW IN CHARGE";
+        const std::string badge = ai ? "SALVUS IN CHARGE" : inCharge == Flier::You ? "YOU ARE IN CHARGE" : "CREW IN CHARGE";
         DrawRectangleRounded({x + 654, 14, 330, 56}, 0.4f, 10, ai ? kAi : Color{230, 234, 238, 255});
         hud.text(badge, x + 819, 20, 42, {8, 12, 18, 255}, true, 0.5f);
         if (e.active) {
@@ -766,7 +766,7 @@ void Cabin::drawTalk(Hud& hud) const {
     if (!l) return;
     const float a = float(clamp(std::min((clock_ - l->start) / 0.12, (l->end - clock_) / 0.25), 0, 1));
     const Color who = l->who == Salvus ? kAi : l->who == Commander ? Color{255, 206, 96, 255} : Color{150, 226, 184, 255};
-    const float wide = 1120 * u, tall = hud.paragraph(l->text, 0, 0, 36, wide, BLANK, true), y = float(hud.height) - 236 * u - tall;
+    const float wide = 1120 * u, tall = hud.paragraph(l->text, 0, 0, 36, wide, BLANK, true), y = float(hud.height) - (inCharge == Flier::You ? 400 : 236) * u - tall;
     DrawRectangleRounded({w / 2 - wide / 2 - 28 * u, y - 44 * u, wide + 56 * u, tall + 60 * u}, 0.10f, 8, Fade(Color{8, 12, 18, 255}, 0.70f * a));
     hud.text(kRoles[l->who], w / 2, y - 36 * u, 24, Fade(who, a), true, 0.5f);
     hud.paragraph(l->text, w / 2, y - 4 * u, 36, wide, Fade(kInk, a), true, 0.5f);

@@ -35,6 +35,8 @@ jobs:
           test -s cabin/frame_00000.png
           xvfb-run -a build/bin/salvus --size 640 360 --quality low --seconds 5 --fps 2 --press 1:down,1.5:enter,2:right,2.5:enter --record menu
           test -s menu/frame_00009.png
+          xvfb-run -a build/bin/salvus nominal --fly you --demo --camera third-person --from 100 --size 640 360 --quality low --record hands
+          test -s hands/frame_00000.png
       - uses: actions/upload-artifact@v4
         with:
           name: salvus-${{ matrix.name }}
