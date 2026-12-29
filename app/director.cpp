@@ -140,7 +140,7 @@ bool Director::mount(Shot s, const Sim& sim, Mount& m) {
         return true;
     };
     const auto Booster = ModuleKind::Booster, Ship = ModuleKind::Ship, Capsule = ModuleKind::Capsule;
-    auto parachutes = [&] { return on(Capsule) && put({0.5, 3.6, 3.2}, {-0.05, 1, -0.10}, {0, 0, 1}, 62); };
+    auto parachutes = [&] { return on(Capsule) && put({0.4, 1.0, 3.9}, {-0.04, 1, -0.34}, {0, 0, 1}, 76); };
     switch (s) {
         case Shot::BodyDown:
             if (on(Ship)) return put({0.9, 19.9, 5.2}, {-0.06, -1, -0.20}, {0, 0, 1}, 74);
@@ -291,6 +291,7 @@ void Director::update(const Sim& sim, const Autopilot& pilot, double blend, doub
     const bool canopy = small && b->modules[0].chutes.back().deployed && b->active();
     const double sizeGoal = small ? (canopy ? 1.3 : 0.30) : len > 40 ? 1.35 : 0.72;
     size_ = size_ > 0 ? size_ * std::pow(sizeGoal / size_, 1 - std::exp(-1.6 * dt)) : sizeGoal;
+    lift_ += ((canopy ? 23.0 : 0.0) - lift_) * (1 - std::exp(-1.6 * dt));     // room for the parachutes
     north_ = normalize(reject(north_, up), anyPerpendicular(up));
 
     if (shot == Shot::Auto) {
@@ -369,7 +370,7 @@ void Director::update(const Sim& sim, const Autopilot& pilot, double blend, doub
             v.fov = m.fov;
             // Hull cameras carry a light for the night side
             const Vec3 out = at.rot.rotate(normalize(Vec3{m.pos.x, 0, m.pos.z}));
-            v.lamp = std::max(m.lamp, 0.8 * (1 - smoothstep(-0.05, 0.25, dot(sun, up) < -0.05 ? -1.0 : dot(sun, out))));
+            v.lamp = std::max(m.lamp, 0.5 * (1 - smoothstep(-0.05, 0.25, dot(sun, up) < -0.05 ? -1.0 : dot(sun, out))));
             v.ear = Ear::Hull;
             turn(v);
             const Vec3 r = normalize(cross(v.forward, v.up)), u = cross(r, v.forward);
@@ -459,8 +460,9 @@ void Director::update(const Sim& sim, const Autopilot& pilot, double blend, doub
                 slide_ = slideGoal_ = 0;
                 adopt_ = false;
             }
-            const Vec3 focus = middle + axis * (len * slide_) + shift_ + (canopy ? up * (18 * size_) : Vec3{});
-            const Vec3 dir = (north_ * std::cos(yaw_) + east * std::sin(yaw_)) * std::cos(pitch_) + up * std::sin(pitch_);
+            const Vec3 focus = middle + axis * (len * slide_) + shift_ + up * lift_;
+            const Vec3 flat = north_ * std::cos(yaw_) + east * std::sin(yaw_);
+            const Vec3 dir = flat * std::cos(pitch_) + up * std::sin(pitch_);
             v.pos = focus + dir * (distance_ * size_);
             // Stay out of the hull when zoomed right in
             const Vec3 off = v.pos - middle;
@@ -470,7 +472,7 @@ void Director::update(const Sim& sim, const Autopilot& pilot, double blend, doub
             const double ground = length(v.pos + centre) - planet::kRadius;
             if (ground < 1.5) v.pos += up * (1.5 - ground);
             v.forward = normalize(focus - v.pos);
-            v.up = up;
+            v.up = up * std::cos(pitch_) - flat * std::sin(pitch_);     // still well defined straight above
             v.fov = 42;
             v.pos += Vec3{wobble(31, 0), wobble(35, 1), wobble(33, 2)} * (0.03 * shake);
             break;

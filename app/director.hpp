@@ -68,6 +68,7 @@ private:
     double yawGoal_ = kYaw, pitchGoal_ = kPitch, distanceGoal_ = kDistance, slideGoal_ = 0;
     Vec3 north_{0, 0, -1};              // a compass carried along with the rocket, so the view never swings by itself
     double size_ = 0;                   // how far out to stand for this vehicle, eased when it splits
+    double lift_ = 0;                   // looking above the capsule, at its parachutes
     double length_ = 0;                 // of the subject on the last frame
     Vec3 shift_;                        // left over from the last subject, fades out
     bool adopt_ = false;                // work out yaw, pitch and distance from the picture on screen
