@@ -297,7 +297,8 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
             else if (ship.prop < 2200) abandon("Not enough propellant to land: crew takes the parachutes");
             else if (ship.legs < 0.4) abandon("Landing legs are gone: crew takes the parachutes");
             else if (planet::isWater(g) && length(g - planet::kLandingSite) > 6000) abandon("Coming down at sea: crew takes the parachutes");
-            else if (ship.avionics < 0.35) abandon("Cannot trust the flight computer to land: crew takes the parachutes");
+            // A sick computer wastes thruster fuel, and the flaps alone cannot hold it steady.
+            else if (ship.avionics < (ship.rcsProp > 0 ? 0.35 : 0.7)) abandon("Cannot trust the flight computer to land: crew takes the parachutes");
         }
         // Just before the air gets thick. The capsule has its own heat shield.
         else if (phase_ == Phase::Entry && alt > 85000 && alt < 125000 && length(b.vel) > 3000) {
@@ -393,7 +394,9 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
                 nose = a > lim ? normalize(lerp(v, aim, lim / a)) : aim;
             }
             c.nose = nose;
-            c.belly = -east;
+            // Roll as it climbs, so that the belly ends up underneath: the side that can take the
+            // wind if the ship has to turn back.
+            c.belly = axisAngle(up, kPi * smoothstep(500, 6000, alt)).rotate(-east);
             double thrust = full;
             if (b.dynamicPressure > 27000) thrust *= lerp(1.0, 0.65, clamp((b.dynamicPressure - 27000) / 8000, 0, 1));
             thrust = std::min(thrust, b.mass * planet::kG0 * 4.0);  // keep it to 4 g
@@ -594,7 +597,10 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
         if (impact_.valid) {
             Vec3 miss = planet::kLandingSite - impact_.pos;
             // The landing flip burns sideways before it burns up. Leave room for that.
-            if (alt < 12000) miss -= normalize(reject(planet::groundRotation(t).unrotate(b.rot.rotate({0, 1, 0})), {0, 1, 0})) * kFlipReach;
+            // Settle on one heading for that, or the aim would circle round with the nose.
+            if (alt < 12000 && length(approach_) < 0.5)
+                approach_ = normalize(reject(planet::groundRotation(t).unrotate(b.rot.rotate({0, 1, 0})), {0, 1, 0}));
+            miss -= approach_ * kFlipReach;
             miss.y = 0;
             const bool reachable = length(miss) < 400000;
             // Split the miss into along-track and cross-track. Along-track is steered by
@@ -631,6 +637,11 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     // Turning the whole ship to face a tiny miss is not worth it.
     if (std::abs(steer_) < 3 * kDeg) axis = normalize(reject(nose, v), axis);
     double tilt = steer_;
+    if (alt < 3500 && length(approach_) > 0.5) {
+        const Vec3 ahead = normalize(reject(planet::groundRotation(t).rotate(approach_), v), axis);
+        tilt *= dot(axis, ahead);
+        axis = ahead;
+    }
     if (b.dynamicPressure < 20) {
         // No air yet: get into position, belly down the flight path, nose up.
         axis = normalize(reject(up, v), anyPerpendicular(v));
@@ -686,7 +697,9 @@ void Autopilot::land(const Sim& sim, const Body& b, Command& c) {
 
     const Vec3 a = push + up * std::max(vertical, 3.0);
     c.nose = normalize(a);
-    c.belly = b.rot.rotate({0, 0, 1});
+    // Swing straight up without rolling. Lying flat, "keep the belly where it is" has no answer.
+    const Vec3 now = b.rot.rotate({0, 1, 0});
+    c.belly = axisAngle(normalize(cross(now, c.nose), anyPerpendicular(now)), angleBetween(now, c.nose)).rotate(b.rot.rotate({0, 0, 1}));
     c.maxRate = 0.7;
     const double facing = dot(b.rot.rotate({0, 1, 0}), c.nose);
     // Keep every engine lit until nearly down: they steer, and a restart takes two seconds.

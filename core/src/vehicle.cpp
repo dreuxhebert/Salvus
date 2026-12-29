@@ -153,10 +153,10 @@ Module makeShip() {
     // Areas and places are those of the 3D model.
     m.flaps = {{{2.95, 4.5, 0.55}, 1, 1.7, 30}, {{-2.95, 4.5, 0.55}, -1, 1.7, 30},
                {{2.95, 15.9, 0.5}, 1, 1.0, 6.5}, {{-2.95, 15.9, 0.5}, -1, 1.0, 6.5}};
-    // Pods front left, front right, aft left, aft right. Each pushes to the belly, to the back
-    // and inwards, so any three pods can still turn the ship every way.
-    for (double y : {18.9, 1.4}) for (double s : {1.0, -1.0}) {
-        const Vec3 pod{s * (y > 9 ? 2.0 : 2.85), y, y > 9 ? -1.9 : -0.95};
+    // Pods front left, front right, aft left, aft right, just clear of the flaps. Each pushes to
+    // the belly, to the back and inwards, so any three pods can still turn the ship every way.
+    for (double y : {18.9, 0.4}) for (double s : {1.0, -1.0}) {
+        const Vec3 pod{s * (y > 9 ? 2.9 : 3.1), y, 0};
         for (const Vec3& push : {Vec3{0, 0, 1}, Vec3{0, 0, -1}, Vec3{-s, 0, 0}}) m.jets.push_back({pod, push, 2000});
     }
     m.rcsProp = 1200;
@@ -183,7 +183,7 @@ Module makeCapsule() {
     // Pods between the escape engines. Each pushes both ways round and downwards.
     for (int i = 0; i < 4; ++i) {
         const double a = kPi / 4 + i * kPi / 2;
-        const Vec3 pod{1.95 * std::cos(a), 1.6, 1.95 * std::sin(a)}, round{-std::sin(a), 0, std::cos(a)};
+        const Vec3 pod{2.03 * std::cos(a), 1.6, 2.03 * std::sin(a)}, round{-std::sin(a), 0, std::cos(a)};
         for (const Vec3& push : {round, -round, Vec3{0, -1, 0}}) m.jets.push_back({pod, push, 400});
     }
     m.rcsProp = 200;
