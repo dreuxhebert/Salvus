@@ -1,12 +1,28 @@
 // Shared by every scene shader: noise, log depth, atmosphere, clouds, shadows.
 // All positions are relative to the camera and use the ground axes (x east, y up, z south).
 const float PI = 3.14159265;
-const float R = 6371000.0;
 const float LOG_FAR = 26.575425;         // log2(1e8)
+const float SUN_E = 16.0;
+#ifdef WORLD                             // any other world: its size and air come from Frame::world
+uniform float uWorldR;
+uniform vec3 uBetaR, uBetaO, uDustTint, uAmbient, uGroundTint;
+uniform float uBetaM, uAirH, uAirTop;
+#define R uWorldR
+#define BETA_R uBetaR
+#define BETA_O uBetaO
+#define BETA_M uBetaM
+#define AIR_HR uAirH
+#define AIR_HM uAirH
+#define AIR_TOP uAirTop
+#else
+const float R = 6371000.0;
 const vec3 BETA_R = vec3(5.8e-6, 13.5e-6, 33.1e-6);
 const vec3 BETA_O = vec3(0.65e-6, 1.88e-6, 0.085e-6);
 const float BETA_M = 3.0e-6;
-const float SUN_E = 16.0;
+const float AIR_HR = 8000.0;
+const float AIR_HM = 1200.0;
+const float AIR_TOP = 90000.0;
+#endif
 
 uniform vec3 uCamUp;     // planet centre -> camera, unit
 uniform float uCamH;     // camera altitude, m
@@ -116,15 +132,23 @@ float airMass(float X, float h, float c) {
 vec3 sunlightAt(float h, vec3 up) {
     float c = dot(up, uSun);
     h = max(h, 0.0);
-    float odR = 8000.0 * airMass(R / 8000.0, h / 8000.0, c);
-    float odM = 1200.0 * airMass(R / 1200.0, h / 1200.0, c);
+#ifdef WORLD
+    float past = (R + h) * sqrt(max(1.0 - c * c, 0.0)) - R;        // how far sunlight misses the ground by
+    float night = c < 0.0 ? smoothstep(-0.004 * R, 0.002 * R, past) : 1.0;
+    if (BETA_M <= 0.0) return vec3(night);
+#endif
+    float odR = AIR_HR * airMass(R / AIR_HR, h / AIR_HR, c);
+    float odM = AIR_HM * airMass(R / AIR_HM, h / AIR_HM, c);
     return exp(-(BETA_R * odR + BETA_O * odR + BETA_M * 1.1 * odM));
 }
 // Light scattered into the view between the camera and distance tmax. T is what survives.
 vec3 airLight(vec3 dir, float tmax, int steps, out vec3 T) {
     T = vec3(1.0);
-    vec2 s = shell(dir, 90000.0);
-    float a = uCamH > 90000.0 ? s.x : 0.0;
+#ifdef WORLD
+    if (BETA_M <= 0.0) return vec3(0.0);
+#endif
+    vec2 s = shell(dir, AIR_TOP);
+    float a = uCamH > AIR_TOP ? s.x : 0.0;
     float b = min(s.y, tmax);
     if (s.x > s.y || b <= max(a, 0.0)) return vec3(0.0);
     a = max(a, 0.0);
@@ -141,7 +165,7 @@ vec3 airLight(vec3 dir, float tmax, int steps, out vec3 T) {
         prev = next;
         vec3 p = dir * t;
         float h = max(altitudeOf(p), 0.0);
-        float dR = exp(-h / 8000.0) * dt, dM = exp(-h / 1200.0) * dt;
+        float dR = exp(-h / AIR_HR) * dt, dM = exp(-h / AIR_HM) * dt;
         vec3 tau = (BETA_R + BETA_O) * (odR + 0.5 * dR) + BETA_M * 1.1 * (odM + 0.5 * dM);
         vec3 view = exp(-tau);
         vec3 sun = sunlightAt(h, upAt(p));
@@ -152,12 +176,19 @@ vec3 airLight(vec3 dir, float tmax, int steps, out vec3 T) {
         odR += dR; odM += dM;
     }
     T = exp(-((BETA_R + BETA_O) * odR + BETA_M * 1.1 * odM));
+#ifdef WORLD   // dust: forward light is bluish, the rest takes the colour of the ground
+    vec3 near = mix(uDustTint, vec3(0.80, 0.92, 1.10), pow(max(mu, 0.0), 6.0) * 0.8);
+    return SUN_E * (sumR * BETA_R * phR + sumM * BETA_M * phM * near + ms * BETA_M * uDustTint * 0.050);
+#endif
     return SUN_E * (sumR * BETA_R * phR + sumM * BETA_M * phM + ms * BETA_R * 0.014);
 }
 
 // Light from the whole sky, for shading things. Cheap fit, not physics.
 vec3 skyAmbient(float h, vec3 up) {
     float c = dot(up, uSun);
+#ifdef WORLD
+    return uAmbient * smoothstep(-0.15, 0.45, c) * (BETA_M > 0.0 ? exp(-max(h, 0.0) / uAirH) : 1.0) + vec3(0.004, 0.0045, 0.006);
+#endif
     float day = smoothstep(-0.20, 0.35, c);
     vec3 low = mix(vec3(0.25, 0.28, 0.43), vec3(0.18, 0.30, 0.62), smoothstep(0.0, 0.45, c));
     return mix(low, vec3(0.05, 0.08, 0.16), 1.0 - exp(-max(h, 0.0) / 16000.0)) * day * 1.7 + vec3(0.0022, 0.0034, 0.0075);
@@ -171,6 +202,10 @@ vec3 surroundings(vec3 r, vec3 up, float h, float rough, vec3 sun, vec3 amb) {
     vec3 sky = mix(amb * 2.3 + sun * 0.20 * inAir, amb * 1.0, pow(max(y, 0.0), 0.45)) + glow * exp(-3.0 * max(y, 0.0));
     float day = max(dot(up, uSun), 0.0);
     vec3 ground = mix(vec3(0.17, 0.16, 0.12), vec3(0.10, 0.17, 0.26), smoothstep(2000.0, 40000.0, h)) * (sun * day * 2.2 + amb);
+#ifdef WORLD
+    ground = uGroundTint * (sun * day * 2.6 + amb) * min(1.0, 2.0 * R * R / ((R + h) * (R + h)));
+    if (BETA_M <= 0.0) sky = vec3(0.004) + sun * 40.0 * smoothstep(0.9996 - 0.03 * rough, 1.0, towards);
+#endif
     float w = mix(0.02, 0.6, rough);
     return mix(ground, sky, smoothstep(-w, w, y));
 }
@@ -207,6 +242,9 @@ float cloudDensity(vec3 p, int octaves) {
 }
 // How much of a point is hidden by cloud between it and the camera.
 float cloudBetween(vec3 dir, float dist) {
+#ifdef WORLD
+    return 0.0;
+#endif
     if (uCamH > 30000.0) {
         vec2 s = shell(dir, CLOUD_TOP);
         if (s.x > s.y || s.x <= 0.0 || s.x > dist) return 0.0;
@@ -256,6 +294,9 @@ vec3 fireLight(vec3 p, vec3 n, float wrap, float soft) {
     return uFire * max((dot(n, L) / sqrt(d2 + 0.01) + wrap) / (1.0 + wrap), 0.0) / (d2 + soft);
 }
 vec3 floodLight(vec3 p, vec3 n) {
+#ifdef WORLD
+    return vec3(0.0);
+#endif
     if (uFlood <= 0.0) return vec3(0.0);
     vec3 sum = vec3(0.0), g = p + uCamPos;
     if (dot(g, g) > 250000.0) return sum;
