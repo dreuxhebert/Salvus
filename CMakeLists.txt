@@ -59,7 +59,7 @@ if(SALVUS_BUILD_APP)
         COMMAND ${CMAKE_COMMAND} -DOUT=${generated} "-DFILES=${asset_list}" -P ${CMAKE_SOURCE_DIR}/app/embed.cmake
         DEPENDS ${assets} app/embed.cmake VERBATIM)
     add_executable(salvus
-        app/main.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/hud.cpp ${generated})
+        app/main.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp ${generated})
     target_include_directories(salvus PRIVATE app)
     target_include_directories(salvus SYSTEM PRIVATE ${raylib_SOURCE_DIR}/src)  # for the OpenGL loader inside raylib
     target_link_libraries(salvus PRIVATE salvus_core raylib)
@@ -73,7 +73,9 @@ if(SALVUS_BUILD_TESTS)
         SOURCE_SUBDIR do_not_configure)
     FetchContent_MakeAvailable(doctest)
     enable_testing()
-    add_executable(salvus_tests tests/test_core.cpp tests/test_physics.cpp tests/test_controls.cpp tests/test_mission.cpp)
+    add_executable(salvus_tests tests/test_core.cpp tests/test_physics.cpp tests/test_controls.cpp tests/test_mission.cpp
+        tests/test_sound.cpp app/synth.cpp app/soundscape.cpp)
+    target_include_directories(salvus_tests PRIVATE app)
     target_include_directories(salvus_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
     target_link_libraries(salvus_tests PRIVATE salvus_core)
     salvus_warnings(salvus_tests)

@@ -58,7 +58,7 @@ struct Models {
     Mesh shipLeg;            // hinge at the origin, folded up along +Y
     Mesh boosterBell, shipBell, landingBell;
     Mesh canopy, lines;      // unit parachute: rim radius 1 at y = 0, lines meet at y = -3
-    Mesh rock, panel;
+    Mesh rock, panel, tile;
     Mesh ground, arm;        // launch site, and the swinging access arm (hinge at the origin)
     Mesh plants;             // palms, bushes and grass around the base
     Mesh ball;               // unit sphere

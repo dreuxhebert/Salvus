@@ -5,6 +5,8 @@ namespace salvus {
 void Scene::reset() {
     particles_.clear();
     scars_.clear();
+    gaps_.clear();
+    shield_ = 1;
     seen_ = 0;
     flash_ = shake_ = legs_ = arm_ = blastPower_ = 0;
 }
@@ -35,7 +37,38 @@ Pose Scene::poseOf(const Sim& sim, const Body& b, double blend) {
     return {planet::toGround(lerp(b.prevPos, b.pos, blend), t), normalize(g * nlerp(b.prevRot, b.rot, blend))};
 }
 
+// The sim says how much of the heat shield is left. Take the tiles off where it was hit.
+void Scene::watchShield(const Sim& sim, size_t firstEvent) {
+    for (const Body& b : sim.bodies()) {
+        const int at = b.find(ModuleKind::Ship);
+        if (at < 0) continue;
+        const Module& m = b.modules[size_t(at)];
+        const double lost = shield_ - m.shield;
+        if (lost < 0.02) return;
+        shield_ = m.shield;
+        double angle = kPi / 2 - 0.25, y = 0.5 * m.length;
+        for (const Hazard& h : sim.scenario().hazards)
+            if (h.type == HazardType::ShieldDamage && std::abs(h.time - sim.time()) < 0.5) { angle = h.azimuth; y = h.height * m.length; }
+        const Pose p = poseOf(sim, b, 1);
+        for (size_t i = firstEvent; i < sim.events().size(); ++i) if (sim.events()[i].type == EventType::Impact) {
+            const Vec3 local = p.rot.unrotate(sim.events()[i].pos - p.pos) + Vec3{0, b.cg - b.baseOf(at), 0};
+            angle = std::atan2(local.z, local.x); y = local.y;
+        }
+        angle = clamp(angle, 0.5, kPi - 0.5);
+        y = clamp(y, 1.5, m.length - 5);
+        const Vec3 out{std::cos(angle), 0, std::sin(angle)}, on = out * m.radius + Vec3{0, y, 0};
+        const double r = 0.45 + 2.0 * std::sqrt(lost);
+        if (gaps_.size() == 4) gaps_.erase(gaps_.begin());
+        gaps_.push_back({float(on.x), float(on.y), float(on.z), float(r)});
+        const Vec3 vel = planet::groundRotation(sim.time()).unrotate(b.vel - planet::airVelocity(b.pos));
+        // The particles still have this step to move
+        particles_.shed(p.pos + p.rot.rotate(on + Vec3{0, b.baseOf(at) - b.cg, 0}) - vel * Sim::kStep, vel, p.rot.rotate(out), r, int(30 + 110 * lost));
+        return;
+    }
+}
+
 void Scene::afterStep(const Sim& sim, double dt) {
+    const size_t before = seen_;
     for (; seen_ < sim.events().size(); ++seen_) {
         const Event& e = sim.events()[seen_];
         particles_.burst(e);
@@ -66,6 +99,7 @@ void Scene::afterStep(const Sim& sim, double dt) {
             }
         }
     }
+    watchShield(sim, before);
     blastPower_ *= std::exp(-dt * 1.7);
     particles_.update(dt);
     particles_.follow(sim, dt);
@@ -105,8 +139,10 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
         d.frost = m.propCapacity > 0 ? smoothstep(0.02, 0.25, m.prop / m.propCapacity) * (1 - smoothstep(60, 300, sim.time())) : 0;
         d.plasma = std::pow(glow, 1.3) * 1.5;
         if (auto s = scars_.find({int(m.kind), 0}); s != scars_.end()) d.scars = s->second;
-        f.items.push_back(d);
-        if (m.kind == ModuleKind::Capsule) {
+        if (m.kind == ModuleKind::Ship) d.gaps = gaps_;
+        const bool around = insideCapsule && m.kind == ModuleKind::Capsule;
+        if (!around) f.items.push_back(d);
+        if (m.kind == ModuleKind::Capsule && !around) {
             DrawItem shield = d;
             shield.mesh = &models_.capsuleShield;
             f.items.push_back(shield);
@@ -118,6 +154,7 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
             DrawItem plate = d;
             plate.mesh = &models_.flaps[k];
             plate.scars.clear();
+            plate.gaps.clear();
             plate.pos = at({flap.hinge.x, base, flap.hinge.z});
             plate.rot = pose.rot * axisAngle({0, 1, 0}, flap.side * flap.fold());
             plate.scale.x = 0.3 + 0.7 * flap.health;     // what is left after a break
@@ -291,9 +328,15 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
         f.fireColor = Vec3{1.0, 0.6, 0.28} * (blastPower_ * 400000);
     }
 
+    if (view.lamp >= 1 || (view.lamp > 0 && brightest < 0.01 && blastPower_ <= 0.02)) {
+        f.firePos = view.pos;
+        f.fireColor = Vec3{1.0, 0.95, 0.86} * (view.lamp * (view.lamp < 1 && dot(f.sun, up) > 0 ? 7000 : 1500));   // must hold its own against a daylight exposure
+    }
+
     // Near the pad the tower should cast shadows too.
     if (camAlt < 600 && length(f.shadowCentre) < 300) { f.shadowCentre = {-10, 45, 0}; f.shadowRadius = 150; }
     else f.shadowRadius = 48;
+    if (view.ear == Ear::Hull && camAlt > 600) f.shadowCentre = view.pos + view.forward * 25;
     if (!main) f.shadowCentre = view.pos + view.forward * 60;
 
     shake_ = 0;
@@ -302,7 +345,7 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
         shake_ = clamp(brightest / 3.6 * 90 / (d + 60), 0, 1) * std::min(1.0, planet::atmosphere(camAlt).density + 0.08);
     }
     shake_ = std::min(1.5, shake_ + blastPower_ * clamp(600 / (length(blastPos_ - view.pos) + 100), 0, 1.5));
-    particles_.collect(f, Sim::kStep * (1 - blend), &models_.panel, &models_.rock);
+    particles_.collect(f, Sim::kStep * (1 - blend), &models_.panel, &models_.rock, &models_.tile);
     f.time += waited_;
 }
 

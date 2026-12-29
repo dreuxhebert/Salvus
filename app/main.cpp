@@ -1,4 +1,5 @@
 // Window, input and the main loop.
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -6,12 +7,14 @@
 #include <functional>
 #include <string>
 #include <utility>
+#include "cabin.hpp"
 #include "director.hpp"
 #include "home.hpp"
 #include "hud.hpp"
 #include "menu.hpp"
 #include "salvus/autopilot.hpp"
 #include "scene.hpp"
+#include "speaker.hpp"
 
 using namespace salvus;
 
@@ -26,7 +29,7 @@ struct Options {
     bool fixedScale = false;
     std::string record;            // folder for a frame-by-frame recording
     double from = 0, seconds = 0, fps = 60;
-    Shot shot = Shot::Auto;
+    Shot shot = Shot::Count;       // Count: not asked for
     Daylight daylight = Daylight::Morning;
     int quality = 2, blur = 1;
     bool bars = false;
@@ -34,6 +37,8 @@ struct Options {
     bool smart = true;
     Plan plan = Plan::Judge;
     bool fixedSeed = false;
+    bool sound = true;
+    InCharge inCharge = InCharge::Crew;
     std::vector<std::pair<double, int>> presses;   // keys to press by itself: when, which
 };
 
@@ -43,17 +48,20 @@ void usage() {
         "  --seed N              repeat a flight exactly\n"
         "  --plan NAME           how a hit booster is handled: judge, carry-on,\n"
         "                        escape, hold or split\n"
+        "  --in-charge WHO       crew or salvus: who the cabin shows making the decisions\n"
         "  --window              start in a window (F11 switches)\n"
         "  --size W H            window or recording size\n"
         "  --scale S             render scale: 2 is sharper, 0.5 is faster\n"
         "  --quality NAME        low, medium, high or ultra\n"
         "  --time NAME           morning, day, sunset or twilight\n"
-        "  --camera NAME         auto, tracking, chase, onboard, pad, wide,\n"
-        "                        lagoon, engines, tower or flyby\n"
+        "  --camera NAME         third-person, body-down, body-up, engines, staging,\n"
+        "                        flap, tracking, pad, auto or free. Flights start in\n"
+        "                        third-person, recordings in auto\n"
         "  --cinema              widescreen bars, no text\n"
         "  --no-hud              hide all text\n"
+        "  --mute                start without sound (B switches)\n"
         "Recording, frame by frame, smooth on any computer:\n"
-        "  --record FOLDER       save numbered PNG frames, then quit\n"
+        "  --record FOLDER       save numbered PNG frames and sound.wav, then quit\n"
         "  --from T --seconds S  which part of the flight (mission seconds)\n"
         "  --fps N               frames per second (60)\n"
         "  --blur N              motion blur, N pictures averaged per frame (try 8)\n"
@@ -86,10 +94,12 @@ bool parse(int argc, char** argv, Options& o) {
         auto num = [&] { return std::atof(argv[++i]); };
         if (a == "--seed" && left) { o.seed = std::strtoull(argv[++i], nullptr, 10); o.fixedSeed = true; }
         else if (a == "--plan" && left) { if (!parsePlan(argv[++i], o.plan)) { usage(); return false; } }
+        else if (a == "--in-charge" && left) o.inCharge = std::string(argv[++i]) == "salvus" ? InCharge::Salvus : InCharge::Crew;
         else if (a == "--window") o.window = true;
         else if (a == "--size" && left > 1) { o.width = int(num()); o.height = int(num()); }
         else if (a == "--scale" && left) { o.scale = float(clamp(num(), 0.25, 3)); o.fixedScale = true; }
         else if (a == "--no-hud") o.hud = false;
+        else if (a == "--mute") o.sound = false;
         else if (a == "--record" && left) o.record = argv[++i];
         else if (a == "--from" && left) o.from = num();
         else if (a == "--seconds" && left) o.seconds = num();
@@ -98,8 +108,8 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--orbit" && left > 2) { o.yaw = num(); o.pitch = num(); o.zoom = num(); }
         else if (a == "--camera" && left) {
             const std::string n = argv[++i];
-            const char* names[] = {"auto", "tracking", "chase", "onboard", "pad", "wide", "lagoon", "engines", "tower", "flyby"};
-            for (int k = 0; k < int(std::size(names)); ++k) if (n == names[k]) o.shot = Shot(k);
+            for (const ViewKey& v : kViews) if (n == v.id) o.shot = v.shot;
+            if (o.shot == Shot::Count) { usage(); return false; }
         }
         else if (a == "--time" && left) {
             const std::string n = argv[++i];
@@ -116,6 +126,7 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a[0] != '-') o.scenario = a;
         else { usage(); return false; }
     }
+    if (o.shot == Shot::Count) o.shot = o.record.empty() ? Shot::Orbit : Shot::Auto;
     if (!o.scenario.empty() && o.scenario != "random" && !findScenario(o.scenario)) {
         std::printf("There is no mission called '%s'. Choose from:\n", o.scenario.c_str());
         for (const Scenario& s : scenarios()) std::printf("  %-15s %s\n", s.id.c_str(), s.summary.c_str());
@@ -138,21 +149,27 @@ public:
         logo_ = Hud::loadLogo();
         menu_.load(logo_);
         renderer_.setDecal(logo_);
+        cabin_.load(logo_);
+        cabin_.inCharge = o.inCharge;
         director_.shot = o.shot;
+        sound_ = o.sound;
+        if (o.record.empty()) speaker_.open(); else speaker_.startFile();
+        setVolume();
         if (o.scenario.empty()) goHome();
         else start(o.scenario == "random" ? randomScenario(seed_) : *findScenario(o.scenario));
-        director_.orbitBy(-o.yaw, o.pitch);
+        director_.orbitBy(o.yaw, o.pitch);
         director_.zoomBy(o.zoom);
+        director_.settle();
     }
 
     void start(const Scenario& s) {
         scenario_ = s;
         sim_.reset(s, seed_);
         pilot_.reset();
+        cabin_.reset();
         scene_.reset();
-        const Shot keep = director_.shot;
         director_.reset();
-        director_.shot = keep;
+        speaker_.with([](Soundscape& s) { s.reset(); });
         owed_ = 0;
         paused_ = fast_ = false;
         atHome_ = false;
@@ -295,8 +312,22 @@ public:
         readKeys();
         lastInput_ = clock_;
     }
+    // Every way of switching views goes through here.
+    void setView(Shot s) {
+        if (s == Shot::Cabin && !cabin_.available(sim_)) return;
+        if (s == Shot::Cabin && director_.shot == Shot::Cabin) cabin_.nextAngle();
+        director_.pick(s);
+    }
+    bool inCabin() const { return !atHome_ && director_.shot == Shot::Cabin && cabin_.available(sim_); }
     void readKeys() {
         if (hit(KEY_F11)) ToggleBorderlessWindowed();
+        if (hit(KEY_B)) { sound_ = !sound_; setVolume(); say(sound_ ? "Sound on" : "Sound off"); }
+        if (hit(KEY_MINUS) || hit(KEY_EQUAL)) {
+            loud_ = clamp(loud_ + (hit(KEY_EQUAL) ? 0.1 : -0.1), 0, 1);
+            sound_ = true;
+            setVolume();
+            say("Volume " + std::to_string(int(std::lround(loud_ * 100))) + "%");
+        }
         if (next_) return;                      // on the way somewhere else
         if (hit(KEY_L)) {
             scene_.daylight = Daylight((int(scene_.daylight) + 1) % int(Daylight::Count));
@@ -331,20 +362,24 @@ public:
         if (offered && (hit(KEY_F) || (onButton && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)))) fast_ = !fast_;
         if (hit(KEY_H)) opt_.hud = !opt_.hud;
         if (hit(KEY_TAB)) director_.toggleSubject();
-        for (int k = 0; k < 9; ++k) if (hit(KEY_ONE + k)) director_.shot = Shot(k);
-        if (hit(KEY_ZERO)) director_.shot = Shot::Flyby;
-        if (hit(KEY_V)) director_.shot = director_.shot == Shot::Free ? Shot::Auto : Shot::Free;
+        for (const ViewKey& v : kViews) if (hit(v.key)) setView(v.shot == Shot::Free && director_.shot == Shot::Free ? Shot::Orbit : v.shot);
         if (director_.shot == Shot::Free) {
             auto axis = [](int plus, int minus) { return double(IsKeyDown(plus)) - double(IsKeyDown(minus)); };
             const double speed = IsKeyDown(KEY_LEFT_SHIFT) ? 120 : IsKeyDown(KEY_LEFT_CONTROL) ? 4 : 25;
             director_.fly(Vec3{axis(KEY_D, KEY_A), axis(KEY_E, KEY_Q), axis(KEY_W, KEY_S)} * speed, std::min(0.05, double(GetFrameTime())));
         }
         if (hit(KEY_C)) bars_ = !bars_;
-        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !pressedButton_) {
+        if (inCabin()) {
             const Vector2 d = GetMouseDelta();
-            director_.orbitBy(d.x * 0.004, d.y * 0.004);
+            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !pressedButton_) cabin_.look(d.x * 0.003, d.y * 0.003);
+            cabin_.zoom(std::pow(0.92, GetMouseWheelMove()));
+        } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !pressedButton_) {
+            const Vector2 d = GetMouseDelta();
+            if (IsKeyDown(KEY_LEFT_SHIFT) && director_.shot != Shot::Free) director_.slideBy(d.y * 0.001);
+            else director_.orbitBy(d.x * 0.004, d.y * 0.004);
         }
-        if (const float wheel = GetMouseWheelMove(); wheel != 0) director_.zoomBy(std::pow(0.88, wheel));
+        if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && !inCabin()) director_.slideBy(GetMouseDelta().y * 0.001);
+        if (const float wheel = GetMouseWheelMove(); wheel != 0 && !inCabin()) director_.zoomBy(std::pow(0.88, wheel));
         if (hit(KEY_X) || hit(KEY_Z)) {
             Rng r(uint64_t(GetTime() * 1e6));
             Hazard h;
@@ -357,6 +392,17 @@ public:
         }
     }
 
+    void setVolume() { speaker_.with([this](Soundscape& s) { s.setVolume(sound_ ? float(loud_ * loud_ * (3 - 2 * loud_)) : 0.0f); }); }
+    // What the camera at `v` hears
+    void listen(const View& v, double dt) {
+        const Listener ear{v.pos, v.forward, v.up, v.ear == Ear::Hull, v.ear == Ear::Cabin};
+        speaker_.with([&](Soundscape& s) {
+            if (atHome_) s.waiting(ear, dt);
+            else if (paused_ || menu_.isOpen() || next_) s.setPaused(true);
+            else s.update(sim_, pilot_, ear, warp(), dt);
+        });
+    }
+
     // One picture, or one slice of it when motion blur is on.
     void render(double dt, int slice = 0, int slices = 1) {
         const double blend = clamp(owed_ / Sim::kStep, 0, 1);
@@ -367,11 +413,20 @@ public:
             if (next_) v.fov -= 7 * smoothstep(0, kBlackAt, leaving_);     // lean in on the way out
             scene_.build(sim_, 1, v, f);
             home_.build(f);
+            listen(v, dt);
         } else {
             director_.update(sim_, pilot_, blend, menu_.isOpen() ? 0 : dt, scene_.shake());
-            scene_.build(sim_, blend, director_.view(), f);
+            const double passed = menu_.isOpen() || paused_ ? 0 : dt * std::min(1.0, warp());
+            cabin_.update(sim_, pilot_, passed);
+            if (director_.shot == Shot::Cabin && !cabin_.available(sim_)) { setView(Shot::Orbit); say("The cabin camera is gone"); }
+            scene_.insideCapsule = inCabin();
+            const View v = inCabin() ? cabin_.view(sim_, blend) : director_.view();
+            scene_.build(sim_, blend, v, f);
+            listen(v, dt);
+            if (inCabin()) cabin_.build(sim_, blend, f);
         }
         if (slice == 0) BeginDrawing();
+        if (slice == 0 && inCabin()) cabin_.drawScreens(hud_, sim_, pilot_);
         const double w = canvas_.id ? canvas_.texture.width : GetRenderWidth(), h = canvas_.id ? canvas_.texture.height : GetRenderHeight();
         renderer_.bars = bars_ ? std::max(0.0, 0.5 - w / h / 2.39 / 2) : 0;
         renderer_.draw(f, int(w), int(h), slice, slices);
@@ -379,10 +434,13 @@ public:
         hud_.width = canvas_.id ? int(w) : GetScreenWidth();
         hud_.height = canvas_.id ? int(h) : GetScreenHeight();
         if (canvas_.id) BeginTextureMode(canvas_);
+        if (!atHome_) hud_.drawStatic(director_, sim_.time());
         if (opt_.hud && !atHome_ && !menu_.isOpen()) {
+            hud_.inside = inCabin();
             hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
             if (!paused_ && canSkip()) hud_.drawSkip(fast_, !canvas_.id && CheckCollisionPointRec(GetMousePosition(), hud_.skipButton()));
         }
+        if (inCabin() && opt_.hud && !menu_.isOpen()) cabin_.drawTalk(hud_);
         menu_.draw(hud_, menuAlpha());
         if (help_) hud_.drawHelp();
         if (GetTime() < noteUntil_) hud_.note(note_);
@@ -437,6 +495,7 @@ public:
                 const double part = n == 1 ? dt : k ? dt * 0.5 / (n - 1) : dt * 0.5;
                 if (i || k) run(part);
                 render(i || k ? part : 0.02, k, n);
+                speaker_.capture(part);
             }
             EndDrawing();
             Image img = LoadImageFromTexture(canvas_.texture);
@@ -449,6 +508,7 @@ public:
             if (i % 60 == 0) { std::printf("frame %d of %d, T=%.1f\n", i, frames, sim_.time()); std::fflush(stdout); }
         }
         UnloadRenderTexture(canvas_);
+        if (opt_.sound && !speaker_.save((std::filesystem::path(opt_.record) / "sound.wav").string())) std::puts("Could not save the sound.");
     }
 
     bool quit = false;
@@ -461,7 +521,11 @@ private:
     Scene scene_;
     Renderer renderer_;
     Director director_;
+    Cabin cabin_;
     Hud hud_;
+    Speaker speaker_;
+    bool sound_ = true;
+    double loud_ = 0.8;            // volume, 0..1
     Texture2D logo_{};
     RenderTexture2D canvas_{};     // only while recording
     uint64_t seed_;
