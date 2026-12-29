@@ -38,7 +38,7 @@ struct Controls {
     } lumped;
 };
 
-struct EngineGauge { double chamberPressure = 0; bool running = false; };  // 0..1 of rated
+struct EngineGauge { double chamberPressure = 0; bool running = false, failed = false; };  // 0..1 of rated; failed = its own computer shut it down
 struct TankGauge { double level = 0, pressure = 0; };                      // 0..1, Pa
 struct Gauges {
     std::array<EngineGauge, 9> booster{};

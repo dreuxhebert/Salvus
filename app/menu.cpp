@@ -16,6 +16,16 @@ const Entry kHome[] = {{"PLAY", "A good day"},
 const Entry kPaused[] = {{"RESUME", ""}, {"RESTART MISSION", ""}, {"MISSION SELECT", ""}, {"CONTROLS", ""}, {"MAIN MENU", ""}};
 constexpr int kColumns = 4;
 
+// What to expect, under the cards. Three columns: heading and text.
+struct Brief { const char* id; const char* columns[3][2]; };
+const Brief kBriefs[] = {
+    {"nominal", {{"WHAT HAPPENS", "Nine engines lift the rocket off the coast. The ship leaves the booster behind, circles the planet once and lands back at the base."},
+                 {"THE DANGER", "None. This is how a flight should go."},
+                 {"SUCCESS", "The ship stands on its pad and the crew walks out."}}},
+    {"meteor-ascent", {{"WHAT HAPPENS", "About a minute after liftoff a 20 kg rock hits the booster at 500 m/s. It opens the oxygen tank, kills three of nine engines and starts a fire."},
+                       {"THE CHOICE", "Escape at once: the crew lives, the ship is lost. Or hold on until the air is thin, split off and save both, if the booster lasts that long."},
+                       {"SUCCESS", "The crew alive is worth 60 points and the ship home another 40. Carry on as if nothing happened and everyone dies."}}}};
+
 // Only finished missions are offered. The rest still run by name from the command line.
 const std::vector<int>& missions() {
     static const std::vector<int> list = [] {
@@ -141,6 +151,18 @@ void Menu::drawMissions(Hud& hud, float alpha) const {
         hud.text(s.start == StartPoint::Pad ? "FROM THE PAD" : "FROM ORBIT", r.x + r.width - 24 * u, r.y + 20 * u, 22, soft, false, 1);
         hud.text(s.title, x, r.y + 60 * u, 37, main, true);
         hud.paragraph(s.summary, x, r.y + 112 * u, 26, r.width - 48 * u, soft);
+    }
+    const Scenario& chosen = scenarios()[size_t(missions()[size_t(mission_)])];
+    for (const Brief& b : kBriefs) {
+        if (chosen.id != b.id) continue;
+        const Rectangle last = area(count() - 1, hud);
+        const float top = last.y + last.height + 56 * u, wide = std::min(w - 160 * u, 1720 * u), col = (wide - 2 * 60 * u) / 3;
+        for (int i = 0; i < 3; ++i) {
+            const float x = left + float(i) * (col + 60 * u);
+            DrawRectangleRec({x, top, col, 2 * u}, Fade(WHITE, 0.35f * alpha));
+            hud.text(b.columns[i][0], x, top + 18 * u, 28, Fade(kText, alpha), true);
+            hud.paragraph(b.columns[i][1], x, top + 58 * u, 30, col, Fade(kDim, alpha));
+        }
     }
     hud.text(root_ == Page::None ? "Enter to launch, Esc to go back to the flight" : "Enter to launch, Esc to go back", left, h - 82 * u, 24, Fade(kDim, 0.85f * alpha));
 }

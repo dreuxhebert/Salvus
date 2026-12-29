@@ -29,6 +29,12 @@ struct Hazard {
     ModuleKind target = ModuleKind::Ship;  // falls back to another module if it is gone
     double height = 0.5;        // where along the module, 0..1
     double azimuth = 0;         // around it, rad
+    // A hit described by the rock itself instead of `severity`. Used when `mass` > 0.
+    double mass = 0;            // kg
+    double speed = 0;           // m/s, closing
+    double hole = 0;            // m across, torn in the tank it strikes
+    int enginesLost = 0;        // engines knocked out for certain
+    bool startsFire = false;
 };
 
 // A rock or a piece of junk on its way in. Visible for a few seconds before it hits.

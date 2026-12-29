@@ -167,13 +167,14 @@ void Particles::follow(const Sim& sim, double dt) {
             // Leaking propellant: a cold white jet
             if (k.leak > 0 && k.prop > 0) {
                 const Vec3 dir = rot.rotate(k.leakDir);
-                const int n = int(dt * 70 + rng_.uniform());
+                const double big = std::min(1.0, k.leak / 1000);   // a torn tank pours, a crack hisses
+                const int n = int(dt * (70 + 230 * big) + rng_.uniform());
                 for (int i = 0; i < n; ++i) {
                     Particle p;
                     p.pos = pos + rot.rotate(k.leakPoint + Vec3{0, base - b.cg, 0});
-                    p.vel = vel * (air > 0.003 ? 0.9 : 1.0) + dir * rng_.range(14, 40) + rng_.direction() * (air > 0.003 ? 3 : 7);
+                    p.vel = vel * (air > 0.003 ? 0.9 : 1.0) + dir * rng_.range(14, 40) * (1 + 0.6 * big) + rng_.direction() * (air > 0.003 ? 3 : 7);
                     p.life = random(0.8, 2.4); p.size0 = 0.3f; p.size1 = float((3 + std::sqrt(k.leak) * 0.35) * (air > 0.003 ? 1 : 1.8));
-                    p.alpha = air > 0.003 ? 0.30f : 0.09f; p.seed = random(0, 1); p.drag = float(1.5 * std::min(1.0, air * 3)); p.shade = 1.0f;
+                    p.alpha = float(air > 0.003 ? 0.30 + 0.25 * big : 0.09 + 0.08 * big); p.seed = random(0, 1); p.drag = float(1.5 * std::min(1.0, air * 3)); p.shade = 1.0f;
                     add(p);
                 }
             }

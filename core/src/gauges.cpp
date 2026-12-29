@@ -12,7 +12,7 @@ void Sim::readGauges() {
         for (const Module& m : b.modules) {
             if (m.kind == ModuleKind::Capsule) { gauges_.cabinPressure = m.cabinPressure; continue; }
             for (size_t i = 0; i < m.engines.size(); ++i)
-                *engineSlot(gauges_, m.kind, i) = {m.engines[i].throttle, m.engines[i].throttle > 0.05};
+                *engineSlot(gauges_, m.kind, i) = {m.engines[i].throttle, m.engines[i].throttle > 0.05, !m.engines[i].usable()};
             // Both tanks drain together and stay at full pressure until they are modelled apart.
             const double level = m.propCapacity > 0 ? m.prop / m.propCapacity : 0;
             const TankGauge tank{level, level > 0 ? 300000.0 : 0.0};
