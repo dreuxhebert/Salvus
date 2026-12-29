@@ -47,6 +47,9 @@ void main() {
     float through = (0.35 * pow(max(mu, 0.0), 4.0) + 1.1 * pow(max(mu, 0.0), 20.0)) * (1.0 - body * 0.8);
     float crease = mix(0.62, 1.12, smoothstep(0.25, 0.70, puff));
     vec3 albedo = vec3(1.0, mix(0.90, 0.985, vColor.b), mix(0.78, 0.965, vColor.b)) * vColor.r;
+#ifdef WORLD
+    albedo = uGroundTint / max(uGroundTint.r, 0.01) * vColor.r;
+#endif
     vec3 up = normalize(uCamUp);
     vec3 c = albedo * (vSun * (wrap * 3.0 + through * 2.0) + vAmb * (0.80 + 0.40 * dot(n, up)) * mix(0.75, 1.0, vColor.g)) * crease;
     c += albedo * vFire * (0.25 + 0.75 * max(dot(n, vFireDir) * 0.7 + 0.3, 0.0)) * crease;

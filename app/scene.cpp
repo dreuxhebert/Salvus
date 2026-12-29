@@ -119,7 +119,11 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
     if (b.status == BodyStatus::Destroyed) return;
     const Pose pose = poseOf(sim, b, blend);
     const double altitude = length(pose.pos + Vec3{0, planet::kRadius, 0}) - planet::kRadius;
-    const double pressure = planet::atmosphere(altitude).pressure / planet::kSeaLevelPressure;
+    const Vec3 wind = planet::groundRotation(sim.time()).unrotate(b.vel - planet::airVelocity(b.pos));
+    drawBody(b, pose, planet::atmosphere(altitude).pressure / planet::kSeaLevelPressure, sim.time(), wind, f);
+}
+
+void Scene::drawBody(const Body& b, const Pose& pose, double pressure, double time, const Vec3& wind, Frame& f) {
     // Shift so that the model origin (base of the stack) lands in the right place.
     auto at = [&](const Vec3& local) { return pose.pos + pose.rot.rotate(local - Vec3{0, b.cg, 0}); };
 
@@ -136,7 +140,7 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
         d.mesh = m.kind == ModuleKind::Booster ? &models_.booster : m.kind == ModuleKind::Ship ? &models_.ship : &models_.capsule;
         d.heat = m.skinTemp;
         d.soot = m.propCapacity > 0 && m.kind != ModuleKind::Capsule ? 0.75 * (1 - m.prop / m.propCapacity) : 0;
-        d.frost = m.propCapacity > 0 ? smoothstep(0.02, 0.25, m.prop / m.propCapacity) * (1 - smoothstep(60, 300, sim.time())) : 0;
+        d.frost = m.propCapacity > 0 ? smoothstep(0.02, 0.25, m.prop / m.propCapacity) * (1 - smoothstep(60, 300, time)) : 0;
         d.plasma = std::pow(glow, 1.3) * 1.5;
         if (auto s = scars_.find({int(m.kind), 0}); s != scars_.end()) d.scars = s->second;
         if (m.kind == ModuleKind::Ship) d.gaps = gaps_;
@@ -239,14 +243,12 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
             const Parachute& p = m.chutes[c];
             if (!p.deployed || (!p.working && p.inflation <= 0) || !b.active()) continue;
             if (!p.working || (!p.main && mainsOpen)) continue;  // drogues are cut loose
-            const Quat g = planet::groundRotation(sim.time());
-            const Vec3 wind = g.unrotate(b.vel - planet::airVelocity(b.pos));
             const Vec3 back = normalize(-wind);
             const Vec3 e1 = anyPerpendicular(back), e2 = cross(back, e1);
             const int n = p.main ? 3 : 2;
             const double a = 2 * kPi * double(c) / n + 0.4;
             const double full = p.main ? 13.5 : 2.6;
-            const double r = full * (0.12 + 0.88 * p.inflation * (0.97 + 0.03 * std::sin(sim.time() * 3 + double(c))));
+            const double r = full * (0.12 + 0.88 * p.inflation * (0.97 + 0.03 * std::sin(time * 3 + double(c))));
             const Vec3 lean = normalize(back + (e1 * std::cos(a) + e2 * std::sin(a)) * (p.main ? 0.36 * p.inflation : 0.2));
             const double line = full * 3.0;
             DrawItem canopy;

@@ -85,9 +85,8 @@ float ringAt(float r) {          // brightness of Saturn's rings by distance fro
     float encke = smoothstep(0.006, 0.002, abs(r - 2.214));
     return (r < 1.52 ? c : r < 1.99 ? b : a) * fine * (1.0 - gap * 0.94) * (1.0 - encke * 0.9) * smoothstep(2.27, 2.262, r);
 }
-vec3 globe(int kind, vec3 n, vec3 v, vec3 up, vec3 sun, float foot, out float alpha) {
+vec3 globe(int kind, vec3 n, vec3 v, vec3 up, vec3 sun, float foot, mat3 axes) {
     // n: surface point in its own axes, up: the same in ours, v: towards the eye, foot: pixel size over radius
-    alpha = 1.0;
     float mu0 = dot(up, sun), mu = max(dot(up, v), 0.0);
     if (kind == 0) {                               // the Sun
         vec3 c = mapOf(0, n, foot);
@@ -128,9 +127,9 @@ vec3 globe(int kind, vec3 n, vec3 v, vec3 up, vec3 sun, float foot, out float al
     if (rocky) {
         vec3 bumps = vec3(0.0); float ray = 0.0;
         for (int i = 0; i < 4; ++i) bumps += pits(n, 0.16 * pow(0.45, float(i)), kind == 5 ? 0.25 : 0.75, foot, ray);
-        vec3 t = normalize(up + (up * dot(n, bumps) - (sun * 0.0)) * 0.0);
-        mu0 = max(mu0 + dot(bumps, n * 0.0) * 0.0, 0.0);
-        return c * 0.62 * (1.0 + ray) * dusty(mu0, mu, dot(v, sun)) * 4.3 * (kind == 5 ? 0.8 : 0.75) * (t.x * 0.0 + 1.0);
+        mu0 = max(dot(normalize(n - (bumps - n * dot(bumps, n))), axes * sun), 0.0) * smoothstep(-0.02, 0.04, mu0);
+        if (kind == 5) return c * mu0 * 3.4 + vec3(1.0, 0.70, 0.45) * pow(1.0 - mu, 4.0) * smoothstep(-0.1, 0.4, mu0) * 0.35;
+        return c * 0.50 * (1.0 + ray) * dusty(mu0, mu, dot(v, sun)) * 4.3;
     }
     float day = smoothstep(-0.06, 1.0, mu0);
     float rim = pow(1.0 - mu, 2.5);
@@ -363,8 +362,7 @@ void main() {
                 float t = b - sqrt(max(r * r - miss * miss * r * r, 0.0));
                 vec3 up = normalize(dir * t - m);
                 vec3 sun = kind == 0 ? up : i > 0 && uBodyKind[0] == 0 ? normalize(uBody[0].xyz - m) : uSun;
-                float al;
-                vec3 c = globe(kind, uBodyAxes[i] * up, -dir, up, sun, px / max(dot(up, -dir), 0.12), al);
+                vec3 c = globe(kind, uBodyAxes[i] * up, -dir, up, sun, px / max(dot(up, -dir), 0.12), uBodyAxes[i]);
                 if (kind == 7) {       // shadow of the rings on the clouds
                     float k = dot(up, axis) / dot(sun, axis);
                     if (k < 0.0) c *= 1.0 - 0.75 * ringAt(length(up - sun * k));

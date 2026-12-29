@@ -23,6 +23,9 @@ public:
     void build(const Sim& sim, double blend, const View& view, Frame& frame);
     static Pose poseOf(const Sim& sim, const Body& b, double blend);
     static Vec3 sunDirection(double time, Daylight d);   // ground frame
+    // One vehicle somewhere else than at the Earth base. `pressure` is a share of sea level's.
+    void show(const Body& b, const Pose& pose, double pressure, double legs, const Vec3& wind, Frame& f) { legs_ = legs; drawBody(b, pose, pressure, 400, wind, f); }
+    const Models& models() const { return models_; }
     Daylight daylight = Daylight::Morning;
     double shake() const { return shake_; }
     bool insideCapsule = false;       // the camera is in there: leave the hull out
@@ -31,6 +34,7 @@ private:
     struct Scar { Vector4 v; };
     void watchShield(const Sim& sim, size_t firstEvent);
     void addBody(const Sim& sim, const Body& b, double blend, Frame& f);
+    void drawBody(const Body& b, const Pose& pose, double pressure, double time, const Vec3& wind, Frame& f);
 
     Models models_;
     Particles particles_;

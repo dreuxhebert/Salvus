@@ -16,6 +16,7 @@
 #include "salvus/autopilot.hpp"
 #include "scene.hpp"
 #include "speaker.hpp"
+#include "voyage_view.hpp"
 
 using namespace salvus;
 
@@ -23,6 +24,10 @@ namespace {
 
 struct Options {
     std::string scenario;          // empty: start on the home page
+    std::string to;                // a trip to another world instead of a mission
+    std::string leg;               // recordings of a trip: which part to start at
+    double after = 0;              // and how many seconds into it
+    std::string eye;
     uint64_t seed = 1;
     bool window = false, hud = true;
     int width = 0, height = 0;
@@ -56,6 +61,11 @@ void usage() {
         "  --autosteer           follow the guide's ring for you\n"
         "  --demo                with --fly you: the keys press themselves, for recordings\n"
         "  --in-charge salvus    preview of how the cabin will look with the AI in charge\n"
+        "  --to WORLD            fly to moon, mars, venus, mercury, jupiter, saturn,\n"
+        "                        uranus, neptune or sun\n"
+        "  --leg NAME --after S  with --to: begin at depart, cruise, arrive, orbit,\n"
+        "                        entry, brake, land, down or past, S seconds into it\n"
+        "  --eye NAME            with --to: third, down, up, ground, rover, drone or auto\n"
         "  --window              start in a window (F11 switches)\n"
         "  --size W H            window or recording size\n"
         "  --scale S             render scale: 2 is sharper, 0.5 is faster\n"
@@ -105,6 +115,10 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--fly" && left) o.flier = std::string(argv[++i]) == "you" ? Flier::You : Flier::Crew;
         else if (a == "--demo") o.demo = true;
         else if (a == "--autosteer") o.autosteer = true;
+        else if (a == "--to" && left) { o.to = argv[++i]; if (!findDestination(o.to)) { usage(); return false; } }
+        else if (a == "--leg" && left) o.leg = argv[++i];
+        else if (a == "--after" && left) o.after = num();
+        else if (a == "--eye" && left) o.eye = argv[++i];
         else if (a == "--window") o.window = true;
         else if (a == "--size" && left > 1) { o.width = int(num()); o.height = int(num()); }
         else if (a == "--scale" && left) { o.scale = float(clamp(num(), 0.25, 3)); o.fixedScale = true; }
@@ -160,20 +174,39 @@ public:
         menu_.load(logo_);
         renderer_.setDecal(logo_);
         cabin_.load(logo_);
+        voyage_.load();
         menu_.flier = o.flier;
         player_.autosteer = o.autosteer;
         director_.shot = o.shot;
         sound_ = o.sound;
         if (o.record.empty()) speaker_.open(); else speaker_.startFile();
         setVolume();
-        if (o.scenario.empty()) goHome();
+        if (!o.to.empty()) { start(scenarios()[0]); travel(*findDestination(o.to)); beginAt(o); }
+        else if (o.scenario.empty()) goHome();
         else start(o.scenario == "random" ? randomScenario(seed_) : *findScenario(o.scenario));
         director_.orbitBy(o.yaw, o.pitch);
+        voyage_.look(-o.yaw, o.pitch);
+        if (voyage_.on()) voyage_.zoom(o.zoom);
         director_.zoomBy(o.zoom);
         director_.settle();
     }
 
+    // Off to another world. The mission stays loaded underneath but does not run.
+    void travel(const Destination& d) {
+        voyage_.start(d);
+        setFlier(menu_.flier);
+        paused_ = atHome_ = false;
+        menu_.close();
+    }
+    void beginAt(const Options& o) {
+        const std::pair<const char*, Leg> legs[] = {{"depart", Leg::Depart}, {"cruise", Leg::Cruise}, {"arrive", Leg::Arrive}, {"orbit", Leg::Orbit}, {"lower", Leg::Lower},
+            {"entry", Leg::Entry}, {"brake", Leg::Brake}, {"land", Leg::Land}, {"down", Leg::Down}, {"past", Leg::Past}};
+        for (const auto& [name, leg] : legs) if (o.leg == name) voyage_.runTo(leg, o.after);
+        const char* eyes[] = {"third", "down", "up", "ground", "rover", "drone", "auto"};
+        for (int i = 0; i < 7; ++i) if (o.eye == eyes[i]) voyage_.eye = VoyageView::Eye(i);
+    }
     void start(const Scenario& s) {
+        voyage_.stop();
         scenario_ = s;
         sim_.reset(s, seed_);
         pilot_.reset();
@@ -215,6 +248,12 @@ public:
     }
     // Hand the controls over in the middle of a flight, either way
     void swapFlier() {
+        if (voyage_.on()) {
+            setFlier(flier_ == Flier::You ? Flier::Crew : Flier::You);
+            menu_.flier = flier_;
+            say(flier_ == Flier::You ? "You have the controls from the landing on" : "The crew has the controls");
+            return;
+        }
         if (sim_.outcome().finished) return;
         if (flier_ == Flier::You) {
             setFlier(Flier::Crew);
@@ -228,7 +267,7 @@ public:
         }
         menu_.flier = flier_;
     }
-    bool byHand() const { return flier_ == Flier::You && !atHome_; }
+    bool byHand() const { return flier_ == Flier::You && !atHome_ && !voyage_.on(); }
 
     // The menu fades away, then the picture goes through black to whatever `next` sets up.
     void fadeTo(std::function<void()> next) { next_ = std::move(next); leaving_ = 0; }
@@ -240,7 +279,8 @@ public:
         switch (c.what) {
             case Choice::Nothing: break;
             case Choice::Mission: fadeTo([this, c] { warp_ = 1; startFresh(scenarios()[size_t(c.mission)]); }); break;
-            case Choice::Restart: fadeTo([this] { startFresh(scenario_); }); break;
+            case Choice::Travel: fadeTo([this, c] { start(scenarios()[0]); travel(destinations()[size_t(c.mission)]); }); break;
+            case Choice::Restart: fadeTo([this] { if (voyage_.on()) travel(voyage_.voyage().destination()); else startFresh(scenario_); }); break;
             case Choice::Home: fadeTo([this] { goHome(); }); break;
             case Choice::Resume: menu_.close(); break;
             case Choice::Swap: menu_.close(); swapFlier(); break;
@@ -260,6 +300,7 @@ public:
             }
         } else arrived_ += dt;
         if (atHome_) { home_.update(dt); scene_.idle(sim_, dt); }
+        else if (voyage_.on()) { if (!paused_ && !menu_.isOpen() && !next_) voyage_.pass(dt); }
         else if (!paused_ && !menu_.isOpen() && !next_) advance(dt * warp());
     }
     // A key went down, on the keyboard or in the --press list
@@ -385,7 +426,7 @@ public:
         if (s == Shot::Cabin && director_.shot == Shot::Cabin) cabin_.nextAngle();
         director_.pick(s);
     }
-    bool inCabin() const { return !atHome_ && director_.shot == Shot::Cabin && cabin_.available(sim_); }
+    bool inCabin() const { return !atHome_ && !voyage_.on() && director_.shot == Shot::Cabin && cabin_.available(sim_); }
     void readKeys() {
         if (hit(KEY_F11)) ToggleBorderlessWindowed();
         if (hit(KEY_B)) { sound_ = !sound_; setVolume(); say(sound_ ? "Sound on" : "Sound off"); }
@@ -417,6 +458,17 @@ public:
         if (hit(KEY_F1)) help_ = !help_;
         if (hit(KEY_ESCAPE)) { if (help_) help_ = false; else menu_.open(Menu::Page::Paused); return; }
         if (hit(KEY_M)) { help_ = false; menu_.openMissions(); return; }
+        if (voyage_.on()) {
+            if (hit(KEY_R)) act({Choice::Restart, 0});
+            if (hit(KEY_SPACE)) paused_ = !paused_;
+            if (hit(KEY_H)) opt_.hud = !opt_.hud;
+            if (hit(KEY_C)) bars_ = !bars_;
+            if (hit(KEY_Y)) swapFlier();
+            voyage_.keys([this](int key) { return hit(key); }, flier_ == Flier::You, std::min(0.05, double(GetFrameTime())));
+            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) voyage_.look(GetMouseDelta().x * 0.004, GetMouseDelta().y * 0.004);
+            if (const float wheel = GetMouseWheelMove(); wheel != 0) voyage_.zoom(std::pow(0.88, wheel));
+            return;
+        }
         if (hit(KEY_R)) startFresh(scenario_);
         if (hit(KEY_N)) randomFlight();
         if (hit(KEY_SPACE)) paused_ = !paused_;
@@ -474,6 +526,7 @@ public:
         const Listener ear{v.pos, v.forward, v.up, v.ear == Ear::Hull, v.ear == Ear::Cabin};
         speaker_.with([&](Soundscape& s) {
             if (atHome_) s.waiting(ear, dt);
+            else if (voyage_.on()) s.setPaused(true);       // no air out there to carry a sound
             else if (paused_ || menu_.isOpen() || next_) s.setPaused(true);
             else s.update(sim_, pilot_, ear, warp(), dt);
         });
@@ -490,6 +543,9 @@ public:
             scene_.build(sim_, 1, v, f);
             home_.build(f);
             listen(v, dt);
+        } else if (voyage_.on()) {
+            voyage_.build(scene_, menu_.isOpen() || paused_ ? 0.0001 : dt, f);
+            listen(f.view, dt);
         } else {
             director_.update(sim_, pilot_, blend, menu_.isOpen() ? 0 : dt, scene_.shake());
             const double passed = menu_.isOpen() || paused_ ? 0 : dt * std::min(1.0, warp());
@@ -510,8 +566,9 @@ public:
         hud_.width = canvas_.id ? int(w) : GetScreenWidth();
         hud_.height = canvas_.id ? int(h) : GetScreenHeight();
         if (canvas_.id) BeginTextureMode(canvas_);
-        if (!atHome_) hud_.drawStatic(director_, sim_.time());
-        if (opt_.hud && !atHome_ && !menu_.isOpen()) {
+        if (!atHome_ && !voyage_.on()) hud_.drawStatic(director_, sim_.time());
+        if (voyage_.on()) { if (opt_.hud && !menu_.isOpen()) voyage_.draw(hud_, flier_ == Flier::You, paused_); }
+        else if (opt_.hud && !atHome_ && !menu_.isOpen()) {
             hud_.inside = inCabin();
             hud_.flier = flier_;
             hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
@@ -559,8 +616,8 @@ public:
         canvas_ = LoadRenderTexture(opt_.width ? opt_.width : 1280, opt_.height ? opt_.height : 720);
         renderer_.output = canvas_.id;
         const double dt = 1 / opt_.fps;
-        arrived_ = opt_.scenario.empty() ? 0 : 1;           // a mission starts straight away, without the fade
-        while (!atHome_ && sim_.time() < opt_.from && !sim_.outcome().finished) advance(Sim::kStep);
+        arrived_ = opt_.scenario.empty() && opt_.to.empty() ? 0 : 1;           // a mission starts straight away, without the fade
+        while (!atHome_ && !voyage_.on() && sim_.time() < opt_.from && !sim_.outcome().finished) advance(Sim::kStep);
         const int frames = std::max(1, int(std::lround(opt_.seconds * opt_.fps)));
         auto run = [&](double left) {      // small slices keep smoke and warp changes smooth
             while (left > 1e-9) { const double s = std::min(left, 1.0 / 60); pass(s); left -= s; }
@@ -603,6 +660,7 @@ private:
     Renderer renderer_;
     Director director_;
     Cabin cabin_;
+    VoyageView voyage_;
     Hud hud_;
     Speaker speaker_;
     bool sound_ = true;

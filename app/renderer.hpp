@@ -66,6 +66,24 @@ struct Interior {
     double alarm = 0, lamps = 1, plasma = 0;
 };
 
+// Another world than the Earth: what world.fs needs to draw it. Everything is in the frame's axes.
+struct Planetscape {
+    struct Globe { Vec3 middle; double radius = 1; int kind = 0; Quat axes; };   // axes: its own (y north) -> frame
+    bool on = false;
+    int kind = 0;                 // World we are near
+    double radius = 1;            // its middle is straight below the origin, this far down
+    Quat axes;                    // its own axes -> frame
+    Quat fromSky;                 // ecliptic -> frame
+    Vec3 betaR, betaO, dustTint{1, 1, 1}, ambient, ground{0.2, 0.2, 0.2};
+    double betaM = 0, airHeight = 10000, airTop = 100000;
+    double exposure = 0.5;
+    unsigned int terrain = 0, tracks = 0;
+    double top = 0, low = 0;      // highest and lowest ground, m
+    Vec3 focus, tracksAt;
+    Vec3 ship;                    // x, z of the landing, and how much dust the engines have cleared
+    std::vector<Globe> globes;    // the Sun first
+};
+
 struct Frame {
     View view;
     Vec3 sun{0, 1, 0};         // ground frame
@@ -81,6 +99,7 @@ struct Frame {
     std::vector<PlumeItem> plumes;
     std::vector<Puff> puffs;   // any order; sorted here
     Interior inside;
+    Planetscape world;
 };
 
 struct Quality {
@@ -131,6 +150,10 @@ private:
     void set(Shader& s, const char* name, const Matrix& v);
 
     Shader sky_{}, clouds_{}, cloudsMix_{}, lit_{}, shadow_{}, plume_{}, smoke_{}, smokeShadow_{}, rays_{}, down_{}, up_{}, final_{}, fxaa_{}, cabin_{}, ao_{};
+    Shader world_{}, litEarth_{}, plumeEarth_{}, smokeEarth_{}, litWorld_{}, plumeWorld_{}, smokeWorld_{};   // two sets: the plain names point at the one in use
+    unsigned int maps_ = 0;    // the planets' pictures
+    void loadWorlds();
+    void setWorld(Shader& s, const Planetscape& w);
     Material litMat_{}, shadowMat_{}, plumeMat_{}, cabinMat_{};
     Mesh cube_{};
     Texture2D decal_{};

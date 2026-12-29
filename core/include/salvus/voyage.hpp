@@ -26,7 +26,7 @@ const Destination* findDestination(const std::string& id);
 enum class Leg { Waiting, Depart, Cruise, Correct, Arrive, Orbit, Lower, Entry, Brake, Land, Down, Past, Lost };
 const char* name(Leg l);
 
-struct Stick { double pitch = 0, yaw = 0, roll = 0, throttle = 0; };  // -1..1 and 0..1
+struct Hands { double pitch = 0, yaw = 0, roll = 0, throttle = 0; };  // -1..1 and 0..1
 
 // ---- helpers to send out once the ship is down ----------------------------------------------
 
@@ -60,7 +60,7 @@ public:
 
     // Flying by hand from the braking burn down, or any time. The crew flies otherwise.
     bool byHand = false;
-    Stick stick;
+    Hands stick;
     void sendRobots();                  // once landed
     int driving = 0;                    // 0 nobody, 1 rover, 2 drone: the other one minds itself
     RobotInput input;
