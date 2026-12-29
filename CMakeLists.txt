@@ -51,14 +51,14 @@ if(SALVUS_BUILD_APP)
         SYSTEM)
     FetchContent_MakeAvailable(raylib)
 
-    file(GLOB assets CONFIGURE_DEPENDS app/shaders/*.vs app/shaders/*.fs app/shaders/*.glsl app/assets/*.ttf)
+    file(GLOB assets CONFIGURE_DEPENDS app/shaders/*.vs app/shaders/*.fs app/shaders/*.glsl app/assets/*.ttf app/assets/*.png)
     set(generated ${CMAKE_BINARY_DIR}/generated/assets.cpp)
     list(JOIN assets "," asset_list)
     add_custom_command(OUTPUT ${generated}
         COMMAND ${CMAKE_COMMAND} -DOUT=${generated} "-DFILES=${asset_list}" -P ${CMAKE_SOURCE_DIR}/app/embed.cmake
         DEPENDS ${assets} app/embed.cmake VERBATIM)
     add_executable(salvus
-        app/main.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/hud.cpp ${generated})
+        app/main.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/hud.cpp ${generated})
     target_include_directories(salvus PRIVATE app)
     target_include_directories(salvus SYSTEM PRIVATE ${raylib_SOURCE_DIR}/src)  # for the OpenGL loader inside raylib
     target_link_libraries(salvus PRIVATE salvus_core raylib)

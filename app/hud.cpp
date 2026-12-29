@@ -33,16 +33,14 @@ void Hud::load() {
     }
 }
 
-// The name down the side of the booster, as a texture. Only alpha is used.
-Texture2D Hud::makeLettering(const Font& font) {
-    Image img = GenImageColor(256, 1024, BLANK);
-    const char* word = "SALVUS";
-    for (int i = 0; i < 6; ++i) {
-        const char s[2] = {word[i], 0};
-        const Vector2 size = MeasureTextEx(font, s, 190, 0);
-        ImageDrawTextEx(&img, font, s, {128 - size.x / 2, float(i) * 168.0f - 4}, 190, 0, WHITE);
-    }
+// White everywhere, with the shape in alpha, so it can be tinted.
+Texture2D Hud::loadLogo() {
+    Image grey = LoadImageFromMemory(".png", assets::logo_png.data, assets::logo_png.size);
+    ImageFormat(&grey, PIXELFORMAT_UNCOMPRESSED_GRAYSCALE);
+    Image img = GenImageColor(grey.width, grey.height, WHITE);
+    ImageAlphaMask(&img, grey);
     Texture2D t = LoadTextureFromImage(img);
+    UnloadImage(grey);
     UnloadImage(img);
     GenTextureMipmaps(&t);
     SetTextureFilter(t, TEXTURE_FILTER_ANISOTROPIC_8X);
@@ -50,12 +48,30 @@ Texture2D Hud::makeLettering(const Font& font) {
 }
 
 void Hud::text(const std::string& s, float x, float y, float size, Color c, bool bold, float align) {
+    u_ = float(height) / 1080.0f;
     const Font& f = bold ? bold_ : medium_;
     const float px = size * u_, gap = px * 0.03f;
     const float w = align > 0 ? MeasureTextEx(f, s.c_str(), px, gap).x : 0;
     const Vector2 at{x - w * align, y};
-    DrawTextEx(f, s.c_str(), {at.x + 1.5f * u_, at.y + 1.5f * u_}, px, gap, Color{0, 0, 0, (unsigned char)(c.a / 2)});
+    if (c.r > 120) DrawTextEx(f, s.c_str(), {at.x + 1.5f * u_, at.y + 1.5f * u_}, px, gap, Color{0, 0, 0, (unsigned char)(c.a / 2)});
     DrawTextEx(f, s.c_str(), at, px, gap, c);
+}
+
+void Hud::paragraph(const std::string& s, float x, float y, float size, float wide, Color c) {
+    u_ = float(height) / 1080.0f;
+    const float px = size * u_;
+    std::string line;
+    for (size_t i = 0; i < s.size();) {
+        const size_t end = std::min(s.find(' ', i), s.size());
+        const std::string word = s.substr(i, end - i), longer = line.empty() ? word : line + " " + word;
+        if (!line.empty() && MeasureTextEx(medium_, longer.c_str(), px, px * 0.03f).x > wide) {
+            text(line, x, y, size, c);
+            y += px * 1.15f;
+            line = word;
+        } else line = longer;
+        i = end + 1;
+    }
+    text(line, x, y, size, c);
 }
 
 // A small diagram: tanks, engines and condition of everything still attached.
@@ -181,7 +197,7 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
     text(paused ? "Paused" : warp < 0.99 ? "Slow motion" : warp != 1 ? print("%.0fx time", warp) : "", w - pad, 34 * u, 28, kAccent, true, 1);
     text(std::string(name(director.current())) + (director.shot == Shot::Auto ? "  (auto)" : ""), w - pad, 66 * u, 22, kDim, false, 1);
     text(sim.scenario().title, pad, 34 * u, 32, kText, true);
-    text("F1 help   M missions", pad, 72 * u, 20, Fade(kDim, 0.8f));
+    text("Esc menu   F1 help", pad, 72 * u, 20, Fade(kDim, 0.8f));
 
     // Final result, once the dust has had a moment to settle
     const Outcome& o = sim.outcome();
@@ -197,30 +213,8 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
         text(std::string("Crew   ") + name(o.crew) + print("  (%.0f%%)", o.crewHealth * 100), x, py + 86 * u, 30, Fade(kText, a));
         text(std::string("Ship   ") + name(o.ship), x, py + 122 * u, 30, Fade(kText, a));
         text(print("Score %.0f / 100", o.score()), x, py + 164 * u, 32, Fade(kAccent, a), true);
-        text("R fly again    N random disaster    M missions", x, py + 214 * u, 22, Fade(kDim, a));
+        text("R fly again    M missions    Esc menu", x, py + 214 * u, 22, Fade(kDim, a));
     }
-}
-
-void Hud::drawMenu(const std::vector<Scenario>& list, int selected) {
-    const float w = float(width), h = float(height);
-    u_ = h / 1080.0f;
-    const float u = u_;
-    DrawRectangle(0, 0, int(w), int(h), Color{4, 8, 14, 150});
-    const float pw = 900 * u, x = w / 2 - pw / 2;
-    float y = h / 2 - (float(list.size() + 1) * 58 + 120) * u / 2;
-    text("SALVUS", x, y, 70, kText, true);
-    y += 96 * u;
-    for (int i = 0; i <= int(list.size()); ++i) {
-        const bool random = i == int(list.size());
-        if (i == selected) {
-            DrawRectangleRounded({x - 18 * u, y - 4 * u, pw + 36 * u, 52 * u}, 0.2f, 6, Fade(kAccent, 0.25f));
-            DrawRectangleRec({x - 18 * u, y + 4 * u, 5 * u, 36 * u}, kAccent);
-        }
-        text(random ? "Random disaster" : list[size_t(i)].title, x, y + 3 * u, 32, i == selected ? kText : kDim, true);
-        text(random ? "A different failure every time." : list[size_t(i)].summary, x + 290 * u, y + 7 * u, 25, kDim);
-        y += 58 * u;
-    }
-    text("Up and Down to choose, Enter to fly, Esc to close", x, y + 18 * u, 22, kDim);
 }
 
 void Hud::note(const std::string& s) {
@@ -233,13 +227,13 @@ void Hud::drawHelp() {
     u_ = h / 1080.0f;
     const float u = u_;
     const char* rows[][2] = {
-        {"M", "Choose a mission"}, {"N", "Random disaster"}, {"R", "Restart this flight"}, {"Space", "Pause"},
+        {"Esc", "Pause and menu"}, {"M", "Mission select"}, {"N", "Random disaster"}, {"R", "Restart this flight"}, {"Space", "Pause"},
         {", and .", "Slow down, speed up time"}, {"T", "Skip the quiet parts automatically"},
         {"1 to 6", "Camera: auto, tracking, chase, onboard, pad, wide"}, {"7 8 9 0", "Camera: lagoon, engines, tower, fly-by"},
         {"V", "Free camera: W A S D, Q E, Shift, drag to look"}, {"Mouse drag, wheel", "Move the chase camera, zoom"},
         {"L", "Time of day"}, {"G", "Graphics quality"}, {"C", "Cinema bars"},
         {"Tab", "Switch between ship and capsule"}, {"X", "Throw a meteoroid at it"}, {"Z", "Break something at random"},
-        {"H", "Hide all text, for recording"}, {"P", "Save a screenshot"}, {"F11", "Borderless full screen or window"}, {"Esc", "Quit"}};
+        {"H", "Hide all text, for recording"}, {"P", "Save a screenshot"}, {"F11", "Borderless full screen or window"}};
     const float pw = 760 * u, ph = 76 * u + float(std::size(rows)) * 38 * u, x = w / 2 - pw / 2;
     float y = h / 2 - ph / 2;
     DrawRectangleRounded({x, y, pw, ph}, 0.04f, 8, Color{8, 12, 18, 225});

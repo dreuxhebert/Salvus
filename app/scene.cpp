@@ -75,6 +75,12 @@ void Scene::afterStep(const Sim& sim, double dt) {
     arm_ = clamp(arm_ + (sim.time() > 1.0 ? dt / 6.0 : -dt), 0, 1);
 }
 
+void Scene::idle(const Sim& sim, double dt) {
+    waited_ += dt;
+    particles_.update(dt);
+    particles_.follow(sim, dt);
+}
+
 void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
     if (b.status == BodyStatus::Destroyed) return;
     const Pose pose = poseOf(sim, b, blend);
@@ -272,6 +278,7 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
     }
     shake_ = std::min(1.5, shake_ + blastPower_ * clamp(600 / (length(blastPos_ - view.pos) + 100), 0, 1.5));
     particles_.collect(f, Sim::kStep * (1 - blend), &models_.panel, &models_.rock);
+    f.time += waited_;
 }
 
 }  // namespace salvus

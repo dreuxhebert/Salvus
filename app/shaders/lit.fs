@@ -70,8 +70,9 @@ void main() {
     if (mat == 1 || mat == 8 || mat == 12) {
         coat = 1.0;
         if (mat == 8) {
-            vec4 d = texture(uDecal, vec2(vUv.x, vUv.y));
-            albedo = mix(albedo, vec3(0.012, 0.014, 0.02), d.a);
+            float ink = texture(uDecal, vUv).a;
+            if (ink < 0.02) discard;     // only the logo itself, so the panels show round it
+            albedo = mix(albedo, vec3(0.012), ink);
         } else {
             // Welded rings, vertical seams, rivets and slightly mismatched panels
             vec2 cell = vec2(vUv.x / 3.14, vUv.y / 1.85);
@@ -140,7 +141,7 @@ void main() {
     } else if (mat == 13) {          // dark glazing
         coat = 1.0;
         vec2 cell = floor(vec2(vLocal.x + vLocal.z, vLocal.y) / vec2(2.4, 3.0));
-        emit += vec3(1.0, 0.70, 0.40) * step(0.55, hash3(ivec3(cell, 21))) * uLamp * 0.55;
+        emit += vec3(1.0, 0.70, 0.40) * step(0.66, hash3(ivec3(cell, 21))) * uLamp * uLamp * 0.38;
     }
 
     // Soot creeping up from the engines, and the marks of whatever hit us

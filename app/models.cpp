@@ -6,9 +6,9 @@
 
 namespace salvus {
 namespace {
-const Paint kWhite{{214, 216, 219, 255}, 0.0f, 0.34f, kHull};
-const Paint kTank{{214, 216, 219, 255}, 0.0f, 0.34f, kColdTank};
-const Paint kCharcoal{{36, 39, 45, 255}, 0.1f, 0.40f, kHull};
+const Paint kWhite{{222, 222, 222, 255}, 0.0f, 0.34f, kHull};
+const Paint kTank{{222, 222, 222, 255}, 0.0f, 0.34f, kColdTank};
+const Paint kBlack{{24, 24, 25, 255}, 0.05f, 0.40f, kHull};
 const Paint kOrange{{244, 112, 24, 255}, 0.0f, 0.36f, kHull};
 const Paint kSteel{{150, 152, 156, 255}, 0.9f, 0.32f, kPlain};
 const Paint kDarkSteel{{62, 64, 68, 255}, 0.85f, 0.42f, kPlain};
@@ -147,17 +147,29 @@ void MeshBuilder::sagging(Vec3 a, Vec3 b, double sag, double radius, const Paint
     pipe(pts, radius, p, 6);
 }
 
-void MeshBuilder::word(Vec3 centre, Vec3 right, Vec3 up, double height, const Paint& paint) {
-    Paint p = paint;
+void MeshBuilder::sign(Vec3 centre, Vec3 right, Vec3 up, double height, const LogoPart& part) {
+    const Vec3 n = cross(right, up), x = right * (height * part.aspect / 2), y = up * (height / 2);
+    const Vec3 q[4] = {centre - x - y, centre + x - y, centre + x + y, centre - x + y};
+    const float uv[4][2] = {{0, 1}, {1, 1}, {1, 0}, {0, 0}};
+    Paint p = kWhite;
     p.surface = kLettering;
-    const Vec3 n = cross(right, up);
-    const double w = height * 154 / 168;
-    for (int i = 0; i < 6; ++i) {
-        const Vec3 c = centre + right * ((i - 2.5) * w);
-        const float v0 = float(i) * 168.0f / 1024, v1 = float(i + 1) * 168.0f / 1024, u0 = 51.0f / 256, u1 = 205.0f / 256;
-        const Vec3 q[4] = {c - right * (w / 2) - up * (height / 2), c + right * (w / 2) - up * (height / 2), c + right * (w / 2) + up * (height / 2), c - right * (w / 2) + up * (height / 2)};
-        const float uv[4][2] = {{u0, v1}, {u1, v1}, {u1, v0}, {u0, v0}};
-        for (int k : {0, 1, 2, 0, 2, 3}) vertex(q[k], n, uv[k][0], uv[k][1], p);
+    for (int k : {0, 1, 2, 0, 2, 3}) vertex(q[k], n, part.u + part.w * uv[k][0], part.v + part.h * uv[k][1], p);
+}
+
+void MeshBuilder::hullSign(double centre, double radius, double y, double height, const LogoPart& part, bool up) {
+    Paint p = kWhite;
+    p.surface = kLettering;
+    const double span = height * (up ? 1 / part.aspect : part.aspect) / radius;   // angle it covers
+    const int n = 20;
+    for (int i = 0; i < n; ++i) {
+        // Seen from outside, the angle grows from right to left
+        const double t0 = double(i) / n, t1 = double(i + 1) / n, a0 = centre + span * (0.5 - t0), a1 = centre + span * (0.5 - t1);
+        auto put = [&](double a, double t, double h) {
+            const double u = up ? h : t, v = up ? t : 1 - h;
+            vertex(ring(a, radius, y + (h - 0.5) * height), ring(a, 1, 0), part.u + part.w * u, part.v + part.h * v, p);
+        };
+        put(a0, t0, 0); put(a1, t1, 0); put(a1, t1, 1);
+        put(a0, t0, 0); put(a1, t1, 1); put(a0, t0, 1);
     }
 }
 
@@ -248,19 +260,6 @@ Mesh bell(float exit, float len) {
     return b.upload();
 }
 
-// A curved sheet just off the hull carrying the name, mapped to the decal texture.
-void hullName(MeshBuilder& b, double centre, double radius, double span, double y0, double y1) {
-    Paint text = kWhite;
-    text.surface = kLettering;
-    const int n = 12;
-    for (int i = 0; i < n; ++i) {
-        const double a0 = centre - span + 2 * span * i / n, a1 = centre - span + 2 * span * (i + 1) / n;
-        const float u0 = 1 - float(i) / n, u1 = 1 - float(i + 1) / n;
-        const Vec3 p[4] = {ring(a0, radius, y0), ring(a0, radius, y1), ring(a1, radius, y1), ring(a1, radius, y0)};
-        const float uv[4][2] = {{u0, 1}, {u0, 0}, {u1, 0}, {u1, 1}};
-        for (int k : {0, 1, 2, 0, 2, 3}) b.vertexAt(p[k], ring(k == 0 || k == 1 ? a0 : a1, 1, 0), uv[k][0], uv[k][1], text);
-    }
-}
 // A patch of paint wrapped round the hull
 void hullPatch(MeshBuilder& b, double a0, double a1, double radius, double y0, double y1, const Paint& p) {
     const int n = std::max(1, int((a1 - a0) / 0.09));
@@ -274,38 +273,36 @@ void hullPatch(MeshBuilder& b, double a0, double a1, double radius, double y0, d
 Mesh boosterMesh() {
     MeshBuilder b;
     // Engine skirt with a fairing over each outer engine
-    b.revolve({{2.98f, 0.35f}, {3.14f, 0.35f}, {3.16f, 0.6f}, {3.16f, 3.2f}, {3.0f, 4.2f}}, kCharcoal, {}, 72);
+    b.revolve({{2.98f, 0.35f}, {3.14f, 0.35f}, {3.16f, 0.6f}, {3.16f, 3.2f}, {3.0f, 4.2f}}, kBlack, {}, 72);
     b.revolve({{0, 1.4f}, {2.95f, 1.4f}}, kDarkSteel, {}, 48);
     b.revolve({{2.95f, 1.4f}, {2.95f, 0.35f}}, kDarkSteel, {}, 48);
     for (int i = 0; i < 8; ++i) {
         const double a = i * kPi / 4 + kPi / 8;
-        b.tube(ring(a, 3.10, 0.45), ring(a, 3.0, 4.4), 0.20, kCharcoal, 12, 0.10);
+        b.tube(ring(a, 3.10, 0.45), ring(a, 3.0, 4.4), 0.20, kBlack, 12, 0.10);
     }
-    b.revolve({{3.165f, 0.62f}, {3.175f, 0.62f}, {3.175f, 0.86f}, {3.165f, 0.86f}}, kOrange, {}, 72);
+    b.revolve({{3.165f, 0.62f}, {3.175f, 0.62f}, {3.175f, 0.86f}, {3.165f, 0.86f}}, kBlack, {}, 72);
     // Tank sections; frost gathers on the lower one, which holds the cold propellant
     b.revolve({{3.0f, 4.2f}, {3.0f, 17.6f}}, kTank, {}, 96);
-    b.revolve({{3.0f, 17.6f}, {3.0f, 21.0f}}, kCharcoal, {}, 96);
-    for (int i = 0; i < 72; ++i) b.box(ring(i * kPi / 36, 3.02, 19.3), {0.045, 1.45, 0.045}, kCharcoal, i * kPi / 36);   // stringers
-    for (float y : {17.6f, 20.85f}) b.revolve({{3.0f, y}, {3.05f, y + 0.03f}, {3.05f, y + 0.12f}, {3.0f, y + 0.15f}}, kOrange, {}, 96);
+    b.revolve({{3.0f, 17.6f}, {3.0f, 21.0f}}, kWhite, {}, 96);
     b.revolve({{3.0f, 21.0f}, {3.0f, 39.6f}}, kTank, {}, 96);
-    b.revolve({{3.0f, 39.6f}, {3.04f, 39.63f}, {3.04f, 40.02f}, {3.0f, 40.05f}}, kOrange, {}, 96);
+    b.revolve({{3.0f, 39.6f}, {3.04f, 39.63f}, {3.04f, 40.02f}, {3.0f, 40.05f}}, kBlack, {}, 96);
     // Interstage, open at the top
-    b.revolve({{3.0f, 40.05f}, {3.0f, 44.0f}, {2.9f, 44.0f}}, kCharcoal, {}, 96);
+    b.revolve({{3.0f, 40.05f}, {3.0f, 44.0f}, {2.9f, 44.0f}}, kBlack, {}, 96);
     b.revolve({{2.9f, 44.0f}, {2.9f, 40.3f}, {0, 41.4f}}, kDarkSteel, {}, 48);
-    for (int i = 0; i < 48; ++i) b.box(ring(i * kPi / 24, 3.02, 42.0), {0.045, 1.75, 0.05}, kCharcoal, i * kPi / 24);
+    for (int i = 0; i < 48; ++i) b.box(ring(i * kPi / 24, 3.02, 42.0), {0.045, 1.75, 0.05}, kBlack, i * kPi / 24);
     for (int i = 0; i < 8; ++i) b.box(ring(i * kPi / 4 + 0.2, 3.04, 43.7), {0.08, 0.2, 0.22}, kSteel, i * kPi / 4 + 0.2);       // latches
     // Fins: four, swept, with a contrasting tip
     for (int i = 0; i < 4; ++i) {
         const double a = kPi / 4 + i * kPi / 2;
         const Vec3 out = ring(a, 1, 0);
-        b.wing({{0, 0.3, 9.6, 0.62}, {0.6, 0.15, 8.0, 0.55}, {3.2, -0.55, 2.3, 0.30}}, out * 2.95, out, kCharcoal);
-        b.wing({{3.2, -0.55, 2.3, 0.30}, {4.0, -0.80, 0.85, 0.16}}, out * 2.95, out, kOrange);
-        b.tube(out * 2.98 + Vec3{0, 0.3, 0}, out * 2.98 + Vec3{0, 9.4, 0}, 0.34, kCharcoal, 14, 0.12);
+        b.wing({{0, 0.3, 9.6, 0.62}, {0.6, 0.15, 8.0, 0.55}, {3.2, -0.55, 2.3, 0.30}}, out * 2.95, out, kBlack);
+        b.wing({{3.2, -0.55, 2.3, 0.30}, {4.0, -0.80, 0.85, 0.16}}, out * 2.95, out, kWhite);
+        b.tube(out * 2.98 + Vec3{0, 0.3, 0}, out * 2.98 + Vec3{0, 9.4, 0}, 0.34, kBlack, 14, 0.12);
     }
     // Pipe raceways and small details
-    for (double a : {0.0, kPi}) {
-        b.box(ring(a, 3.08, 22.5), {0.16, 17.0, 0.30}, kCharcoal, a);
-        b.wing({{0, 39.4, 41.0, 0.60}, {0.24, 39.4, 40.2, 0.55}}, ring(a, 3.0, 0), ring(a, 1, 0), kCharcoal);
+    for (double a : {kPi / 2, -kPi / 2}) {
+        b.box(ring(a, 3.08, 22.5), {0.16, 17.0, 0.30}, kBlack, a);
+        b.wing({{0, 39.4, 41.0, 0.60}, {0.24, 39.4, 40.2, 0.55}}, ring(a, 3.0, 0), ring(a, 1, 0), kBlack);
         for (double y = 6.5; y < 39; y += 2.6) b.box(ring(a, 3.10, y), {0.17, 0.07, 0.40}, kDarkSteel, a);
         b.tube(ring(a + 0.16, 3.05, 5), ring(a + 0.16, 3.05, 39), 0.055, kSteel, 6);
         b.tube(ring(a - 0.16, 3.05, 5), ring(a - 0.16, 3.05, 39), 0.04, kSteel, 6);
@@ -317,8 +314,8 @@ Mesh boosterMesh() {
         b.box(ring(a + 0.4, 3.02, 9.0), {0.05, 0.28, 0.22}, kSteel, a + 0.4);          // vents
     }
     // Roll marks: a checker round the top of the skirt
-    for (int i = 0; i < 16; ++i) hullPatch(b, i * kPi / 8, (i + 0.5) * kPi / 8, 3.006, i % 2 ? 4.9 : 5.7, i % 2 ? 5.7 : 6.5, kCharcoal);
-    for (double centre : {kPi / 2, -kPi / 2}) hullName(b, centre, 3.012, 0.62, 22.2, 38.6);
+    for (int i = 0; i < 16; ++i) hullPatch(b, i * kPi / 8, (i + 0.5) * kPi / 8, 3.006, i % 2 ? 4.9 : 5.7, i % 2 ? 5.7 : 6.5, kBlack);
+    for (double side : {0.0, kPi}) b.hullSign(side, 3.012, 23.2, 27.5, kLogo, true);
     return b.upload();
 }
 
@@ -337,14 +334,14 @@ Mesh shipMesh() {
     }
     b.revolve(shoulder, hull, {}, 96, true);
     b.revolve({{2.22f, 22.0f}, {0, 22.0f}}, kDarkSteel);
-    for (float y : {15.6f, 1.2f}) b.revolve({{3.0f, y}, {3.025f, y + 0.03f}, {3.025f, y + 0.35f}, {3.0f, y + 0.38f}}, y > 5 ? kOrange : kCharcoal, {}, 96);
+    for (float y : {15.6f, 1.2f}) b.revolve({{3.0f, y}, {3.025f, y + 0.03f}, {3.025f, y + 0.35f}, {3.0f, y + 0.38f}}, y > 5 ? kBlack : kBlack, {}, 96);
     // Delta wings low, canards high. Both sit slightly to the belly side.
     for (double s : {1.0, -1.0}) {
         const Vec3 out{s, 0, 0};
         b.wing({{0, 0.15, 12.2, 1.05}, {0.7, 0.15, 10.2, 0.80}, {1.6, 0.15, 8.9, 0.62}, {4.5, 0.15, 3.1, 0.30}}, {s * 2.70, 0, 0.55}, out, kTilePaint);
-        b.wing({{4.5, 0.15, 3.1, 0.30}, {4.85, 0.10, 2.3, 0.14}}, {s * 2.70, 0, 0.55}, out, kOrange);
+        b.wing({{4.5, 0.15, 3.1, 0.30}, {4.85, 0.10, 2.3, 0.14}}, {s * 2.70, 0, 0.55}, out, kWhite);
         b.wing({{0, 13.9, 18.6, 0.70}, {0.6, 13.95, 17.4, 0.50}, {2.5, 14.0, 15.6, 0.20}}, {s * 2.72, 0, 0.5}, out, kTilePaint);
-        b.wing({{2.5, 14.0, 15.6, 0.20}, {2.72, 14.0, 15.2, 0.10}}, {s * 2.72, 0, 0.5}, out, kOrange);
+        b.wing({{2.5, 14.0, 15.6, 0.20}, {2.72, 14.0, 15.2, 0.10}}, {s * 2.72, 0, 0.5}, out, kWhite);
         b.tube({s * 2.93, 0.3, 0.55}, {s * 2.93, 11.4, 0.55}, 0.32, kDarkSteel, 14, 0.12);
         b.tube({s * 2.93, 13.9, 0.5}, {s * 2.93, 18.0, 0.5}, 0.24, kDarkSteel, 14, 0.08);
         b.box({s * 1.25, 9.0, -2.78}, {0.10, 6.4, 0.10}, kDarkSteel);                  // bay door hinges
@@ -352,8 +349,8 @@ Mesh shipMesh() {
     // Landing-thruster pods
     for (int i = 0; i < 4; ++i) {
         const double a = kPi / 4 + i * kPi / 2;
-        b.tube(ring(a, 2.98, 0.35), ring(a, 2.98, 2.3), 0.52, kCharcoal, 18);
-        b.tube(ring(a, 2.98, 2.3), ring(a, 2.86, 3.7), 0.52, kCharcoal, 18, 0.05);
+        b.tube(ring(a, 2.98, 0.35), ring(a, 2.98, 2.3), 0.52, kBlack, 18);
+        b.tube(ring(a, 2.98, 2.3), ring(a, 2.86, 3.7), 0.52, kBlack, 18, 0.05);
     }
     // Cargo bay doors on the back
     b.box({0, 9.0, -2.97}, {1.18, 6.2, 0.06}, kDarkSteel);
@@ -365,16 +362,16 @@ Mesh shipMesh() {
     }
     b.sphere({0, 17.9, -2.9}, 0.30, kPlainWhite, 12);                                    // antenna
     b.tube({0.8, 17.0, -2.85}, {0.8, 17.6, -3.3}, 0.03, kSteel, 6);
-    for (double a : {-kPi / 2 - 0.95, -kPi / 2 + 0.95}) hullName(b, a, 3.012, 0.17, 3.4, 13.8);
+    for (double a : {-kPi / 2 - 0.92, -kPi / 2 + 0.92}) b.hullSign(a, 3.012, 12.6, 2.9, kMark, false);
     return b.upload();
 }
 
 Mesh capsuleMesh() {
     MeshBuilder b;
-    b.revolve({{2.2f, 0.35f}, {2.25f, 0.5f}, {2.24f, 0.65f}, {2.12f, 1.1f}}, kCharcoal, {}, 80, true);
+    b.revolve({{2.2f, 0.35f}, {2.25f, 0.5f}, {2.24f, 0.65f}, {2.12f, 1.1f}}, kBlack, {}, 80, true);
     b.revolve({{2.12f, 1.1f}, {1.32f, 3.3f}}, kWhite, {}, 80);
-    b.revolve({{2.13f, 1.1f}, {2.135f, 1.12f}, {2.085f, 1.26f}, {2.06f, 1.27f}}, kOrange, {}, 80);
-    b.revolve({{1.32f, 3.3f}, {1.34f, 3.33f}, {1.20f, 3.68f}, {1.16f, 3.70f}}, kCharcoal, {}, 80);
+    b.revolve({{2.13f, 1.1f}, {2.135f, 1.12f}, {2.085f, 1.26f}, {2.06f, 1.27f}}, kBlack, {}, 80);
+    b.revolve({{1.32f, 3.3f}, {1.34f, 3.33f}, {1.20f, 3.68f}, {1.16f, 3.70f}}, kBlack, {}, 80);
     std::vector<Vector2> nose;
     for (int i = 0; i <= 14; ++i) {
         const float t = i / 14.0f;
@@ -392,7 +389,7 @@ Mesh capsuleMesh() {
             Paint glass{{255, 214, 150, 255}, 0.0f, 0.08f, kWindow};
             const Vec3 u = dot(up, {0, 1, 0}) > 0 ? up : -up;
             const Vec3 q = c + out * 0.03, w = c + out * 0.015;
-            b.quad(w - side * 0.32 - u * 0.40, w - side * 0.27 + u * 0.40, w + side * 0.27 + u * 0.40, w + side * 0.32 - u * 0.40, kCharcoal);
+            b.quad(w - side * 0.32 - u * 0.40, w - side * 0.27 + u * 0.40, w + side * 0.27 + u * 0.40, w + side * 0.32 - u * 0.40, kBlack);
             b.quad(q - side * 0.21 - u * 0.29, q - side * 0.17 + u * 0.29, q + side * 0.17 + u * 0.29, q + side * 0.21 - u * 0.29, glass);
         }
     }
@@ -404,8 +401,8 @@ Mesh capsuleMesh() {
     // Escape motors
     for (int i = 0; i < 4; ++i) {
         const double a = i * kPi / 2;
-        b.tube(ring(a, 2.06, 0.42), ring(a, 1.80, 1.75), 0.30, kCharcoal, 20, 0.24);
-        b.tube(ring(a, 1.80, 1.75), ring(a, 1.62, 2.45), 0.24, kCharcoal, 20, 0.03);
+        b.tube(ring(a, 2.06, 0.42), ring(a, 1.80, 1.75), 0.30, kBlack, 20, 0.24);
+        b.tube(ring(a, 1.80, 1.75), ring(a, 1.62, 2.45), 0.24, kBlack, 20, 0.03);
         b.tube(ring(a, 2.06, 0.42), ring(a, 2.09, 0.24), 0.18, kBellPaint, 16, 0.25);
         const double q = a + kPi / 4;
         for (double d : {-0.09, 0.09}) b.tube(ring(q + d, 1.42, 3.0), ring(q + d, 1.50, 3.03), 0.05, kDarkSteel, 10);   // steering jets
@@ -425,7 +422,7 @@ Mesh legMesh() {
 Mesh canopyMesh() {
     MeshBuilder b;
     const int gores = 24, rings = 8;
-    const Paint a{{236, 92, 24, 255}, 0, 0.9f, kPlain}, c{{240, 238, 232, 255}, 0, 0.9f, kPlain};
+    const Paint a{{26, 26, 28, 255}, 0, 0.9f, kPlain}, c{{240, 240, 240, 255}, 0, 0.9f, kPlain};
     auto at = [&](int g, int r) {
         const double t = double(r) / rings * 1.45, ang = 2 * kPi * g / gores;
         const double puff = 1.0;
@@ -451,6 +448,8 @@ Mesh linesMesh() {
 
 const Paint kWarmLamp{{255, 214, 160, 255}, 0, 0.5f, kLamp}, kBeacon{{255, 40, 24, 255}, 0, 0.5f, kLamp};
 
+}  // namespace
+
 void railing(MeshBuilder& b, Vec3 c, double hx, double hz) {
     const Vec3 k[4] = {{-hx, 0, -hz}, {hx, 0, -hz}, {hx, 0, hz}, {-hx, 0, hz}};
     for (int i = 0; i < 4; ++i) {
@@ -459,20 +458,52 @@ void railing(MeshBuilder& b, Vec3 c, double hx, double hz) {
         for (int s = 0; s < 5; ++s) { const Vec3 m = lerp(p, q, s / 5.0); b.tube(m, m + Vec3{0, 1.1, 0}, 0.035, kGantry, 4); }
     }
 }
-void vehicle(MeshBuilder& b, Vec3 at, double yaw, int kind, Color c) {
+void vehicle(MeshBuilder& b, Vec3 at, double yaw, Wheels kind, Color c) {
     const Paint body{c, 0.2f, 0.35f, kPlain}, tyre{{18, 18, 20, 255}, 0, 0.9f, kPlain}, glass = {{20, 26, 32, 255}, 0, 0.1f, kPlain};
     const Vec3 f{std::cos(yaw), 0, std::sin(yaw)}, s{-std::sin(yaw), 0, std::cos(yaw)};
     auto put = [&](double x, double y, double z, Vec3 h, const Paint& p) { b.box(at + f * x + s * z + Vec3{0, y, 0}, h, p, yaw); };
-    const double len = kind == 0 ? 2.2 : 4.6, wide = kind == 0 ? 0.92 : 1.25, wheel = kind == 0 ? 0.34 : 0.52;
-    if (kind == 0) { put(0, 0.75, 0, {2.2, 0.38, 0.92}, body); put(-0.2, 1.28, 0, {1.15, 0.28, 0.80}, glass); put(-0.2, 1.56, 0, {1.0, 0.05, 0.74}, body); }
+    const double len = kind == Wheels::Car ? 2.2 : 4.6, wide = kind == Wheels::Car ? 0.92 : 1.25, wheel = kind == Wheels::Car ? 0.34 : 0.52;
+    if (kind == Wheels::Car) { put(0, 0.75, 0, {2.2, 0.38, 0.92}, body); put(-0.2, 1.28, 0, {1.15, 0.28, 0.80}, glass); put(-0.2, 1.56, 0, {1.0, 0.05, 0.74}, body); }
     else {
         put(3.4, 1.75, 0, {1.15, 1.1, 1.2}, body); put(4.3, 2.15, 0, {0.28, 0.45, 1.1}, glass);
-        if (kind == 1) put(-1.3, 2.0, 0, {3.3, 1.35, 1.25}, kPlainWhite);
+        if (kind == Wheels::Truck) put(-1.3, 2.0, 0, {3.3, 1.35, 1.25}, kPlainWhite);
         else b.tube(at + f * -4.4 + Vec3{0, 2.0, 0}, at + f * 1.8 + Vec3{0, 2.0, 0}, 1.15, kSteel, 20);
         put(-0.4, 0.75, 0, {4.4, 0.18, 1.1}, tyre);
     }
     for (double x : {-0.62, 0.62}) for (double z : {-1.0, 1.0})
         b.tube(at + f * (x * len) + s * (z * wide) + Vec3{0, wheel, 0}, at + f * (x * len) + s * (z * (wide - 0.25)) + Vec3{0, wheel, 0}, wheel, tyre, 14);
+}
+
+namespace {
+
+// A big block with its front turned to `yaw` (0 faces south) and the logo across it
+void hallWithSign(MeshBuilder& b, Vec3 at, double yaw, Vec3 half, double signHeight) {
+    const Vec3 right{std::cos(yaw), 0, std::sin(yaw)}, front{-std::sin(yaw), 0, std::cos(yaw)}, up{0, 1, 0};
+    auto put = [&](double x, double y, double z, Vec3 h, const Paint& p) { b.box(at + right * x + up * y + front * z, h, p, yaw); };
+    put(0, half.y, 0, half, kBuilding);
+    put(0, 3, 0, {half.x + 0.25, 3, half.z + 0.25}, kDarkWall);
+    put(0, half.y * 2 - 1.6, 0, {half.x + 0.25, 1.8, half.z + 0.25}, kDarkWall);
+    put(0, half.y * 2 + 0.4, 0, {half.x + 0.7, 0.4, half.z + 0.7}, kDarkSteel);
+    for (int k = 0; k < 4; ++k) put(half.x * (-0.7 + 0.45 * k), half.y * 2 + 2, k % 2 ? 4 : -5, {3.2, 1.6, 2.4}, kGrey);
+    const double door = half.y * 0.46;
+    for (double x : {-0.62, 0.0, 0.62}) {                                  // roller doors with lamps over them
+        put(half.x * x, door, half.z + 0.2, {half.x * 0.22, door, 0.3}, kDarkWall);
+        for (int k = 1; k < 7; ++k) put(half.x * x, door * 2 * k / 7, half.z + 0.55, {half.x * 0.22, 0.12, 0.1}, kGrey);
+        put(half.x * x, door * 2 + 1.3, half.z + 0.5, {2.2, 0.3, 0.4}, kWarmLamp);
+    }
+    b.sign(at + up * (half.y * 1.44) + front * (half.z + 0.12), right, up, signHeight, kLogo);
+}
+void officeTower(MeshBuilder& b, Vec3 at, double yaw, Vec3 half) {
+    const Vec3 right{std::cos(yaw), 0, std::sin(yaw)}, front{-std::sin(yaw), 0, std::cos(yaw)}, up{0, 1, 0};
+    auto put = [&](double x, double y, double z, Vec3 h, const Paint& p) { b.box(at + right * x + up * y + front * z, h, p, yaw); };
+    put(0, half.y, 0, half, kDarkGlass);
+    for (double y = 0; y < half.y * 2; y += 4) put(0, y + 0.45, 0, {half.x + 0.3, 0.45, half.z + 0.3}, kPlainWhite);
+    for (double x : {-1.0, 1.0}) for (double z : {-1.0, 1.0}) put(x * half.x, half.y, z * half.z, {0.7, half.y, 0.7}, kPlainWhite);
+    put(0, half.y * 2 + 6, 0, {half.x + 0.3, 6, half.z + 0.3}, kPlainWhite);     // crown carrying the mark
+    b.sign(at + up * (half.y * 2 + 6) + front * (half.z + 0.42), right, up, 9.6, kMark);
+    b.sign(at + up * (half.y * 2 + 6) + right * (half.x + 0.42), -front, up, 9.6, kMark);
+    b.tube(at + up * (half.y * 2 + 12), at + up * (half.y * 2 + 26), 0.25, kGrey, 8, 0.05);
+    b.box(at + up * (half.y * 2 + 26), {0.35, 0.35, 0.35}, kBeacon);
 }
 
 Mesh siteMesh() {
@@ -598,12 +629,16 @@ Mesh siteMesh() {
     b.box(hall + Vec3{34.3, 35, 0}, {0.5, 35, 10}, kDarkWall);                         // the big door
     for (int k = 0; k < 8; ++k) b.box(hall + Vec3{34.9, 4.4 + k * 8.75, 0}, {0.15, 0.25, 10}, kGrey);
     for (double s : {-1.0, 1.0}) { b.box(hall + Vec3{34.9, 35, s * 10.4}, {0.6, 35.5, 0.5}, kAccent); b.box(hall + Vec3{35.2, 71.5, s * 14}, {0.3, 0.4, 1.2}, kWarmLamp); }
-    b.word(hall + Vec3{0, 60, 28.35}, {1, 0, 0}, {0, 1, 0}, 13, kBuilding);
+    b.sign(hall + Vec3{0, 58, 28.35}, {1, 0, 0}, {0, 1, 0}, 10, kLogo);
+    for (double z : {-19.5, 19.5}) b.sign(hall + Vec3{34.35, 58, z}, {0, 0, -1}, {0, 1, 0}, 14, kMark);
     for (int k = 0; k < 5; ++k) b.box(hall + Vec3{-26.0 + k * 13, 86.4, k % 2 ? -12.0 : 10.0}, {3, 1.4, 2.4}, kGrey);
     b.box(hall + Vec3{-4, 9, 48}, {40, 9, 18}, kBuilding);
     b.box(hall + Vec3{-4, 12, 66.15}, {36, 1.6, 0.2}, kDarkGlass);
     b.box(hall + Vec3{-4, 5, 66.15}, {36, 1.6, 0.2}, kDarkGlass);
     b.box(hall + Vec3{-4, 18.3, 48}, {40.4, 0.3, 18.4}, kDarkSteel);
+    // Integration building and offices, north of the pad. Their yard is painted in sky.fs.
+    hallWithSign(b, {4, 0, -236}, 0.22, {46, 30, 24}, 13);
+    officeTower(b, {84, 0, -232}, 0.10, {13, 24, 12});
     // Arched hangars
     for (int i = 0; i < 3; ++i) {
         const Vec3 at = hall + Vec3{78.0 + i * 34, 0, -14};
@@ -625,7 +660,7 @@ Mesh siteMesh() {
     b.box(control + Vec3{6, 13.6, 0}, {10, 3.2, 9}, kDarkWall);
     b.box(control + Vec3{6.3, 14.2, 0}, {10.0, 1.3, 9.1}, kDarkGlass);
     b.box(control + Vec3{6, 17.1, 0}, {11, 0.3, 10}, kDarkSteel);
-    b.word(control + Vec3{-13.4, 5.1, -12.25}, {-1, 0, 0}, {0, 1, 0}, 2.2, kPlainWhite);
+    b.sign(control + Vec3{-13.4, 5.1, -12.25}, {-1, 0, 0}, {0, 1, 0}, 1.7, kLogo);
     // Tracking dishes
     for (Vec3 at : {Vec3{-600, 0, 262}, Vec3{-612, 0, 330}}) {
         b.tube(at, at + Vec3{0, 7, 0}, 1.4, kPlainWhite, 16, 0.8);
@@ -652,7 +687,7 @@ Mesh siteMesh() {
     // Fence round the ring road, street lamps and parked vehicles
     for (int i = 0; i < 180; ++i) {
         const double a = i * kPi / 90;
-        if (std::abs(std::remainder(a - std::atan2(-120.0, -330.0), 2 * kPi)) < 0.08) continue;   // gate
+        if (std::abs(std::remainder(a - std::atan2(-120.0, -330.0), 2 * kPi)) < 0.08 || std::abs(a - 1.5 * kPi) < 0.08) continue;   // gates
         const Vec3 p = ring(a, 140, 0), q = ring(a + kPi / 90, 140, 0);
         b.tube(p, p + Vec3{0, 2.4, 0}, 0.06, kGrey, 5);
         for (double y : {0.3, 1.2, 2.2}) b.tube(p + Vec3{0, y, 0}, q + Vec3{0, y, 0}, 0.022, kGrey, 3);
@@ -672,12 +707,12 @@ Mesh siteMesh() {
     lamps({-330, 0, -120}, {-1000, 0, -160}, 9);
     Rng rng(41);
     const Color paints[] = {{190, 192, 195, 255}, {32, 34, 38, 255}, {120, 24, 20, 255}, {28, 52, 92, 255}, {214, 214, 210, 255}, {84, 90, 96, 255}};
-    for (int i = 0; i < 20; ++i) if (rng.chance(0.75)) vehicle(b, {-575.5 + 3 * i, 0, i % 2 ? 254.0 : 270.0}, kPi / 2, 0, paints[rng.index(6)]);
-    vehicle(b, {-52, 0, 44}, 0.4, 1, {214, 216, 218, 255});
-    vehicle(b, {-41, 0, 52}, 0.2, 2, {226, 88, 24, 255});
-    vehicle(b, {-92, 0, 78}, 1.2, 2, {214, 216, 218, 255});
-    vehicle(b, {-206, 0, -80}, 0.35, 1, {226, 88, 24, 255});
-    vehicle(b, {-60, 0, 56}, 2.0, 0, {190, 192, 195, 255});
+    for (int i = 0; i < 20; ++i) if (rng.chance(0.75)) vehicle(b, {-575.5 + 3 * i, 0, i % 2 ? 254.0 : 270.0}, kPi / 2, Wheels::Car, paints[rng.index(6)]);
+    vehicle(b, {-52, 0, 44}, 0.4, Wheels::Truck, {214, 216, 218, 255});
+    vehicle(b, {-41, 0, 52}, 0.2, Wheels::Tanker, {226, 88, 24, 255});
+    vehicle(b, {-92, 0, 78}, 1.2, Wheels::Tanker, {214, 216, 218, 255});
+    vehicle(b, {-206, 0, -80}, 0.35, Wheels::Truck, {226, 88, 24, 255});
+    vehicle(b, {-60, 0, 56}, 2.0, Wheels::Car, {190, 192, 195, 255});
     for (int i = 0; i < 7; ++i) b.box({-272.0 + i * 7, 1.3 + (i % 3 == 1 ? 2.6 : 0), -238}, {3.0, 1.3, 1.25}, i % 2 ? kDarkWall : Paint{{196, 84, 30, 255}, 0.1f, 0.5f, kCladding});
     for (int i = 0; i < 7; ++i) if (i % 3 == 1) b.box({-272.0 + i * 7, 1.3, -238}, {3.0, 1.3, 1.25}, kBuilding);
     // Lights around the landing pad
@@ -702,6 +737,7 @@ double lagoon(double x, double z) {
 double freeGround(double x, double z) {
     double d = std::hypot(x, z) - 150;
     d = std::min(d, std::hypot(x + 900, z - 650) - 100);
+    d = std::min(d, std::max(std::abs(x - 25) - 100, std::abs(z + 215) - 75));
     auto box = [&](double cx, double cz, double hx, double hz) { return std::max(std::abs(x - cx) - hx, std::abs(z - cz) - hz); };
     d = std::min({d, box(-330, -210, 175, 115), box(-545, 300, 78, 48), box(-140, 95, 60, 45)});
     d = std::min({d, segment(x, z, 0, 0, -330, -120) - 13, segment(x, z, -330, -120, -1500, -190) - 13, segment(x, z, -330, -120, -560, 330) - 12,
