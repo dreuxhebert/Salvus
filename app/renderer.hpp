@@ -8,10 +8,13 @@
 
 namespace salvus {
 
+enum class Ear { Outside, Hull, Cabin };   // where a view listens from: open air, bolted to the hull, inside with the crew
 struct View {
     Vec3 pos;                  // ground frame, double precision
     Vec3 forward{0, 0, -1}, up{0, 1, 0};
     double fov = 45;           // vertical, degrees
+    double lamp = 0;           // a light on the camera, for dark places
+    Ear ear = Ear::Outside;
 };
 
 struct DrawItem {
@@ -23,6 +26,7 @@ struct DrawItem {
     bool castsShadow = true;
     bool fixed = false;        // part of the base: never moves
     std::vector<Vector4> scars;
+    std::vector<Vector4> gaps; // where heat shield tiles have come off: local position, radius
     double plasma = 0;         // re-entry glow around this part
 };
 

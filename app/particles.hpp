@@ -21,7 +21,7 @@ struct Particle {
 struct Wreck {
     Vec3 pos, vel, axis;
     float spin = 0, angle = 0, size = 1, age = 0, smoke = 0;
-    bool rock = false;
+    bool rock = false, tile = false;
 };
 
 class Particles {
@@ -30,8 +30,9 @@ public:
     void update(double dt);
     void follow(const Sim& sim, double dt);     // smoke from engines, fires, leaks and entry
     void burst(const Event& e);                 // explosions, hits, splashes
+    void shed(const Vec3& pos, const Vec3& vel, const Vec3& out, double spread, int count);   // heat shield tiles coming off
     // `lag`: seconds to step back, since vehicles are drawn between two sim steps
-    void collect(Frame& frame, double lag, const Mesh* panel, const Mesh* rock) const;
+    void collect(Frame& frame, double lag, const Mesh* panel, const Mesh* rock, const Mesh* tile) const;
 
 private:
     void add(const Particle& p) { if (list_.size() < 14000) list_.push_back(p); }

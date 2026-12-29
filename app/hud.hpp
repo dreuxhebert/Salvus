@@ -10,6 +10,7 @@ public:
     void load();
     void draw(const Sim& sim, const Autopilot& pilot, const Director& director, double warp, bool paused, double clock);
     void drawHelp();
+    void drawStatic(const Director& director, double time);   // a hull camera losing its signal
     // The fast forward button, top right, offered in slow moments
     Rectangle skipButton() const;
     void drawSkip(bool on, bool hovered);
@@ -23,6 +24,7 @@ public:
 
 private:
     void emergency(const Sim& sim, const Emergency& e, float x, float y);
+    void views(const Director& director);
     void ending(const Sim& sim, const Autopilot& pilot);
     void vehicle(const Body& b, float x, float y, float u);
     Font medium_{}, bold_{};

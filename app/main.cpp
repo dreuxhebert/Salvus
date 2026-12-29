@@ -26,7 +26,7 @@ struct Options {
     bool fixedScale = false;
     std::string record;            // folder for a frame-by-frame recording
     double from = 0, seconds = 0, fps = 60;
-    Shot shot = Shot::Auto;
+    Shot shot = Shot::Count;       // Count: not asked for
     Daylight daylight = Daylight::Morning;
     int quality = 2, blur = 1;
     bool bars = false;
@@ -48,8 +48,9 @@ void usage() {
         "  --scale S             render scale: 2 is sharper, 0.5 is faster\n"
         "  --quality NAME        low, medium, high or ultra\n"
         "  --time NAME           morning, day, sunset or twilight\n"
-        "  --camera NAME         auto, tracking, chase, onboard, pad, wide,\n"
-        "                        lagoon, engines, tower or flyby\n"
+        "  --camera NAME         third-person, body-down, body-up, engines, staging,\n"
+        "                        flap, tracking, pad, auto or free. Flights start in\n"
+        "                        third-person, recordings in auto\n"
         "  --cinema              widescreen bars, no text\n"
         "  --no-hud              hide all text\n"
         "Recording, frame by frame, smooth on any computer:\n"
@@ -98,8 +99,8 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--orbit" && left > 2) { o.yaw = num(); o.pitch = num(); o.zoom = num(); }
         else if (a == "--camera" && left) {
             const std::string n = argv[++i];
-            const char* names[] = {"auto", "tracking", "chase", "onboard", "pad", "wide", "lagoon", "engines", "tower", "flyby"};
-            for (int k = 0; k < int(std::size(names)); ++k) if (n == names[k]) o.shot = Shot(k);
+            for (const ViewKey& v : kViews) if (n == v.id) o.shot = v.shot;
+            if (o.shot == Shot::Count) { usage(); return false; }
         }
         else if (a == "--time" && left) {
             const std::string n = argv[++i];
@@ -116,6 +117,7 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a[0] != '-') o.scenario = a;
         else { usage(); return false; }
     }
+    if (o.shot == Shot::Count) o.shot = o.record.empty() ? Shot::Orbit : Shot::Auto;
     if (!o.scenario.empty() && o.scenario != "random" && !findScenario(o.scenario)) {
         std::printf("There is no mission called '%s'. Choose from:\n", o.scenario.c_str());
         for (const Scenario& s : scenarios()) std::printf("  %-15s %s\n", s.id.c_str(), s.summary.c_str());
@@ -141,8 +143,9 @@ public:
         director_.shot = o.shot;
         if (o.scenario.empty()) goHome();
         else start(o.scenario == "random" ? randomScenario(seed_) : *findScenario(o.scenario));
-        director_.orbitBy(-o.yaw, o.pitch);
+        director_.orbitBy(o.yaw, o.pitch);
         director_.zoomBy(o.zoom);
+        director_.settle();
     }
 
     void start(const Scenario& s) {
@@ -150,9 +153,7 @@ public:
         sim_.reset(s, seed_);
         pilot_.reset();
         scene_.reset();
-        const Shot keep = director_.shot;
         director_.reset();
-        director_.shot = keep;
         owed_ = 0;
         paused_ = fast_ = false;
         atHome_ = false;
@@ -295,6 +296,8 @@ public:
         readKeys();
         lastInput_ = clock_;
     }
+    // Every way of switching views goes through here.
+    void setView(Shot s) { director_.pick(s); }
     void readKeys() {
         if (hit(KEY_F11)) ToggleBorderlessWindowed();
         if (next_) return;                      // on the way somewhere else
@@ -331,9 +334,7 @@ public:
         if (offered && (hit(KEY_F) || (onButton && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)))) fast_ = !fast_;
         if (hit(KEY_H)) opt_.hud = !opt_.hud;
         if (hit(KEY_TAB)) director_.toggleSubject();
-        for (int k = 0; k < 9; ++k) if (hit(KEY_ONE + k)) director_.shot = Shot(k);
-        if (hit(KEY_ZERO)) director_.shot = Shot::Flyby;
-        if (hit(KEY_V)) director_.shot = director_.shot == Shot::Free ? Shot::Auto : Shot::Free;
+        for (const ViewKey& v : kViews) if (hit(v.key)) setView(v.shot == Shot::Free && director_.shot == Shot::Free ? Shot::Orbit : v.shot);
         if (director_.shot == Shot::Free) {
             auto axis = [](int plus, int minus) { return double(IsKeyDown(plus)) - double(IsKeyDown(minus)); };
             const double speed = IsKeyDown(KEY_LEFT_SHIFT) ? 120 : IsKeyDown(KEY_LEFT_CONTROL) ? 4 : 25;
@@ -342,8 +343,10 @@ public:
         if (hit(KEY_C)) bars_ = !bars_;
         if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !pressedButton_) {
             const Vector2 d = GetMouseDelta();
-            director_.orbitBy(d.x * 0.004, d.y * 0.004);
+            if (IsKeyDown(KEY_LEFT_SHIFT) && director_.shot != Shot::Free) director_.slideBy(d.y * 0.001);
+            else director_.orbitBy(d.x * 0.004, d.y * 0.004);
         }
+        if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) director_.slideBy(GetMouseDelta().y * 0.001);
         if (const float wheel = GetMouseWheelMove(); wheel != 0) director_.zoomBy(std::pow(0.88, wheel));
         if (hit(KEY_X) || hit(KEY_Z)) {
             Rng r(uint64_t(GetTime() * 1e6));
@@ -379,6 +382,7 @@ public:
         hud_.width = canvas_.id ? int(w) : GetScreenWidth();
         hud_.height = canvas_.id ? int(h) : GetScreenHeight();
         if (canvas_.id) BeginTextureMode(canvas_);
+        if (!atHome_) hud_.drawStatic(director_, sim_.time());
         if (opt_.hud && !atHome_ && !menu_.isOpen()) {
             hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
             if (!paused_ && canSkip()) hud_.drawSkip(fast_, !canvas_.id && CheckCollisionPointRec(GetMousePosition(), hud_.skipButton()));
