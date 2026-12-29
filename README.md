@@ -103,7 +103,7 @@ The viewer only reads the simulation, so the graphics can be replaced or improve
 
 ### Where the AI will go
 
-`Sim::observe()` returns the state as 48 numbers, and there are two ways to fly: a simple `Command` (this much thrust, point there), or `Controls`, which will set every engine, flap, jet and parachute on its own. A mixer turns the first into the second. The built-in autopilot uses only `Command`, so a trained policy can take its place. Python bindings and training come later.
+`Sim::observe()` returns the state as 48 numbers, and there are two ways to fly: a simple `Command` (this much thrust, point there), or `Controls`, which sets every engine, flap, thruster, pod valve and parachute on its own (24 engines, 4 flaps, 24 thrusters, 5 parachutes). A mixer turns the first into the second and shares the work between the parts that still work. Set `sim.useMixer = false` to drive the parts yourself; `Sim::gauges()` says what each one is really doing. Parts take real time to answer: 2 s to start a main engine, 30 degrees a second for a flap. The built-in autopilot uses only `Command`, so a trained policy can take its place. Python bindings and training come later.
 
 ## Notes
 
