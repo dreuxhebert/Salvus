@@ -12,6 +12,7 @@
 #include "home.hpp"
 #include "hud.hpp"
 #include "menu.hpp"
+#include "player.hpp"
 #include "salvus/autopilot.hpp"
 #include "scene.hpp"
 #include "speaker.hpp"
@@ -38,7 +39,10 @@ struct Options {
     Plan plan = Plan::Judge;
     bool fixedSeed = false;
     bool sound = true;
-    InCharge inCharge = InCharge::Crew;
+    Flier flier = Flier::Crew;     // who flies
+    bool preview = false;          // show Salvus in charge although the crew's pilot flies
+    bool demo = false;             // a stand-in presses the keys
+    bool autosteer = false;
     std::vector<std::pair<double, int>> presses;   // keys to press by itself: when, which
 };
 
@@ -48,7 +52,10 @@ void usage() {
         "  --seed N              repeat a flight exactly\n"
         "  --plan NAME           how a hit booster is handled: judge, carry-on,\n"
         "                        escape, hold or split\n"
-        "  --in-charge WHO       crew or salvus: who the cabin shows making the decisions\n"
+        "  --fly WHO             crew: watch, or you: fly it yourself\n"
+        "  --autosteer           follow the guide's ring for you\n"
+        "  --demo                with --fly you: the keys press themselves, for recordings\n"
+        "  --in-charge salvus    preview of how the cabin will look with the AI in charge\n"
         "  --window              start in a window (F11 switches)\n"
         "  --size W H            window or recording size\n"
         "  --scale S             render scale: 2 is sharper, 0.5 is faster\n"
@@ -71,7 +78,7 @@ void usage() {
 
 // "2:down,3.5:enter" into times and key codes
 std::vector<std::pair<double, int>> parsePresses(const std::string& list) {
-    static const std::pair<const char*, int> names[] = {{"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"enter", KEY_ENTER}, {"esc", KEY_ESCAPE}, {"space", KEY_SPACE}};
+    static const std::pair<const char*, int> names[] = {{"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"enter", KEY_ENTER}, {"esc", KEY_ESCAPE}, {"space", KEY_SPACE}, {"back", KEY_BACKSPACE}};
     std::vector<std::pair<double, int>> out;
     for (size_t i = 0; i < list.size();) {
         const size_t end = std::min(list.find(',', i), list.size());
@@ -94,7 +101,10 @@ bool parse(int argc, char** argv, Options& o) {
         auto num = [&] { return std::atof(argv[++i]); };
         if (a == "--seed" && left) { o.seed = std::strtoull(argv[++i], nullptr, 10); o.fixedSeed = true; }
         else if (a == "--plan" && left) { if (!parsePlan(argv[++i], o.plan)) { usage(); return false; } }
-        else if (a == "--in-charge" && left) o.inCharge = std::string(argv[++i]) == "salvus" ? InCharge::Salvus : InCharge::Crew;
+        else if (a == "--in-charge" && left) o.preview = std::string(argv[++i]) == "salvus";
+        else if (a == "--fly" && left) o.flier = std::string(argv[++i]) == "you" ? Flier::You : Flier::Crew;
+        else if (a == "--demo") o.demo = true;
+        else if (a == "--autosteer") o.autosteer = true;
         else if (a == "--window") o.window = true;
         else if (a == "--size" && left > 1) { o.width = int(num()); o.height = int(num()); }
         else if (a == "--scale" && left) { o.scale = float(clamp(num(), 0.25, 3)); o.fixedScale = true; }
@@ -150,7 +160,8 @@ public:
         menu_.load(logo_);
         renderer_.setDecal(logo_);
         cabin_.load(logo_);
-        cabin_.inCharge = o.inCharge;
+        menu_.flier = o.flier;
+        player_.autosteer = o.autosteer;
         director_.shot = o.shot;
         sound_ = o.sound;
         if (o.record.empty()) speaker_.open(); else speaker_.startFile();
@@ -166,6 +177,8 @@ public:
         scenario_ = s;
         sim_.reset(s, seed_);
         pilot_.reset();
+        player_.reset();
+        setFlier(menu_.flier);
         cabin_.reset();
         scene_.reset();
         director_.reset();
@@ -183,6 +196,7 @@ public:
     // The rocket waits on the pad behind the main menu.
     void goHome() {
         start(scenarios()[0]);
+        setFlier(Flier::Crew);
         director_.shot = opt_.shot;
         warp_ = 1;
         atHome_ = true;
@@ -192,6 +206,29 @@ public:
         seed_ = uint64_t(GetTime() * 1000) + seed_ * 31 + 1;
         start(randomScenario(seed_));
     }
+
+    void setFlier(Flier f) {
+        flier_ = f;
+        menu_.handsOn = f == Flier::You;
+        cabin_.inCharge = f == Flier::Crew && opt_.preview ? Flier::Salvus : f;
+        press_ = {};
+    }
+    // Hand the controls over in the middle of a flight, either way
+    void swapFlier() {
+        if (sim_.outcome().finished) return;
+        if (flier_ == Flier::You) {
+            setFlier(Flier::Crew);
+            sim_.command[kStack] = sim_.command[kCapsule] = {};
+            say("The crew has the controls");
+        } else {
+            setFlier(Flier::You);
+            player_.take(sim_);
+            fast_ = false;
+            say("You have the controls");
+        }
+        menu_.flier = flier_;
+    }
+    bool byHand() const { return flier_ == Flier::You && !atHome_; }
 
     // The menu fades away, then the picture goes through black to whatever `next` sets up.
     void fadeTo(std::function<void()> next) { next_ = std::move(next); leaving_ = 0; }
@@ -206,6 +243,7 @@ public:
             case Choice::Restart: fadeTo([this] { startFresh(scenario_); }); break;
             case Choice::Home: fadeTo([this] { goHome(); }); break;
             case Choice::Resume: menu_.close(); break;
+            case Choice::Swap: menu_.close(); swapFlier(); break;
             case Choice::Quit: fadeTo([this] { quit = true; }); break;
         }
     }
@@ -246,6 +284,7 @@ public:
         double next = 1e9;  // never skip past the next disaster
         for (const Hazard& h : scenario_.hazards) if (h.time > t) next = std::min(next, h.time - t);
         double w = 1;
+        if (byHand()) return 1;             // nothing passes by itself while somebody is flying
         const double alt = planet::altitude(b->pos);
         if (sim_.capsule() && !sim_.capsule()->atRest()) {
             const Body& c = *sim_.capsule();
@@ -292,6 +331,13 @@ public:
     double skipWarp() const {
         double next = 1e9;
         for (const Hazard& h : scenario_.hazards) if (h.time > sim_.time()) next = std::min(next, h.time - sim_.time());
+        if (byHand()) {
+            const Body* b = sim_.capsule() ? sim_.capsule() : sim_.stack();
+            const double alt = b ? planet::altitude(b->pos) : 0;
+            // Only as fast as a person can still steer
+            const double w = player_.throttle() > 0 ? 4 : pilot_.phase() == Phase::Orbit || alt > 110000 ? 90 : sim_.capsule() ? 15 : 4;
+            return std::min(w, std::max(1.0, next / 2));
+        }
         return std::min(clamp(smartWarp() * 4, 30, 120), std::max(1.0, next / 2));
     }
     // Whether to offer the button: a quiet stretch that it would really shorten.
@@ -300,12 +346,33 @@ public:
     void advance(double dt) {
         owed_ += dt;
         while (owed_ >= Sim::kStep) {
-            pilot_.update(sim_);
+            if (byHand()) {
+                Stick s = opt_.demo ? player_.demo() : stick();
+                s.pace = std::max(1.0, warp());
+                player_.fly(sim_, pilot_, s);
+                press_ = {};
+                // The clock stops just before the engines would light, until somebody lights them
+                if (player_.waiting(sim_) && sim_.time() >= 5.5) { scene_.idle(sim_, Sim::kStep); owed_ -= Sim::kStep; continue; }
+            } else {
+                pilot_.update(sim_);
+            }
             sim_.step();
             scene_.afterStep(sim_, Sim::kStep);
             owed_ -= Sim::kStep;
             if (fast_ && !quiet()) { fast_ = false; owed_ = std::min(owed_, Sim::kStep); }   // something to see: back to normal at once
         }
+    }
+
+    // The keys a person flies with. Single presses are kept in press_ until the sim takes them.
+    Stick stick() const {
+        Stick s = press_;
+        if (director_.shot == Shot::Free) return s;            // the same keys move the free camera
+        auto axis = [](int plus, int minus) { return double(IsKeyDown(plus)) - double(IsKeyDown(minus)); };
+        s.pitch = axis(KEY_W, KEY_S);
+        s.yaw = axis(KEY_D, KEY_A);
+        s.roll = axis(KEY_E, KEY_Q);
+        s.throttle = double(IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) - double(IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL));
+        return s;
     }
 
     void input() {
@@ -360,6 +427,15 @@ public:
         const bool onButton = offered && opt_.hud && !help_ && CheckCollisionPointRec(GetMousePosition(), hud_.skipButton());
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) pressedButton_ = onButton;
         if (offered && (hit(KEY_F) || (onButton && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)))) fast_ = !fast_;
+        if (hit(KEY_Y)) swapFlier();
+        if (byHand()) {
+            if (hit(KEY_ENTER) || hit(KEY_KP_ENTER)) press_.step = true;
+            if (hit(KEY_BACKSPACE)) press_.escape = true;
+            if (hit(KEY_Z)) press_.full = true;
+            if (hit(KEY_X)) press_.cut = true;
+            if (hit(KEY_O)) { player_.autosteer = !player_.autosteer; say(player_.autosteer ? "Steering follows the ring for you" : "You steer"); }
+            if (hit(KEY_I)) { player_.safety = !player_.safety; say(player_.safety ? "Safety limits on" : "Safety limits off: you can break it now"); }
+        }
         if (hit(KEY_H)) opt_.hud = !opt_.hud;
         if (hit(KEY_TAB)) director_.toggleSubject();
         for (const ViewKey& v : kViews) if (hit(v.key)) setView(v.shot == Shot::Free && director_.shot == Shot::Free ? Shot::Orbit : v.shot);
@@ -375,15 +451,15 @@ public:
             cabin_.zoom(std::pow(0.92, GetMouseWheelMove()));
         } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !pressedButton_) {
             const Vector2 d = GetMouseDelta();
-            if (IsKeyDown(KEY_LEFT_SHIFT) && director_.shot != Shot::Free) director_.slideBy(d.y * 0.001);
+            if (IsKeyDown(KEY_LEFT_SHIFT) && director_.shot != Shot::Free && !byHand()) director_.slideBy(d.y * 0.001);
             else director_.orbitBy(d.x * 0.004, d.y * 0.004);
         }
         if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && !inCabin()) director_.slideBy(GetMouseDelta().y * 0.001);
         if (const float wheel = GetMouseWheelMove(); wheel != 0 && !inCabin()) director_.zoomBy(std::pow(0.88, wheel));
-        if (hit(KEY_X) || hit(KEY_Z)) {
+        if (hit(KEY_U) || hit(KEY_J)) {
             Rng r(uint64_t(GetTime() * 1e6));
             Hazard h;
-            h.type = hit(KEY_X) ? HazardType::Meteoroid : HazardType(r.index(int(HazardType::Count)));
+            h.type = hit(KEY_U) ? HazardType::Meteoroid : HazardType(r.index(int(HazardType::Count)));
             h.severity = r.range(0.35, 1.0);
             h.target = r.chance(0.6) ? ModuleKind::Booster : ModuleKind::Ship;
             h.height = r.uniform();
@@ -437,7 +513,9 @@ public:
         if (!atHome_) hud_.drawStatic(director_, sim_.time());
         if (opt_.hud && !atHome_ && !menu_.isOpen()) {
             hud_.inside = inCabin();
+            hud_.flier = flier_;
             hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
+            if (byHand()) hud_.drawFlying(sim_, player_);
             if (!paused_ && canSkip()) hud_.drawSkip(fast_, !canvas_.id && CheckCollisionPointRec(GetMousePosition(), hud_.skipButton()));
         }
         if (inCabin() && opt_.hud && !menu_.isOpen()) cabin_.drawTalk(hud_);
@@ -518,6 +596,9 @@ private:
     Scenario scenario_;
     Sim sim_;
     Autopilot pilot_;
+    Player player_;
+    Flier flier_ = Flier::Crew;    // of this flight
+    Stick press_;                  // keys pressed since the last step
     Scene scene_;
     Renderer renderer_;
     Director director_;

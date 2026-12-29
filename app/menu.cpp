@@ -13,8 +13,13 @@ const Entry kHome[] = {{"PLAY", "A good day"},
                        {"MISSION SELECT", ""},
                        {"CONTROLS", ""},
                        {"QUIT", ""}};
-const Entry kPaused[] = {{"RESUME", ""}, {"RESTART MISSION", ""}, {"MISSION SELECT", ""}, {"CONTROLS", ""}, {"MAIN MENU", ""}};
+const Entry kPaused[] = {{"RESUME", ""}, {"TAKE THE CONTROLS", ""}, {"RESTART MISSION", ""}, {"MISSION SELECT", ""}, {"CONTROLS", ""}, {"MAIN MENU", ""}};
 constexpr int kColumns = 4;
+
+struct Pick { Flier flier; const char* label; const char* about; };
+const Pick kPicks[] = {{Flier::Crew, "WATCH THE CREW", "They fly and decide. You sit back."},
+                       {Flier::You, "FLY IT YOURSELF", "You steer and decide. A guide shows you how."},
+                       {Flier::Salvus, "SALVUS AI", "Not trained yet. Coming later."}};
 
 // What to expect, under the cards. Three columns: heading and text.
 struct Brief { const char* id; const char* columns[3][2]; };
@@ -55,6 +60,11 @@ Rectangle Menu::area(int i, const Hud& hud) const {
     return {104 * u, (page_ == Page::Home ? 500 : 400) * u + float(i) * 84 * u, 560 * u, 76 * u};
 }
 
+Rectangle Menu::flierArea(int i, const Hud& hud) const {
+    const float w = float(hud.width), u = float(hud.height) / 1080, gap = 22 * u, wide = std::min(w - 160 * u, 1720 * u), cw = (wide - gap * 2) / 3;
+    return {w / 2 - wide / 2 + float(i) * (cw + gap), 856 * u, cw, 104 * u};
+}
+
 Choice Menu::choose() {
     if (page_ == Page::Missions) return {Choice::Mission, missions()[size_t(mission_)]};
     if (page_ == Page::Home) switch (selected_) {
@@ -65,9 +75,10 @@ Choice Menu::choose() {
     }
     if (page_ == Page::Paused) switch (selected_) {
         case 0: return {Choice::Resume, 0};
-        case 1: return {Choice::Restart, 0};
-        case 2: go(Page::Missions); return {};
-        case 3: go(Page::Controls); return {};
+        case 1: return {Choice::Swap, 0};
+        case 2: return {Choice::Restart, 0};
+        case 3: go(Page::Missions); return {};
+        case 4: go(Page::Controls); return {};
         default: return {Choice::Home, 0};
     }
     return {};
@@ -87,15 +98,26 @@ Choice Menu::update(const Input& in, const Hud& hud) {
     int& at = page_ == Page::Missions ? mission_ : selected_;
     const int row = page_ == Page::Missions ? kColumns : 1;
     const int step = row < n ? row : 0;  // one row of missions: up and down have nowhere to go
-    if (in.pressed(KEY_DOWN) || in.pressed(KEY_S)) at = (at + step) % n;
-    if (in.pressed(KEY_UP) || in.pressed(KEY_W)) at = (at + n - step) % n;
+    const bool down = in.pressed(KEY_DOWN) || in.pressed(KEY_S), up = in.pressed(KEY_UP) || in.pressed(KEY_W);
     if (page_ == Page::Missions) {
+        // The row that says who flies is below the last row of missions
+        const int side = (in.pressed(KEY_RIGHT) || in.pressed(KEY_D)) - (in.pressed(KEY_LEFT) || in.pressed(KEY_A));
+        if (onFliers_) {
+            if (side) flier = flier == Flier::Crew ? Flier::You : Flier::Crew;      // the AI cannot be picked yet
+            if (up) onFliers_ = false;
+        } else if (down && at + kColumns >= n) onFliers_ = true;
+        else at = (at + n + (down ? step : up ? n - step : 0)) % n;
+        for (int i = 0; i < int(std::size(kPicks)); ++i)
+            if (in.clicked && kPicks[i].flier != Flier::Salvus && CheckCollisionPointRec(in.mouse, flierArea(i, hud))) { flier = kPicks[i].flier; return {}; }
+    } else at = (at + (down ? step : up ? n - step : 0)) % n;
+    if (page_ == Page::Missions && !onFliers_) {
         if (in.pressed(KEY_RIGHT) || in.pressed(KEY_D)) at = (at + 1) % n;
         if (in.pressed(KEY_LEFT) || in.pressed(KEY_A)) at = (at + n - 1) % n;
     }
     if (in.moved || in.clicked) for (int i = 0; i < n; ++i) {
         if (!CheckCollisionPointRec(in.mouse, area(i, hud))) continue;
         at = i;
+        onFliers_ = false;
         if (in.clicked) return choose();
     }
     if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER) || in.pressed(KEY_SPACE)) return choose();
@@ -126,8 +148,9 @@ void Menu::drawList(Hud& hud, float alpha) const {
         const Rectangle r = area(i, hud);
         const bool on = i == selected_;
         if (on) DrawRectangleRec(r, Fade(WHITE, 0.95f * alpha));
-        hud.text(e.label, r.x + (on ? 26 : 4) * u, r.y + 12 * u, 52, Fade(on ? kInk : kText, alpha), true);
-        if (e.about[0]) hud.text(e.about, r.x + r.width - 26 * u, r.y + 23 * u, 28, Fade(on ? kInkDim : kDim, alpha), false, 1);
+        hud.text(!home && i == 1 && handsOn ? "LET THE CREW FLY" : e.label, r.x + (on ? 26 : 4) * u, r.y + 12 * u, 52, Fade(on ? kInk : kText, alpha), true);
+        const char* about = home && i == 0 && flier == Flier::You ? "A good day, you fly" : e.about;
+        if (about[0]) hud.text(about, r.x + r.width - 26 * u, r.y + 23 * u, 28, Fade(on ? kInkDim : kDim, alpha), false, 1);
     }
     hud.text("Mouse or arrow keys, Enter to choose", 108 * u, h - 82 * u, 24, Fade(kDim, 0.85f * alpha));
 }
@@ -164,7 +187,28 @@ void Menu::drawMissions(Hud& hud, float alpha) const {
             hud.paragraph(b.columns[i][1], x, top + 58 * u, 30, col, Fade(kDim, alpha));
         }
     }
+    drawFliers(hud, alpha);
     hud.text(root_ == Page::None ? "Enter to launch, Esc to go back to the flight" : "Enter to launch, Esc to go back", left, h - 82 * u, 24, Fade(kDim, 0.85f * alpha));
+}
+
+void Menu::drawFliers(Hud& hud, float alpha) const {
+    const float u = float(hud.height) / 1080;
+    hud.text("WHO FLIES", flierArea(0, hud).x, 806 * u, 34, Fade(kText, alpha), true);
+    for (int i = 0; i < int(std::size(kPicks)); ++i) {
+        const Rectangle r = flierArea(i, hud);
+        const bool on = kPicks[i].flier == flier, later = kPicks[i].flier == Flier::Salvus;
+        const float a = later ? alpha * 0.55f : alpha;
+        DrawRectangleRec(r, on ? Fade(WHITE, 0.96f * alpha) : Fade(Color{10, 13, 18, 255}, 0.74f * a));
+        DrawRectangleLinesEx(r, 1.5f * u, Fade(WHITE, (on ? 1.0f : 0.20f) * a));
+        if (on && onFliers_) DrawRectangleLinesEx({r.x - 7 * u, r.y - 7 * u, r.width + 14 * u, r.height + 14 * u}, 3 * u, Fade(WHITE, 0.9f * alpha));
+        // A round mark, filled for the one that is picked
+        const Vector2 dot{r.x + 38 * u, r.y + r.height / 2};
+        const Color ink = Fade(on ? kInk : kText, a);
+        DrawRing(dot, 10 * u, 13 * u, 0, 360, 32, ink);
+        if (on) DrawCircleV(dot, 6 * u, ink);
+        hud.text(kPicks[i].label, r.x + 72 * u, r.y + 16 * u, 36, ink, true);
+        hud.text(kPicks[i].about, r.x + 72 * u, r.y + 58 * u, 25, Fade(on ? kInkDim : kDim, a));
+    }
 }
 
 }  // namespace salvus

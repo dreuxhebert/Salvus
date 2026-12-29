@@ -121,6 +121,68 @@ void Autopilot::update(Sim& sim) {
     }
 }
 
+// ---- Advising a person at the controls ---------------------------------------------
+
+void Autopilot::catchUp(const Sim& sim) {
+    if (const Body* c = sim.capsule()) {
+        if (!abandoned_) {
+            if (emergency_.active) { emergency_.choice = Plan::Escape; endEmergency(sim); }
+            abandoned_ = true;
+            const Body* s = sim.stack();
+            givenUp_ = s && s->has(ModuleKind::Booster) && s->dynamicPressure > 5000;
+            capsulePhase_ = CapsulePhase::Escape;
+            capsuleStart_ = sim.time();
+            const Vec3 up = normalize(c->pos), nose = c->rot.rotate({0, 1, 0});
+            const Vec3 east = normalize(cross(planet::spinVector(), c->pos));
+            escapeDir_ = planet::altitude(c->pos) < 20000 ? normalize(nose + up * 1.2 + east * 0.25) : nose;
+        }
+    }
+    const Body* s = sim.stack();
+    if (!s || s->atRest()) return;
+    const double alt = planet::altitude(s->pos), perigee = orbitOf(s->pos, s->vel).perigee;
+    if (s->status == BodyStatus::Clamped) { phase_ = Phase::Countdown; return; }
+    if (s->has(ModuleKind::Booster)) { phase_ = Phase::Ascent; return; }
+    if (phase_ == Phase::Ascent || phase_ == Phase::Countdown) {
+        const bool hurt = emergency_.active;
+        if (hurt) emergency_.choice = emergency_.thinAir ? Plan::HoldThenSplit : Plan::SplitNow;
+        endEmergency(sim);
+        enter(sim, hurt ? Phase::Return : Phase::ShipBurn);
+    }
+    if (perigee > 120000 && phase_ != Phase::Orbit && phase_ != Phase::Deorbit && phase_ != Phase::ShipBurn) enter(sim, Phase::Orbit);
+    if (phase_ == Phase::Deorbit && perigee > 150000 && sim.time() - phaseStart_ > 60) { lastMiss_ = 0; enter(sim, Phase::Orbit); }  // missed it: next time round
+    if (phase_ == Phase::Orbit && perigee < 100000) { fromOrbit_ = true; enter(sim, Phase::Entry); }
+    if (phase_ == Phase::Landing && alt > 6000) enter(sim, Phase::Entry);
+}
+
+void Autopilot::advise(Sim& sim) {
+    const Command held[2] = {sim.command[kStack], sim.command[kCapsule]};
+    const bool purges[2] = {sim.controls.boosterPurge, sim.controls.shipPurge};
+    catchUp(sim);
+    const Emergency before = emergency_;
+    const bool free = sim.capsule() != nullptr;
+    sim.command[kStack] = sim.command[kCapsule] = {};
+    update(sim);
+    advice_[kStack] = sim.command[kStack];
+    advice_[kCapsule] = sim.command[kCapsule];
+    sim.command[kStack] = held[kStack];
+    sim.command[kCapsule] = held[kCapsule];
+    sim.controls.boosterPurge = purges[0];
+    sim.controls.shipPurge = purges[1];
+
+    // It believes that its own orders were carried out. Take back what has not happened.
+    const Body* s = sim.stack();
+    wouldEscape_ = s && !free && s->active() && s->has(ModuleKind::Capsule) && (abandoned_ || (emergency_.active && emergency_.choice == Plan::Escape));
+    if (free || !s) return;
+    if (abandoned_) { abandoned_ = givenUp_ = false; capsulePhase_ = CapsulePhase::Attached; }
+    if (!s->has(ModuleKind::Booster)) return;
+    if (before.active && !emergency_.active) {
+        emergency_.active = true;
+        emergency_.start = before.start;
+        emergency_.end = -1;
+    }
+    if (!s->modules[0].purged) { emergency_.purged = false; purgeTime_ = -1; }
+}
+
 // ---- Judgement ---------------------------------------------------------------------
 
 void Autopilot::abandon(const Sim& sim, const Body& b, Command& c, const std::string& why) {

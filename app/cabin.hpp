@@ -7,12 +7,9 @@
 #include <string>
 #include "crew.hpp"
 #include "hud.hpp"
+#include "player.hpp"
 
 namespace salvus {
-
-// Who makes the decisions. The built-in pilot stands in for the crew. When the trained
-// model flies, set Salvus: the crew sits back, and the displays and voices say so.
-enum class InCharge { Crew, Salvus };
 
 class Cabin {
 public:
@@ -36,7 +33,7 @@ public:
     void drawTalk(Hud& hud) const;                                        // subtitles and who is in charge
     const Line* speaking() const;                                         // null while it is quiet
 
-    InCharge inCharge = InCharge::Crew;
+    Flier inCharge = Flier::Crew;     // whose decisions the crew, the voices and the displays show
 
 private:
     enum Control { FireBottle, SplitStage, Chutes, Burn, Escape, kControls };
