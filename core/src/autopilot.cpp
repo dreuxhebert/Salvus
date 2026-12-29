@@ -369,7 +369,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             // Tip over as the air thins, but never point far from where we are going
             // while the air is thick: that is what tears rockets apart.
             const double f = clamp((alt - 400) / 40000, 0, 1);
-            double pitch = 74 * kDeg * std::pow(f, 0.62);
+            double pitch = 84 * kDeg * std::pow(f, 0.85);
             // With engines out there may be little thrust to spare: hold the nose high
             // enough to keep climbing until the ship can take over.
             const double full = emergency_.lift * b.mass * planet::kG0;
@@ -382,11 +382,13 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
                 if (a > lim) nose = normalize(lerp(v, nose, lim / a));
             }
             const bool holding = emergency_.active && emergency_.choice != Plan::CarryOn;
-            // Hurt: the quickest way out of thick air is straight up, as far as the side load allows.
+            // Hurt: go straight up, or lean back towards the base, as far as the side load allows.
+            // It is the quickest way out of thick air and leaves the ship close enough to get home.
             if (holding) {
                 const Vec3 v = normalize(wind);
-                const double a = angleBetween(v, up), lim = std::min(25.0, 55000 / std::max(b.dynamicPressure, 1.0)) * kDeg;
-                nose = a > lim ? normalize(lerp(v, up, lim / a)) : up;
+                const Vec3 aim = normalize(up - normalize(reject(wind, up)) * 0.5);
+                const double a = angleBetween(v, aim), lim = std::min(25.0, 70000 / std::max(b.dynamicPressure, 1.0)) * kDeg;
+                nose = a > lim ? normalize(lerp(v, aim, lim / a)) : aim;
             }
             c.nose = nose;
             c.belly = -east;
