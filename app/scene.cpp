@@ -1,0 +1,267 @@
+#include "scene.hpp"
+
+namespace salvus {
+
+void Scene::reset() {
+    particles_.clear();
+    scars_.clear();
+    seen_ = 0;
+    flash_ = shake_ = legs_ = arm_ = blastPower_ = 0;
+}
+
+Vec3 Scene::sunDirection(double time) {
+    // Fixed among the stars, so it moves across the sky as the planet turns.
+    static const Vec3 fixed = normalize(Vec3{0.62, 0.42, 0.62});
+    return planet::groundRotation(time).unrotate(fixed);
+}
+
+Pose Scene::poseOf(const Sim& sim, const Body& b, double blend) {
+    const double t = sim.time() - Sim::kStep * (1 - blend);
+    const Quat g = planet::groundRotation(t).conj();
+    return {planet::toGround(lerp(b.prevPos, b.pos, blend), t), normalize(g * nlerp(b.prevRot, b.rot, blend))};
+}
+
+void Scene::afterStep(const Sim& sim, double dt) {
+    for (; seen_ < sim.events().size(); ++seen_) {
+        const Event& e = sim.events()[seen_];
+        particles_.burst(e);
+        if (e.type == EventType::Explosion) {
+            blastPos_ = e.pos;
+            blastPower_ = std::min(1.0, std::cbrt(e.size / 2e10));
+        }
+        if (e.type == EventType::Impact) {
+            // Remember where it struck, in the coordinates of the part that was hit.
+            double best = 1e9;
+            for (const Body& b : sim.bodies()) {
+                const Pose p = poseOf(sim, b, 1);
+                const Vec3 local = p.rot.unrotate(e.pos - p.pos) + Vec3{0, b.cg, 0};
+                double base = 0;
+                for (const Module& m : b.modules) {
+                    const Vec3 at = local - Vec3{0, base, 0};
+                    const double d = std::abs(at.y - m.length / 2) - m.length / 2 + std::abs(std::hypot(at.x, at.z) - m.radius);
+                    if (d < best && d < 60) {
+                        best = d;
+                        auto& list = scars_[{int(m.kind), 0}];
+                        if (list.size() < 6) list.push_back({});
+                        const double r = 0.8 * std::cbrt(e.size / 1e6) + 0.3;
+                        const Vec3 on = normalize(Vec3{at.x, 0, at.z}, {1, 0, 0}) * m.radius + Vec3{0, clamp(at.y, 0, m.length), 0};
+                        list.back() = {float(on.x), float(on.y), float(on.z), float(r)};
+                    }
+                    base += m.length;
+                }
+            }
+        }
+    }
+    blastPower_ *= std::exp(-dt * 1.7);
+    particles_.follow(sim, dt);
+    particles_.update(dt);
+    const Body* s = sim.stack();
+    const bool down = s && s->modules[size_t(s->find(ModuleKind::Ship))].legsDeployed;
+    legs_ = clamp(legs_ + (down ? dt / 1.6 : -dt), 0, 1);
+    arm_ = clamp(arm_ + (sim.time() > 1.0 ? dt / 6.0 : -dt), 0, 1);
+}
+
+void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
+    if (b.status == BodyStatus::Destroyed) return;
+    const Pose pose = poseOf(sim, b, blend);
+    const double altitude = length(pose.pos + Vec3{0, planet::kRadius, 0}) - planet::kRadius;
+    const double pressure = planet::atmosphere(altitude).pressure / planet::kSeaLevelPressure;
+    // Shift so that the model origin (base of the stack) lands in the right place.
+    auto at = [&](const Vec3& local) { return pose.pos + pose.rot.rotate(local - Vec3{0, b.cg, 0}); };
+
+    double base = 0;
+    const double glow = b.heatFlux > 40000 && b.active() ? clamp((b.heatFlux - 40000) / 380000, 0, 1) : 0;
+    if (glow > 0.01) {
+        DrawItem shock;
+        shock.mesh = &models_.ball;
+        shock.rot = pose.rot;
+        const double len = b.totalLength(), r = b.modules[0].radius;
+        shock.pos = at({0, len * 0.5, 0}) + f.wind * (r * 0.30);
+        shock.scale = {r * 1.45 + 0.4, len * 0.56 + 0.8, r * 1.45 + 0.4};
+        shock.plasma = std::pow(glow, 1.2) * 1.4;
+        shock.shock = true;
+        shock.castsShadow = false;
+        f.items.push_back(shock);
+    }
+    bool mainsOpen = false;
+    for (const Module& m : b.modules) for (const Parachute& p : m.chutes) mainsOpen = mainsOpen || (p.main && p.working && p.inflation > 0.15);
+    for (size_t i = 0; i < b.modules.size(); ++i) {
+        const Module& m = b.modules[i];
+        const Mesh* bell = m.kind == ModuleKind::Booster ? &models_.boosterBell : &models_.shipBell;
+        DrawItem d;
+        d.pos = at({0, base, 0});
+        d.rot = pose.rot;
+        d.mesh = m.kind == ModuleKind::Booster ? &models_.booster : m.kind == ModuleKind::Ship ? &models_.ship : &models_.capsule;
+        d.heat = m.skinTemp;
+        d.soot = m.propCapacity > 0 && m.kind != ModuleKind::Capsule ? 0.75 * (1 - m.prop / m.propCapacity) : 0;
+        d.plasma = std::pow(glow, 1.3) * 1.5;
+        if (auto s = scars_.find({int(m.kind), 0}); s != scars_.end()) d.scars = s->second;
+        f.items.push_back(d);
+        if (m.kind == ModuleKind::Capsule) {
+            DrawItem shield = d;
+            shield.mesh = &models_.capsuleShield;
+            f.items.push_back(shield);
+        }
+
+        // Engines: visible unless buried inside the stage below
+        PlumeItem mains, small;
+        mains.rot = small.rot = pose.rot;
+        double mainPower = 0, smallPower = 0;
+        for (const Engine& e : m.engines) {
+            if (e.group == EngineGroup::Abort) {
+                if (e.throttle > 0.02) { small.jets.push_back({float(e.pos.x), 0, float(e.pos.z), float(e.throttle)}); smallPower += e.throttle; }
+                continue;
+            }
+            const bool main = e.group == EngineGroup::Main;
+            const double len = main ? (m.kind == ModuleKind::Booster ? 1.35 : 1.75) : 0.7;
+            const double hinge = main ? 1.0 : 0.9;   // height of the pivot above the module base
+            DrawItem n;
+            n.mesh = main ? bell : &models_.landingBell;
+            const Quat swing = axisAngle({1, 0, 0}, e.gimbalZ) * axisAngle({0, 0, 1}, -e.gimbalX);
+            const Vec3 pivot = Vec3{e.pos.x, base + hinge, e.pos.z};
+            n.pos = at(pivot) + (pose.rot * swing).rotate({0, -len, 0});
+            n.rot = pose.rot * swing;
+            n.throttle = e.throttle;
+            n.soot = e.usable() ? 0 : 1;
+            f.items.push_back(n);
+            if (e.throttle > 0.02) {
+                PlumeItem& p = main ? mains : small;
+                p.jets.push_back({float(e.pos.x), 0, float(e.pos.z), float(e.throttle)});
+                (main ? mainPower : smallPower) += e.throttle;
+            }
+        }
+        if (i == 0) {
+            const double spread = clamp(1 - std::pow(pressure, 0.22), 0, 1);
+            const Engine& e0 = m.engines[0];
+            if (!mains.jets.empty()) {
+                const Quat swing = axisAngle({1, 0, 0}, e0.gimbalZ) * axisAngle({0, 0, 1}, -e0.gimbalX);
+                mains.rot = pose.rot * swing;
+                mains.pos = at({0, base - (m.kind == ModuleKind::Booster ? 0.35 : 0.75), 0});
+                mains.size = m.kind == ModuleKind::Booster ? 0.62 : 0.76;
+                mains.length = (m.kind == ModuleKind::Booster ? 16 + 7.5 * std::sqrt(mainPower) * 2.2 : 15 + 7 * mainPower) * (1 + 1.3 * spread);
+                mains.spread = spread;
+                f.plumes.push_back(mains);
+            }
+            if (!small.jets.empty()) {
+                small.pos = at({0, base + 0.2, 0});
+                small.size = m.kind == ModuleKind::Capsule ? 0.30 : 0.32;
+                small.length = (m.kind == ModuleKind::Capsule ? 17 : 11) * (1 + spread);
+                small.spread = spread;
+                f.plumes.push_back(small);
+            }
+        }
+
+        if (m.kind == ModuleKind::Ship && (i == 0)) {
+            const double s = smoothstep(0, 1, legs_);
+            for (int k = 0; k < 4; ++k) {
+                const double a = k * kPi / 2 + kPi / 4;
+                // Folded up along the hull, swinging down and out
+                const Quat q = axisAngle({0, 1, 0}, -a) * axisAngle({0, 0, 1}, -lerp(1, 146, s) * kDeg);
+                DrawItem leg;
+                leg.mesh = &models_.shipLeg;
+                leg.pos = at({2.95 * std::cos(a), base + 1.55, 2.95 * std::sin(a)});
+                leg.rot = pose.rot * q;
+                f.items.push_back(leg);
+            }
+        }
+        for (size_t c = 0; c < m.chutes.size(); ++c) {
+            const Parachute& p = m.chutes[c];
+            if (!p.deployed || (!p.working && p.inflation <= 0) || !b.active()) continue;
+            if (!p.working || (!p.main && mainsOpen)) continue;  // drogues are cut loose
+            const Quat g = planet::groundRotation(sim.time());
+            const Vec3 wind = g.unrotate(b.vel - planet::airVelocity(b.pos));
+            const Vec3 back = normalize(-wind);
+            const Vec3 e1 = anyPerpendicular(back), e2 = cross(back, e1);
+            const int n = p.main ? 3 : 2;
+            const double a = 2 * kPi * double(c) / n + 0.4;
+            const double full = p.main ? 13.5 : 2.6;
+            const double r = full * (0.12 + 0.88 * p.inflation * (0.97 + 0.03 * std::sin(sim.time() * 3 + double(c))));
+            const Vec3 lean = normalize(back + (e1 * std::cos(a) + e2 * std::sin(a)) * (p.main ? 0.36 * p.inflation : 0.2));
+            const double line = full * 3.0;
+            DrawItem canopy;
+            canopy.pos = at({0, base + m.length, 0}) + lean * line;
+            canopy.rot = lookAlong(lean, e1);
+            canopy.mesh = &models_.canopy;
+            canopy.scale = {r, r * lerp(2.2, 1.0, p.inflation), r};
+            f.items.push_back(canopy);
+            canopy.mesh = &models_.lines;
+            canopy.scale = {r, line / 3.0, r};
+            f.items.push_back(canopy);
+        }
+        base += m.length;
+    }
+}
+
+void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
+    f.view = view;
+    f.time = sim.time() - Sim::kStep * (1 - blend);
+    f.sun = sunDirection(f.time);
+    const Vec3 up = normalize(view.pos + Vec3{0, planet::kRadius, 0});
+    const double camAlt = length(view.pos + Vec3{0, planet::kRadius, 0}) - planet::kRadius;
+
+
+    const Body* main = sim.stack() ? sim.stack() : sim.crewBody();
+    if (main) {
+        f.wind = normalize(planet::groundRotation(f.time).unrotate(main->vel - planet::airVelocity(main->pos)));
+        f.shadowCentre = poseOf(sim, *main, blend).pos;
+    }
+    for (const Body& b : sim.bodies()) addBody(sim, b, blend, f);
+
+    // The base, unless it is far over the horizon
+    if (length(view.pos) < 400000 && camAlt < 200000) {
+        const double dusk = 1 - smoothstep(0.02, 0.35, dot(f.sun, up));
+        DrawItem g;
+        g.mesh = &models_.ground;
+        g.lamp = 0.25 + 1.2 * dusk;
+        f.items.push_back(g);
+        g.mesh = &models_.arm;
+        g.pos = {-12.6, 6.0 + 44 + 22 + 1.6, 0};
+        g.rot = axisAngle({0, 1, 0}, -smoothstep(0, 1, arm_) * 115 * kDeg);
+        f.items.push_back(g);
+    }
+
+    for (const Incoming& in : sim.incoming()) for (const Body& b : sim.bodies()) {
+        if (b.id != in.bodyId) continue;
+        const Pose p = poseOf(sim, b, blend);
+        const Vec3 closing = planet::groundRotation(f.time).unrotate(in.closing);
+        DrawItem rock;
+        rock.mesh = &models_.rock;
+        rock.pos = p.pos + p.rot.rotate(in.point - Vec3{0, b.cg, 0}) - closing * (in.impactTime - f.time);
+        rock.rot = axisAngle(normalize(Vec3{0.3, 0.8, 0.5}), f.time * 5);
+        const double r = std::max(in.radius * 4, 0.6);   // drawn bigger than life so it can be seen
+        rock.scale = {r, r, r};
+        rock.heat = planet::atmosphere(planet::altitude(b.pos)).density > 0.0005 ? 2100 : 288;
+        rock.castsShadow = false;
+        f.items.push_back(rock);
+    }
+
+    // Light from the brightest engine cluster near the camera, or from an explosion
+    double brightest = 0;
+    for (const PlumeItem& p : f.plumes) {
+        double power = 0;
+        for (const Vector4& j : p.jets) power += j.w * p.size * p.size;
+        if (power <= brightest) continue;
+        brightest = power;
+        f.firePos = p.pos + p.rot.rotate({0, -p.length * 0.22, 0});
+        f.fireColor = Vec3{1.0, 0.58, 0.28} * (power * lerp(6000, 900, p.spread) * (0.94 + 0.06 * std::sin(f.time * 61) * std::sin(f.time * 37)));
+    }
+    if (blastPower_ > 0.02) {
+        f.firePos = blastPos_;
+        f.fireColor = Vec3{1.0, 0.6, 0.28} * (blastPower_ * 400000);
+    }
+
+    // Near the pad the tower should cast shadows too.
+    if (camAlt < 600 && length(f.shadowCentre) < 300) { f.shadowCentre = {-10, 45, 0}; f.shadowRadius = 150; }
+    else f.shadowRadius = 48;
+    if (!main) f.shadowCentre = view.pos + view.forward * 60;
+
+    shake_ = 0;
+    if (brightest > 0) {
+        const double d = length(f.firePos - view.pos);
+        shake_ = clamp(brightest / 3.6 * 90 / (d + 60), 0, 1) * std::min(1.0, planet::atmosphere(camAlt).density + 0.08);
+    }
+    shake_ = std::min(1.5, shake_ + blastPower_ * clamp(600 / (length(blastPos_ - view.pos) + 100), 0, 1.5));
+    particles_.collect(f, &models_.panel, &models_.rock);
+}
+
+}  // namespace salvus

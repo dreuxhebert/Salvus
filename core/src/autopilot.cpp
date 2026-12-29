@@ -1,0 +1,565 @@
+#include "salvus/autopilot.hpp"
+
+namespace salvus {
+namespace {
+
+constexpr double kTargetAltitude = 220000;
+constexpr double kBellyDragArea = 185;      // Cd * A falling belly first
+constexpr double kLandingPropellant = 7000; // kg to keep for the landing burn
+constexpr double kMaxSteer = 24 * kDeg;
+
+double maxThrust(const Module& m, EngineGroup g, double pressure) {
+    double t = 0;
+    for (const Engine& e : m.engines) if (e.group == g) t += e.maxThrust(pressure);
+    return t;
+}
+// Velocity change left in a module's tanks for a vehicle of the given total mass.
+double deltaV(const Module& m, double totalMass, double isp) {
+    return isp * planet::kG0 * std::log(totalMass / std::max(1.0, totalMass - m.prop));
+}
+
+}  // namespace
+
+const char* name(Phase p) {
+    switch (p) {
+        case Phase::Countdown: return "Countdown";
+        case Phase::Ascent: return "Ascent";
+        case Phase::ShipBurn: return "Second stage";
+        case Phase::Orbit: return "In orbit";
+        case Phase::Deorbit: return "Deorbit burn";
+        case Phase::Return: return "Return burn";
+        case Phase::Entry: return "Entry and glide";
+        case Phase::Landing: return "Landing burn";
+        case Phase::Down: return "Down";
+        case Phase::Lost: return "Ship lost";
+    }
+    return "";
+}
+const char* name(CapsulePhase p) {
+    switch (p) {
+        case CapsulePhase::Attached: return "Attached";
+        case CapsulePhase::Escape: return "Escape burn";
+        case CapsulePhase::Coast: return "Coasting";
+        case CapsulePhase::Deorbit: return "Deorbit burn";
+        case CapsulePhase::Drogues: return "Drogue parachutes";
+        case CapsulePhase::Mains: return "Main parachutes";
+        case CapsulePhase::Down: return "Down";
+    }
+    return "";
+}
+
+void Autopilot::decide(const Sim& sim, const std::string& text) {
+    if (text == decision_) return;
+    decision_ = text;
+    decisionTime_ = sim.time();
+}
+
+void Autopilot::update(Sim& sim) {
+    if (phase_ == Phase::Countdown && sim.scenario().start == StartPoint::Orbit) enter(sim, Phase::Orbit);
+    if (const Body* s = sim.stack()) {
+        if (s->atRest()) phase_ = Phase::Down;
+        else {
+            watch(sim, *s, sim.command[kStack]);
+            flyStack(sim, *s, sim.command[kStack]);
+        }
+    } else {
+        phase_ = Phase::Lost;
+    }
+    if (const Body* c = sim.capsule()) {
+        if (c->atRest()) capsulePhase_ = CapsulePhase::Down;
+        else flyCapsule(sim, *c, sim.command[kCapsule]);
+    }
+}
+
+// ---- Judgement ---------------------------------------------------------------------
+
+void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
+    if (b.status == BodyStatus::Clamped) return;
+    const int shipIndex = b.find(ModuleKind::Ship);
+    const Module& ship = b.modules[size_t(shipIndex)];
+    const bool boosting = b.has(ModuleKind::Booster);
+    const bool crewAboard = b.has(ModuleKind::Capsule);
+    const double alt = planet::altitude(b.pos);
+    const Orbit orbit = orbitOf(b.pos, b.vel);
+
+    double stuck = 0;
+    for (const Module& m : b.modules) stuck += length(m.stuckRcs);
+    if (stuck > 0 && length(b.spin) > 0.03) { c.isolateRcs = true; decide(sim, "Shutting off the stuck thruster"); }
+
+    // How long until something blows up?
+    double fuse = 1e9, hull = 1;
+    for (const Module& m : b.modules) {
+        hull = std::min(hull, m.hull);
+        if (m.fire > 0 && m.leak > 0 && m.prop > 0.01 * m.propCapacity) fuse = std::min(fuse, m.hull / (0.028 * std::max(m.fire, 0.3)));
+    }
+    spinning_ = length(b.spin) > 0.9 ? spinning_ + Sim::kStep : std::max(0.0, spinning_ - Sim::kStep);
+
+    auto abandon = [&](const std::string& why) {
+        if (!crewAboard || abandoned_) return;
+        abandoned_ = true;
+        c.separateCapsule = true;
+        capsulePhase_ = CapsulePhase::Escape;
+        capsuleStart_ = sim.time();
+        const Vec3 up = normalize(b.pos);
+        const Vec3 east = normalize(cross(planet::spinVector(), b.pos));
+        // Away from the ship; near the ground, also up and out to sea.
+        const Vec3 nose = b.rot.rotate({0, 1, 0});
+        escapeDir_ = alt < 20000 ? normalize(nose + up * 1.2 + east * 0.25) : nose;
+        decide(sim, why);
+    };
+
+    if (crewAboard && !abandoned_) {
+        const bool landing = phase_ == Phase::Landing;
+        if (fuse < 14) abandon("Fire is spreading: getting the crew off");
+        else if (hull < 0.3) abandon("Hull is failing: getting the crew off");
+        else if (spinning_ > 2.5) abandon("Tumbling out of control: getting the crew off");
+        else if (!boosting && orbit.perigee > 90000 && ship.prop < 200) abandon("Stranded in orbit: crew takes the capsule home");
+        else if (boosting && b.overload > 0.02) abandon("About to break apart: getting the crew off");
+        else if (phase_ == Phase::Ascent && alt < 50000 && dot(b.vel, normalize(b.pos)) < (alt < 3000 ? -4 : -25)) abandon("Falling back: getting the crew off");
+        else if (!landing && !boosting && phase_ != Phase::ShipBurn && phase_ != Phase::Orbit && phase_ != Phase::Return && alt < 9000 && alt > 2500) {
+            // Last calm moment: would the ship land safely?
+            const double p = planet::kSeaLevelPressure;
+            const double thrust = std::max(maxThrust(ship, EngineGroup::Main, p), maxThrust(ship, EngineGroup::Landing, p));
+            const Vec3 g = planet::toGround(b.pos, sim.time());
+            if (thrust < b.mass * planet::kG0 * 1.3) abandon("Not enough thrust to land: crew takes the parachutes");
+            else if (ship.prop < 2200) abandon("Not enough propellant to land: crew takes the parachutes");
+            else if (ship.legs < 0.4) abandon("Landing legs are gone: crew takes the parachutes");
+            else if (planet::isWater(g) && length(g - planet::kLandingSite) > 6000) abandon("Coming down at sea: crew takes the parachutes");
+            else if (ship.avionics < 0.35) abandon("Cannot trust the flight computer to land: crew takes the parachutes");
+        }
+        // Just before the air gets thick. The capsule has its own heat shield.
+        else if (phase_ == Phase::Entry && alt > 85000 && alt < 125000 && length(b.vel) > 3000) {
+            if (ship.shield < 0.55) abandon("Heat shield will not hold: crew rides the capsule down");
+            else if (ship.prop < 2200) abandon("Tanks are empty, no way to land: crew rides the capsule down");
+            else if (ship.fins < 0.4) abandon("Not enough control for entry: crew rides the capsule down");
+        }
+    }
+
+    // Dump the booster if it is dying but the ship is fine.
+    if (boosting && phase_ == Phase::Ascent && !sim.stagingJammed()) {
+        const Module& booster = b.modules[0];
+        const double pressure = planet::atmosphere(alt).pressure;
+        const double thrust = maxThrust(booster, EngineGroup::Main, pressure);
+        const bool weak = thrust < b.mass * planet::kG0 * 1.02 && booster.prop > 0.02 * booster.propCapacity;
+        const bool burning = booster.fire > 0.1 && booster.leak > 0;
+        if ((weak || burning || booster.hull < 0.35) && (alt > 1500 || abandoned_)) {
+            c.separateStage = true;
+            decide(sim, "Booster is finished: ship breaks away and turns back");
+            enter(sim, Phase::Return);
+        }
+    }
+
+    // In orbit or on the way up: is it still worth carrying on?
+    if (phase_ == Phase::Orbit && !urgent_) {
+        double air = 1;
+        if (crewAboard) air = b.modules.back().cabinPressure;
+        if (air < 0.6) { urgent_ = true; decide(sim, "Cabin is losing air: coming down right now"); }
+        else if (ship.leak > 0 && ship.prop < 6000 + ship.leak * 45) { urgent_ = true; decide(sim, "Propellant is draining: coming down while we can"); }
+        else if (ship.shield < 0.55 && crewAboard && orbit.perigee > 100000) decide(sim, "Heat shield is holed: crew will ride the capsule down");
+    }
+    if (phase_ == Phase::ShipBurn) {
+        const double isp = 350;
+        const double r = length(b.pos);
+        const double vs = dot(b.vel, b.pos) / r;
+        const double vh = std::sqrt(std::max(0.0, dot(b.vel, b.vel) - vs * vs));
+        const double need = std::sqrt(planet::kMu / r) - vh;
+        const double leakLoss = ship.leak > 0 ? ship.leak / (ship.leak + 330.0) : 0;
+        const double have = deltaV(ship, b.mass, isp) * (1 - leakLoss);
+        const double thrust = maxThrust(ship, EngineGroup::Main, 0) + maxThrust(ship, EngineGroup::Landing, 0);
+        const double sinking = thrust / b.mass < planet::kG0 * (1 - vh * vh / (planet::kMu / r)) * 0.75;
+        if (need > 300 && (have < need * 1.06 + 150 || sinking > 0)) {
+            // Turning round costs roughly the speed we have, twice over.
+            const double home = (vh - 465) * 1.6 + 500;
+            decide(sim, have > home ? "Cannot reach orbit: turning back to base" : "Cannot reach orbit or base: coming down at sea");
+            enter(sim, Phase::Return);
+        }
+    }
+}
+
+// ---- Flying the stack ------------------------------------------------------------------
+
+void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
+    const double t = sim.time(), alt = planet::altitude(b.pos);
+    const Vec3 up = normalize(b.pos);
+    const Vec3 wind = b.vel - planet::airVelocity(b.pos);
+    const double pressure = planet::atmosphere(alt).pressure;
+    const double r = length(b.pos), vs = dot(b.vel, up);
+    const Vec3 horizontal = reject(b.vel, up);
+    const double vh = length(horizontal);
+    const Module& first = b.modules[0];
+
+    c.useMain = true;
+    c.useLanding = c.useAbort = false;
+    c.maxRate = 0.12;
+
+    switch (phase_) {
+        case Phase::Countdown:
+            c.nose = up;
+            c.belly = b.rot.rotate({0, 0, 1});
+            c.thrust = 0;
+            if (t >= kLaunchTime - 2.0) c.thrust = maxThrust(first, EngineGroup::Main, pressure);
+            if (b.status == BodyStatus::Flying) enter(sim, Phase::Ascent);
+            break;
+
+        case Phase::Ascent: {
+            const Vec3 east = normalize(cross(planet::spinVector(), b.pos));
+            // Tip over as the air thins, but never point far from where we are going
+            // while the air is thick: that is what tears rockets apart.
+            const double f = clamp((alt - 400) / 70000, 0, 1);
+            double pitch = 68 * kDeg * std::pow(f, 0.62);
+            // With engines out there may be little thrust to spare: hold the nose high
+            // enough to keep climbing until the ship can take over.
+            const double full = maxThrust(first, EngineGroup::Main, pressure);
+            const double lift = b.mass * planet::kG0 * (alt < 45000 ? 1.12 : 0.8) / std::max(full, 1.0);
+            pitch = std::min(pitch, std::acos(clamp(lift, 0.0, 1.0)));
+            Vec3 nose = up * std::cos(pitch) + east * std::sin(pitch);
+            if (b.dynamicPressure > 3000) {
+                const Vec3 v = normalize(wind);
+                const double a = angleBetween(v, nose), lim = lerp(6.0, 2.5, clamp(b.dynamicPressure / 30000, 0, 1)) * kDeg;
+                if (a > lim) nose = normalize(lerp(v, nose, lim / a));
+            }
+            c.nose = nose;
+            c.belly = -east;
+            double thrust = full;
+            if (b.dynamicPressure > 27000) thrust *= lerp(1.0, 0.65, clamp((b.dynamicPressure - 27000) / 8000, 0, 1));
+            thrust = std::min(thrust, b.mass * planet::kG0 * 4.0);  // keep it to 4 g
+            c.thrust = thrust;
+            if (first.prop < 0.004 * first.propCapacity) {
+                c.thrust = 0;
+                if (first.engines[0].throttle < 0.1) {
+                    c.separateStage = true;
+                    if (sim.stagingJammed()) {
+                        if (!abandoned_ && b.has(ModuleKind::Capsule)) {
+                            abandoned_ = true;
+                            c.separateCapsule = true;
+                            capsulePhase_ = CapsulePhase::Escape;
+                            capsuleStart_ = t;
+                            escapeDir_ = b.rot.rotate({0, 1, 0});
+                            decide(sim, "Stages will not separate: getting the crew off");
+                        }
+                    } else {
+                        enter(sim, Phase::ShipBurn);
+                    }
+                }
+            }
+            break;
+        }
+
+        case Phase::ShipBurn: {
+            const Vec3 east = normalize(reject(horizontal, up));
+            const double full = maxThrust(first, EngineGroup::Main, 0);
+            c.useLanding = full < 600000;
+            double avail = full + (c.useLanding ? maxThrust(first, EngineGroup::Landing, 0) : 0);
+            if (t - phaseStart_ < 2.0) { c.thrust = 0; c.nose = b.rot.rotate({0, 1, 0}); break; }
+            const double target = std::sqrt(planet::kMu / (planet::kRadius + kTargetAltitude));
+            const double remaining = target - vh;
+            avail = std::min(avail, b.mass * planet::kG0 * 4.0);
+            const double accel = std::max(0.1, avail / b.mass);
+            // Exhaust velocity makes the burn shorter than remaining / accel.
+            const double ve = 3580;
+            const double tgo = std::max(1.0, ve / accel * (1 - std::exp(-std::max(0.0, remaining) / ve)));
+            if (tgo > 12) {
+                const double T = tgo * 1.08;
+                const double climb = 6 * (kTargetAltitude - alt - vs * T) / (T * T) + 2 * vs / T;
+                const double weight = planet::kMu / (r * r) - vh * vh / r;
+                holdPitch_ = std::asin(clamp((climb + weight) / accel, -0.5, 0.82));
+            } else {
+                const double weight = planet::kMu / (r * r) - vh * vh / r;
+                holdPitch_ = std::asin(clamp((weight - vs * 0.12) / accel, -0.4, 0.4));
+            }
+            c.nose = east * std::cos(holdPitch_) + up * std::sin(holdPitch_);
+            c.belly = -up;
+            c.thrust = remaining < accel * 1.5 ? std::max(avail * 0.15, b.mass * remaining / 1.5) : avail;
+            const Orbit o = orbitOf(b.pos, b.vel);
+            if (remaining <= 0.5 || (o.perigee > kTargetAltitude - 25000)) {
+                c.thrust = 0;
+                decide(sim, "Orbit reached");
+                enter(sim, Phase::Orbit);
+            }
+            break;
+        }
+
+        case Phase::Orbit: {
+            c.thrust = 0;
+            c.nose = -normalize(horizontal);
+            c.belly = -up;
+            c.maxRate = 0.06;
+            if (t < nextPredict_) break;
+            nextPredict_ = t + 1.0;
+            const double burn = 105;
+            const Impact hitPoint = predictImpact(b.pos, b.vel - normalize(horizontal) * burn, t, b.mass, kBellyDragArea);
+            if (!hitPoint.valid) break;
+            impact_ = hitPoint;
+            // Along-track miss: positive while a burn now would fall short of the base.
+            const Vec3 centre{0, planet::kRadius, 0};
+            const Vec3 a = normalize(hitPoint.pos + centre), s = normalize(planet::kLandingSite + centre);
+            const Quat g = planet::groundRotation(t);
+            const Vec3 track = g.unrotate(normalize(cross(b.pos, b.vel)));
+            const double miss = std::atan2(dot(cross(a, s), track), dot(a, s)) * planet::kRadius;
+            // Looking ahead is expensive, so only do it often when the moment is close.
+            const double ahead = miss > 0 ? miss : miss + 2 * kPi * planet::kRadius;
+            nextPredict_ = t + clamp(ahead / 7300 * 0.4, 1.0, 60.0);
+            const bool crossed = lastMiss_ > 0 && miss <= 0 && lastMiss_ - miss < 200000;
+            lastMiss_ = miss;
+            const bool settled = dot(b.rot.rotate({0, 1, 0}), c.nose) > 0.98;
+            if (urgent_ || crossed) {
+                if (!urgent_ || settled) {
+                    if (!urgent_) decide(sim, "Heading home");
+                    enter(sim, Phase::Deorbit);
+                }
+            }
+            break;
+        }
+
+        case Phase::Deorbit: {
+            c.nose = -normalize(horizontal);
+            c.belly = -up;
+            const double full = maxThrust(first, EngineGroup::Main, 0);
+            c.useLanding = full <= 0;
+            c.thrust = std::max(full * 0.35, c.useLanding ? maxThrust(first, EngineGroup::Landing, 0) : 0.0);
+            if (t >= nextPredict_) {
+                nextPredict_ = t + 0.2;
+                impact_ = predictImpact(b.pos, b.vel, t, b.mass, kBellyDragArea);
+            }
+            const Orbit o = orbitOf(b.pos, b.vel);
+            bool done = o.perigee < (urgent_ ? -60000 : -320000);
+            if (!urgent_ && impact_.valid && o.perigee < 60000) {
+                const Vec3 centre{0, planet::kRadius, 0};
+                const Vec3 a = normalize(impact_.pos + centre), s = normalize(planet::kLandingSite + centre);
+                const Vec3 track = planet::groundRotation(t).unrotate(normalize(cross(b.pos, b.vel)));
+                done = done || dot(cross(a, s), track) >= 0;  // no longer overshooting
+            }
+            if (done || first.prop < 2500) { c.thrust = 0; enter(sim, Phase::Entry); }
+            if (c.useLanding && maxThrust(first, EngineGroup::Landing, 0) <= 0 && !abandoned_ && b.has(ModuleKind::Capsule)) {
+                abandoned_ = true;
+                c.separateCapsule = true;
+                capsulePhase_ = CapsulePhase::Escape;
+                capsuleStart_ = t;
+                escapeDir_ = -normalize(horizontal);
+                decide(sim, "No engines left to come down: crew takes the capsule");
+            }
+            break;
+        }
+
+        case Phase::Return: {
+            // Aim the unpowered fall at the landing site: push along the miss.
+            const double fullMain = maxThrust(first, EngineGroup::Main, pressure);
+            const double fullLanding = maxThrust(first, EngineGroup::Landing, pressure);
+            c.useLanding = fullMain < b.mass * planet::kG0 * 1.3;
+            const double avail = std::min(fullMain + (c.useLanding ? fullLanding : 0.0), b.mass * planet::kG0 * 3.5);
+            if (b.has(ModuleKind::Booster)) break;
+            if (t >= nextPredict_) {
+                nextPredict_ = t + 0.2;
+                impact_ = predictImpact(b.pos, b.vel, t, 32000, kBellyDragArea);
+            }
+            const Vec3 here = planet::toGround(b.pos, t);
+            Vec3 miss = (impact_.valid ? planet::kLandingSite - impact_.pos : planet::kLandingSite - here);
+            miss.y = 0;
+            const Vec3 missWorld = reject(planet::groundRotation(t).rotate(miss), up);
+            const double fall = std::max(25.0, impact_.time);
+            const double needed = length(missWorld) / fall;
+            // Stay high enough to have time to turn round and get light.
+            const double floorAlt = 14000 + std::max(0.0, first.prop - 25000) * 0.12;
+            double lift = clamp((floorAlt - alt) / 8000 - vs / 220, -0.2, 2.5);
+            if (b.mass > 90000 && alt < 45000) lift = std::max(lift, 1.6);
+            c.nose = normalize(normalize(missWorld) * clamp(needed / 60, 0.05, 1) + up * lift);
+            if (b.dynamicPressure > 6000) {
+                const Vec3 v = normalize(wind);
+                const double a = angleBetween(v, c.nose);
+                if (a > 25 * kDeg && vs > 0) c.nose = normalize(lerp(v, c.nose, 25 * kDeg / a));
+            }
+            c.belly = -missWorld;
+            c.maxRate = 0.3;
+            const bool heavy = first.prop > kLandingPropellant + 3000;
+            const bool pointed = dot(b.rot.rotate({0, 1, 0}), c.nose) > 0.9;
+            c.thrust = pointed || alt < 5000 ? avail : avail * 0.3;
+            if (needed < 25 && lift < 0.4) c.thrust = std::max(avail * 0.12, b.mass * needed);
+            c.dumpPropellant = heavy && alt > 2500 && (needed < 250 || first.prop > 60000);
+            const bool onTarget = needed < 4 && lift < 0.4 && !heavy;
+            if (onTarget || first.prop < kLandingPropellant * 0.6 || (vs < 0 && alt < 3500 && !heavy)) {
+                c.thrust = 0;
+                c.dumpPropellant = false;
+                enter(sim, Phase::Entry);
+            }
+            break;
+        }
+
+        case Phase::Entry:
+            glide(sim, b, c);
+            break;
+        case Phase::Landing:
+            land(sim, b, c);
+            break;
+        case Phase::Down:
+        case Phase::Lost:
+            c.thrust = 0;
+            break;
+    }
+}
+
+// Belly to the wind. Tilting the nose into the airflow makes lift, which steers.
+void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
+    const double t = sim.time(), alt = planet::altitude(b.pos);
+    const Vec3 up = normalize(b.pos);
+    const Vec3 wind = b.vel - planet::airVelocity(b.pos);
+    const Vec3 v = normalize(wind);
+    const Module& ship = b.modules[0];
+    c.thrust = 0;
+    c.maxRate = 0.3;
+    c.dumpPropellant = ship.prop > kLandingPropellant + 4000 && alt < 60000;
+
+    if (t >= nextPredict_) {
+        nextPredict_ = t + (alt > 20000 ? 1.0 : 0.25);
+        impact_ = predictImpact(b.pos, b.vel, t, b.mass, kBellyDragArea);
+        if (impact_.valid) {
+            Vec3 miss = planet::kLandingSite - impact_.pos;
+            miss.y = 0;
+            const bool reachable = length(miss) < 400000;
+            // Split the miss into along-track and cross-track. Along-track is steered by
+            // lift in the vertical plane, which also works while still flying level.
+            const Vec3 world = planet::groundRotation(t).rotate(miss);
+            const Vec3 flat = reject(wind, up);
+            Vec3 liftWant;
+            if (length(flat) > 3) {
+                const Vec3 h = normalize(flat), n = normalize(reject(up, v)), side = cross(h, up);
+                liftWant = n * dot(world, h) + side * dot(world, side);
+            } else {
+                liftWant = reject(world, v);
+            }
+            const double time = std::max(8.0, impact_.time);
+            const double drag = std::max(0.5, b.dynamicPressure * kBellyDragArea / b.mass);
+            // High up, lift bends the path; low down, drag eats sideways speed as fast as
+            // lift makes it. The two terms cover the two cases.
+            const double e = length(liftWant);
+            steer_ = std::min(std::atan(4.0 * e * (3.0 / (time * time * drag) + 1.0 / (time * std::max(30.0, length(wind))))), kMaxSteer);
+            // Out of range, or digging in too hard: hold the nose up instead. That stretches
+            // the entry out and keeps the braking gentle.
+            const bool harsh = b.has(ModuleKind::Capsule) && b.gLoad > 5 && alt > 25000 && dot(liftWant, up) < 0;
+            if ((!reachable || harsh) && length(wind) > 1500) {
+                liftWant = normalize(reject(up, v));
+                steer_ = 16 * kDeg;
+            }
+            if (length(liftWant) > 0.5) lift_ = normalize(liftWant);
+        }
+    }
+    // Pointing along +L with a tilt equals pointing along -L with the opposite tilt.
+    Vec3 axis = normalize(reject(lift_, v), anyPerpendicular(v));
+    const Vec3 nose = b.rot.rotate({0, 1, 0});
+    double tilt = steer_;
+    if (b.dynamicPressure < 20) {
+        // No air yet: get into position, belly down the flight path, nose up.
+        axis = normalize(reject(up, v), anyPerpendicular(v));
+        tilt = 0;
+    }
+    if (dot(axis, nose) < 0) { axis = -axis; tilt = -tilt; }
+    c.nose = axis * std::cos(tilt) + v * std::sin(tilt);
+    c.belly = v;
+
+    // Time to flip upright and light the engines?
+    const double p = planet::kSeaLevelPressure;
+    const double main = maxThrust(ship, EngineGroup::Main, p), backup = maxThrust(ship, EngineGroup::Landing, p);
+    const double thrust = std::max(main, backup) * 0.7;
+    const double speed = -dot(wind, up);
+    const double brake = std::max(1.0, thrust / b.mass - planet::kG0);
+    const double flipHeight = speed * 5.5 + speed * speed / (2 * brake) + 60;
+    if (alt < clamp(flipHeight, 250.0, 5000.0)) enter(sim, Phase::Landing);
+}
+
+void Autopilot::land(const Sim& sim, const Body& b, Command& c) {
+    const double t = sim.time();
+    const Vec3 up = normalize(b.pos);
+    const Module& ship = b.modules[0];
+    const double p = planet::kSeaLevelPressure;
+    const double main = maxThrust(ship, EngineGroup::Main, p), backup = maxThrust(ship, EngineGroup::Landing, p);
+    c.useMain = main > b.mass * planet::kG0 * 1.25 || main > backup;
+    c.useLanding = !c.useMain || main < b.mass * planet::kG0 * 1.6;
+    const double avail = (c.useMain ? main : 0) + (c.useLanding ? backup : 0);
+
+    const Vec3 vel = b.vel - planet::airVelocity(b.pos);  // relative to the ground below
+    const double height = std::max(0.0, planet::altitude(b.pos) - b.cg - 2.5);
+    const Vec3 miss = reject(planet::toInertial(planet::kLandingSite, t) - b.pos, up);
+    const Vec3 slide = reject(vel, up);
+
+    // Follow the speed profile of a constant, comfortable braking burn.
+    const double brake = clamp(0.62 * avail / b.mass - planet::kG0, 0.8, 16);
+    const double wantDown = std::sqrt(2 * brake * std::max(0.0, height - 2)) * 0.94 + 1.2;
+    const double down = -dot(vel, up);
+    double climb = (down - wantDown) * 1.6;
+    if (down > wantDown * 0.85) climb += brake * 0.88;
+    const double vertical = planet::kG0 + climb;
+
+    const double tgo = std::max(2.2, 2 * height / std::max(down, 3.0));
+    const double reachable = std::max(0.0, length(miss) - 600) > 0 ? 0 : 1;  // too far: just null the drift
+    Vec3 push = miss * (reachable * 5.0 / (tgo * tgo)) - slide * (3.6 / tgo);
+    const double limit = vertical * std::tan((height > 40 ? 16.0 : 5.0) * kDeg);
+    if (length(push) > std::abs(limit)) push = normalize(push) * std::abs(limit);
+
+    const Vec3 a = push + up * std::max(vertical, 3.0);
+    c.nose = normalize(a);
+    c.belly = b.rot.rotate({0, 0, 1});
+    c.maxRate = 0.7;
+    const double facing = dot(b.rot.rotate({0, 1, 0}), c.nose);
+    c.thrust = facing > 0.85 ? clamp(length(a) * b.mass, avail * 0.08, avail) : avail * 0.12;
+    c.legs = true;
+    c.dumpPropellant = false;
+}
+
+// ---- Flying the capsule --------------------------------------------------------------------
+
+void Autopilot::flyCapsule(Sim& sim, const Body& b, Command& c) {
+    const double t = sim.time(), alt = planet::altitude(b.pos);
+    const Vec3 up = normalize(b.pos);
+    const Vec3 wind = b.vel - planet::airVelocity(b.pos);
+    const double vs = dot(wind, up);
+    const Module& m = b.modules[0];
+    const double pressure = planet::atmosphere(alt).pressure;
+    const Orbit o = orbitOf(b.pos, b.vel);
+    auto go = [&](CapsulePhase p) { capsulePhase_ = p; capsuleStart_ = t; };
+    if (capsulePhase_ == CapsulePhase::Attached) go(CapsulePhase::Coast);  // thrown clear by a blast
+
+    c.useAbort = true;
+    c.thrust = 0;
+    c.belly = b.rot.rotate({0, 0, 1});
+    c.maxRate = 0.6;
+    c.nose = normalize(-wind, up);  // shield first
+    if (length(m.stuckRcs) > 0) c.isolateRcs = true;
+
+    switch (capsulePhase_) {
+        case CapsulePhase::Escape: {
+            const bool orbital = o.perigee > 90000;
+            c.nose = escapeDir_;
+            const double burn = orbital ? 0.8 : alt > 60000 ? 1.5 : 4.0;
+            c.thrust = maxThrust(m, EngineGroup::Abort, pressure);
+            if (t - capsuleStart_ > burn || m.prop <= 0) go(orbital ? CapsulePhase::Deorbit : CapsulePhase::Coast);
+            break;
+        }
+        case CapsulePhase::Deorbit: {
+            c.nose = -normalize(reject(b.vel, up));
+            if (dot(b.rot.rotate({0, 1, 0}), c.nose) > 0.97) c.thrust = maxThrust(m, EngineGroup::Abort, 0) * 0.3;
+            if (o.perigee < 20000 || m.prop <= 0) go(CapsulePhase::Coast);
+            break;
+        }
+        case CapsulePhase::Coast:
+            if (o.perigee > 90000 && m.prop > 100) { go(CapsulePhase::Deorbit); break; }
+            // Low aborts have no time to be picky; high ones wait for thicker air.
+            if (vs < 5 && alt < 7500 && b.dynamicPressure < 14500) go(CapsulePhase::Drogues);
+            break;
+        case CapsulePhase::Drogues: {
+            c.drogues = true;
+            int drogues = 0;
+            for (const Parachute& p : m.chutes) drogues += !p.main && p.working;
+            const bool slow = b.dynamicPressure < 2300;
+            if (slow && (alt < 2600 || t - capsuleStart_ > 60)) go(CapsulePhase::Mains);
+            else if (alt < 900 || (drogues == 0 && b.dynamicPressure < 2700)) go(CapsulePhase::Mains);
+            break;
+        }
+        case CapsulePhase::Mains:
+            c.mains = true;
+            break;
+        case CapsulePhase::Attached:
+        case CapsulePhase::Down:
+            break;
+    }
+}
+
+}  // namespace salvus

@@ -1,0 +1,16 @@
+# Turns shaders and fonts into C++ source, so the program is a single file you can copy anywhere.
+# Usage: cmake -DOUT=... -DFILES=a,b,c -P embed.cmake
+set(text "// Generated. Do not edit.\n#include \"assets.hpp\"\nnamespace salvus::assets {\n")
+string(REPLACE "," ";" FILES "${FILES}")
+foreach(file ${FILES})
+    get_filename_component(id ${file} NAME)
+    string(REGEX REPLACE "[^A-Za-z0-9]" "_" id ${id})
+    file(READ ${file} hex HEX)
+    string(LENGTH "${hex}" digits)
+    math(EXPR size "${digits} / 2")
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+    string(REGEX REPLACE "(0x[0-9a-f][0-9a-f],0x[0-9a-f][0-9a-f],0x[0-9a-f][0-9a-f],0x[0-9a-f][0-9a-f],0x[0-9a-f][0-9a-f],0x[0-9a-f][0-9a-f],0x[0-9a-f][0-9a-f],0x[0-9a-f][0-9a-f],)" "\\1\n" bytes "${bytes}")
+    string(APPEND text "static const unsigned char ${id}_data[] = {\n${bytes}0x00};\nconst Blob ${id}{${id}_data, ${size}};\n")
+endforeach()
+string(APPEND text "}\n")
+file(WRITE ${OUT} "${text}")

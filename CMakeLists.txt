@@ -1,0 +1,79 @@
+cmake_minimum_required(VERSION 3.20)
+project(Salvus VERSION 0.1.0 LANGUAGES C CXX)
+
+option(SALVUS_BUILD_APP "Build the 3D viewer (needs a graphics stack)" ON)
+option(SALVUS_BUILD_TESTS "Build the tests" ON)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # so the core can later go into a Python module
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+foreach(config RELEASE DEBUG RELWITHDEBINFO MINSIZEREL)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_${config} ${CMAKE_BINARY_DIR}/bin)
+endforeach()
+if(MSVC)
+    add_compile_options(/utf-8 "$<$<COMPILE_LANGUAGE:CXX>:/permissive->")
+    add_compile_definitions(_USE_MATH_DEFINES NOMINMAX _CRT_SECURE_NO_WARNINGS)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")  # no redistributable needed
+endif()
+
+find_package(Threads REQUIRED)
+include(FetchContent)
+
+function(salvus_warnings target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W3)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra)
+    endif()
+endfunction()
+
+# The simulation. Depends on nothing but the standard library.
+add_library(salvus_core STATIC
+    core/src/planet.cpp core/src/vehicle.cpp core/src/sim.cpp core/src/autopilot.cpp core/src/scenarios.cpp)
+target_include_directories(salvus_core PUBLIC core/include)
+salvus_warnings(salvus_core)
+
+add_executable(salvus_cli tools/salvus_cli.cpp)
+target_link_libraries(salvus_cli PRIVATE salvus_core Threads::Threads)
+salvus_warnings(salvus_cli)
+
+if(SALVUS_BUILD_APP)
+    set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(raylib
+        URL https://github.com/raysan5/raylib/archive/refs/tags/6.2.tar.gz
+        URL_HASH SHA256=df7a13129b1bec9e73a6962efff170beba310ee6eab8f94cd000b7316b4db5ee
+        SYSTEM)
+    FetchContent_MakeAvailable(raylib)
+
+    file(GLOB assets CONFIGURE_DEPENDS app/shaders/*.vs app/shaders/*.fs app/shaders/*.glsl app/assets/*.ttf)
+    set(generated ${CMAKE_BINARY_DIR}/generated/assets.cpp)
+    list(JOIN assets "," asset_list)
+    add_custom_command(OUTPUT ${generated}
+        COMMAND ${CMAKE_COMMAND} -DOUT=${generated} "-DFILES=${asset_list}" -P ${CMAKE_SOURCE_DIR}/app/embed.cmake
+        DEPENDS ${assets} app/embed.cmake VERBATIM)
+    add_executable(salvus
+        app/main.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/hud.cpp ${generated})
+    target_include_directories(salvus PRIVATE app)
+    target_link_libraries(salvus PRIVATE salvus_core raylib)
+    salvus_warnings(salvus)
+endif()
+
+if(SALVUS_BUILD_TESTS)
+    FetchContent_Declare(doctest
+        URL https://github.com/doctest/doctest/archive/refs/tags/v2.5.3.tar.gz
+        URL_HASH SHA256=174ebc4e769928959614789c5b4e9c3d0a0f81a62bb608756b127bfebfb21331
+        SOURCE_SUBDIR do_not_configure)
+    FetchContent_MakeAvailable(doctest)
+    enable_testing()
+    add_executable(salvus_tests tests/test_core.cpp)
+    target_include_directories(salvus_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
+    target_link_libraries(salvus_tests PRIVATE salvus_core)
+    salvus_warnings(salvus_tests)
+    add_test(NAME core COMMAND salvus_tests)
+endif()

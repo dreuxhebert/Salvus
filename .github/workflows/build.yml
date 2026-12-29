@@ -1,0 +1,38 @@
+name: Build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux }
+          - { os: windows-latest, name: windows }
+          - { os: macos-latest, name: mac }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev xvfb libgl1-mesa-dri
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: Render a frame
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a build/bin/salvus nominal --from 10 --size 640 360 --record frames
+          test -s frames/frame_00000.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: salvus-${{ matrix.name }}
+          path: |
+            build/bin/salvus*
+            !build/bin/salvus_tests*

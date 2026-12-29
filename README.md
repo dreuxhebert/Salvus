@@ -1,0 +1,89 @@
+# Salvus
+
+A 3D rocket simulation written in C++. A crewed two-stage rocket launches from a pad on the coast, flies to orbit and comes home. Along the way something breaks: a meteoroid strike, an engine fire, a leak, a jammed thruster, a hole in the heat shield. The flight computer then tries to save the ship and crew, or at least the crew.
+
+![Liftoff](docs/launch.jpg)
+
+## Get it running
+
+**Download a build.** Open the [Actions tab](https://github.com/dreuxhebert/Salvus/actions), click the newest green run, and download `salvus-windows`, `salvus-mac` or `salvus-linux` at the bottom of the page. Unzip it and run `salvus`. On Mac and Linux, run `chmod +x salvus` first.
+
+**Or build it yourself.** You need [CMake](https://cmake.org/download/) 3.24 or newer, Git, and a C++20 compiler (Visual Studio 2022 with the C++ desktop tools, Xcode command line tools, or GCC/Clang).
+
+```
+git clone https://github.com/dreuxhebert/Salvus.git
+cd Salvus
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release --parallel
+```
+
+Then run `build/bin/salvus` (`build\bin\salvus.exe` on Windows). The first build downloads raylib, so it takes a few minutes. Linux also needs `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
+
+It opens in borderless full screen. If it runs slowly, lower the render resolution with `salvus --scale 0.6`.
+
+## Controls
+
+| Key | What it does |
+| --- | --- |
+| M | Choose a mission |
+| N | Random disaster |
+| R | Restart this flight |
+| Space | Pause |
+| , and . | Slow down, speed up time |
+| T | Skip the quiet parts automatically |
+| 1 to 6 | Camera: auto, tracking, chase, onboard, pad, wide |
+| Mouse drag, wheel | Move the chase camera |
+| Tab | Switch between ship and capsule |
+| X | Throw a meteoroid at it |
+| Z | Break something at random |
+| H | Hide all text, for recording |
+| P | Save a screenshot |
+| F11 | Borderless full screen or window |
+| F1 | Help |
+| Esc | Quit |
+
+## Recording
+
+For a live capture, press H to hide the text and record the screen with OBS or similar.
+
+For a perfectly smooth clip on any machine, let Salvus render every frame to disk and join them with ffmpeg:
+
+```
+salvus meteor-ascent --from 62 --seconds 7 --size 1920 1080 --fps 60 --record frames
+ffmpeg -framerate 60 -i frames/frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p clip.mp4
+```
+
+![Booster fire](docs/fire.jpg)
+
+## Simulation without graphics
+
+`salvus_cli` flies missions with no window, thousands of times faster than real time.
+
+```
+salvus_cli --list                 # all missions
+salvus_cli shield-orbit --log 60  # fly one, print the state every 60 s
+salvus_cli random --batch 400     # 400 random disasters and how they ended
+```
+
+The same mission and seed always give the same flight.
+
+## How it is put together
+
+| Folder | What is in it |
+| --- | --- |
+| `core/` | Physics, vehicle, damage, missions and the rule-based autopilot. No graphics and no dependencies. |
+| `app/` | The 3D viewer: raylib for the window, custom shaders for everything on screen. |
+| `tools/` | The command line runner. |
+| `tests/` | Unit tests and whole-flight tests. Run with `ctest --test-dir build -C Release`. |
+
+The physics is six degrees of freedom in double precision, stepped 50 times a second with RK4, over a round rotating Earth with a layered atmosphere and entry heating. The vehicle is a list of modules (tanks, engines, flaps, parachutes and so on), each with its own mass and health. Damage changes the modules, and the flight changes because the forces do.
+
+The viewer only reads the simulation, so the graphics can be replaced or improved without touching the physics.
+
+### Where the AI will go
+
+`Sim::observe()` returns the state as 48 numbers, and a `Command` flies the vehicle. The built-in autopilot uses only that `Command`, so a trained policy can take its place. Python bindings and training come later.
+
+## Notes
+
+The rocket, base and missions are fictional and not connected to any company or agency. The font is Rajdhani, under the [SIL Open Font License](app/assets/Rajdhani-OFL.txt).

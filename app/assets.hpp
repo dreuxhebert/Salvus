@@ -1,0 +1,15 @@
+// Files baked into the program by embed.cmake.
+#pragma once
+#include <string>
+
+namespace salvus::assets {
+
+struct Blob {
+    const unsigned char* data;
+    int size;
+    std::string text() const { return std::string(reinterpret_cast<const char*>(data), size_t(size)); }
+};
+extern const Blob common_glsl, quad_vs, sky_fs, lit_vs, lit_fs, shadow_vs, shadow_fs, plume_vs, plume_fs,
+    smoke_vs, smoke_fs, down_fs, up_fs, final_fs, fxaa_fs, Rajdhani_Medium_ttf, Rajdhani_Bold_ttf;
+
+}  // namespace salvus::assets

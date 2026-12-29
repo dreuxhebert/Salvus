@@ -1,0 +1,115 @@
+// What the rocket is made of. A Body is one free-flying rigid object built from
+// modules stacked bottom to top; separating a stage splits one Body into two.
+// Body axes: +Y nose, +Z belly (the heat-shield side of the ship).
+#pragma once
+#include <string>
+#include <vector>
+#include "salvus/math.hpp"
+
+namespace salvus {
+
+enum class EngineGroup { Main, Landing, Abort };
+
+struct Engine {
+    EngineGroup group = EngineGroup::Main;
+    Vec3 pos;                  // in the module, y = 0 at the module's base
+    double thrustVac = 0;      // N
+    double thrustSea = 0;      // N
+    double ispVac = 0;         // s
+    double minThrottle = 0.4;
+    double maxGimbal = 0;      // rad
+    double health = 1;         // below 0.5 the engine cannot run
+    bool gimbalJammed = false;
+    double throttle = 0;       // what it is doing now, lags the command
+    double throttleCmd = 0;
+    double gimbalX = 0, gimbalZ = 0;
+
+    bool usable() const { return health >= 0.5; }
+    double maxThrust(double pressure) const {
+        return usable() ? (thrustVac - (thrustVac - thrustSea) * pressure / 101325.0) * std::min(1.0, health * 1.25) : 0;
+    }
+    double massFlow() const { return throttle * thrustVac / (ispVac * 9.80665); }
+};
+
+struct Parachute {
+    bool main = false;
+    double dragArea = 0;       // Cd * A fully open, m^2
+    double maxPressure = 0;    // tears above this dynamic pressure, Pa
+    double inflation = 0;      // 0..1
+    bool deployed = false;
+    bool working = true;
+};
+
+enum class ModuleKind { Booster, Ship, Capsule };
+const char* name(ModuleKind k);
+
+struct Module {
+    ModuleKind kind = ModuleKind::Booster;
+    double length = 0, radius = 0;
+    double dryMass = 0, dryCg = 0;           // cg height above the module base
+    double prop = 0, propCapacity = 0;       // kg
+    double tankBase = 0, tankTop = 0;        // m
+    std::vector<Engine> engines;
+    std::vector<Parachute> chutes;
+
+    // Aerodynamic surfaces
+    double finArea = 0, finY = 0;            // passive area
+    double flapArea = 0, flapArm = 0;        // steerable area
+    double rcsTorque = 0;                    // N m per axis
+    double rcsProp = 0;                      // kg
+
+    // Condition, 1 = perfect, 0 = gone
+    double hull = 1, shield = 1, fins = 1, rcs = 1, legs = 1, avionics = 1;
+    bool hasShield = false, hasLegs = false, legsDeployed = false;
+    double skinTemp = 288;                   // K
+    double fire = 0;                         // 0..1
+    double leak = 0;                         // kg/s of propellant going overboard
+    Vec3 leakPoint, leakDir;                 // module frame
+    Vec3 stuckRcs;                           // torque from a jammed-open thruster, N m
+    double cabinLeak = 0;                    // fraction of cabin air lost per second
+    double cabinPressure = 1;
+
+    double mass() const { return dryMass + prop + rcsProp; }
+    double cg() const;
+};
+
+enum class BodyStatus { Clamped, Flying, Landed, Floating, Destroyed };
+
+struct Body {
+    int id = 0;
+    std::vector<Module> modules;
+    BodyStatus status = BodyStatus::Flying;
+    Vec3 pos, vel;                 // centre of mass, inertial
+    Quat rot;                      // body -> inertial
+    Vec3 spin;                     // rad/s, body frame
+    Vec3 prevPos; Quat prevRot;    // previous step, for smooth rendering
+    Vec3 groundPos; Quat groundRot;  // pose while resting on the ground
+
+    // Derived each step
+    double mass = 0, cg = 0, inertiaSide = 1, inertiaRoll = 1;
+    double dynamicPressure = 0, mach = 0, angleOfAttack = 0, heatFlux = 0, gLoad = 0;
+    double overload = 0;           // seconds spent past the structural limit
+    Vec3 thrustAxis{0, 1, 0};      // which way the engines really push, body frame
+    Vec3 disturbance;              // external torque last step, felt by the gyros
+
+    bool active() const { return status == BodyStatus::Flying || status == BodyStatus::Clamped; }
+    bool atRest() const { return status == BodyStatus::Landed || status == BodyStatus::Floating; }
+    int find(ModuleKind k) const {
+        for (size_t i = 0; i < modules.size(); ++i) if (modules[i].kind == k) return int(i);
+        return -1;
+    }
+    bool has(ModuleKind k) const { return find(k) >= 0; }
+    double baseOf(int module) const {
+        double y = 0;
+        for (int i = 0; i < module; ++i) y += modules[i].length;
+        return y;
+    }
+    double totalLength() const { return baseOf(int(modules.size())); }
+    void updateMassProperties();
+};
+
+Module makeBooster();
+Module makeShip();
+Module makeCapsule();
+
+}  // namespace salvus

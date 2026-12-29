@@ -1,0 +1,37 @@
+// Turns the state of a Sim into things for the Renderer to draw.
+#pragma once
+#include <map>
+#include "models.hpp"
+#include "particles.hpp"
+#include "renderer.hpp"
+#include "salvus/sim.hpp"
+
+namespace salvus {
+
+struct Pose { Vec3 pos; Quat rot; };   // ground frame
+
+class Scene {
+public:
+    void load() { models_.load(); }
+    void reset();
+    void afterStep(const Sim& sim, double dt);     // call after every Sim::step
+    // `blend` 0..1 slides between the last two sim steps, so motion is smooth at any frame rate.
+    void build(const Sim& sim, double blend, const View& view, Frame& frame);
+    static Pose poseOf(const Sim& sim, const Body& b, double blend);
+    static Vec3 sunDirection(double time);          // ground frame
+    double shake() const { return shake_; }
+
+private:
+    struct Scar { Vector4 v; };
+    void addBody(const Sim& sim, const Body& b, double blend, Frame& f);
+
+    Models models_;
+    Particles particles_;
+    std::map<std::pair<int, int>, std::vector<Vector4>> scars_;  // by ModuleKind, separate body ids share a kind
+    size_t seen_ = 0;
+    double flash_ = 0, shake_ = 0, legs_ = 0, arm_ = 0;
+    Vec3 blastPos_;
+    double blastPower_ = 0;
+};
+
+}  // namespace salvus
