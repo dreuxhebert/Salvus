@@ -5,8 +5,6 @@ option(SALVUS_BUILD_APP "Build the 3D viewer (needs a graphics stack)" ON)
 option(SALVUS_BUILD_TESTS "Build the tests" ON)
 
 set(CMAKE_CXX_STANDARD 20)
-# Windows: build the C++ runtime in, so the exe runs on a PC without Visual Studio.
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)  # so the core can later go into a Python module
