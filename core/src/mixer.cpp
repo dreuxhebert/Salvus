@@ -88,7 +88,10 @@ Vec3 controlTorque(const Body& b, const Command& cmd, const Vec3& limit) {
                                            std::abs(axis.z) / std::max(limit.z, 1e-6)});
         rate = axis * std::min({angle * 0.9, cmd.maxRate, std::sqrt(brake * angle)});
     }
-    const double gain = 2.2;
+    // Flaps move slowly. Correcting faster than they can follow only makes the ship swing.
+    bool burning = false;
+    for (const Engine& e : b.modules[0].engines) burning = burning || e.throttle > 0;
+    const double gain = burning ? 2.2 : 1.1;
     Vec3 t = (rate - b.spin) * gain;
     t = {t.x * b.inertiaSide, t.y * b.inertiaRoll, t.z * b.inertiaSide};
     return t;

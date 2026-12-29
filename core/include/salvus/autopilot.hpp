@@ -44,6 +44,7 @@ private:
     double lastMiss_ = 0;
     Impact impact_;
     Vec3 lift_{1, 0, 0};
+    Vec3 approach_;                 // which way the nose points for the flip, chosen on the way down
     Vec3 escapeDir_{0, 1, 0};
     double steer_ = 0;                 // nose tilt during the glide, rad
     bool abandoned_ = false;           // capsule told to leave
