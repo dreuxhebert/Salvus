@@ -8,7 +8,7 @@ A 3D rocket simulation written in C++. A crewed two-stage rocket launches from a
 
 **Download a build.** Open the [Actions tab](https://github.com/dreuxhebert/Salvus/actions), click the newest green run, and download `salvus-windows`, `salvus-mac` or `salvus-linux` at the bottom of the page. Unzip it and run `salvus`. On Mac and Linux, run `chmod +x salvus` first.
 
-**Or build it yourself.** You need [CMake](https://cmake.org/download/) 3.24 or newer, Git, and a C++20 compiler (Visual Studio 2022 with the C++ desktop tools, Xcode command line tools, or GCC/Clang).
+**Or build it yourself.** You need [CMake](https://cmake.org/download/) 3.20 or newer, Git, and a C++20 compiler (Visual Studio 2022 with the C++ desktop tools, Xcode command line tools, or GCC/Clang).
 
 ```
 git clone https://github.com/dreuxhebert/Salvus.git
@@ -53,7 +53,7 @@ salvus meteor-ascent --from 62 --seconds 7 --size 1920 1080 --fps 60 --record fr
 ffmpeg -framerate 60 -i frames/frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p clip.mp4
 ```
 
-![Booster fire](docs/fire.jpg)
+![A meteoroid hits the booster](docs/hit.jpg)
 
 ## Simulation without graphics
 
