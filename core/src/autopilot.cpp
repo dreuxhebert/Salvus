@@ -164,10 +164,13 @@ void Autopilot::readBooster(const Sim& sim, const Body& b) {
 
     // A tank that empties faster than the engines drink has a hole in it.
     e.oxygen = g.boosterTanks[0].level;
-    if (lastLevel_ < 0) { lastLevel_ = e.oxygen; drain_ = burn / booster.propCapacity; }
-    drain_ += ((lastLevel_ - e.oxygen) / Sim::kStep - drain_) * std::min(1.0, Sim::kStep / 0.8);
+    const double drunk = burn / booster.propCapacity;
+    if (lastLevel_ < 0) { lastLevel_ = e.oxygen; drain_ = drunk; }
+    const double fell = (lastLevel_ - e.oxygen) / Sim::kStep, smooth = Sim::kStep / 0.8;
     lastLevel_ = e.oxygen;
-    leakFor_ = drain_ - burn / booster.propCapacity > 1.2e-4 ? leakFor_ + Sim::kStep : 0;
+    drain_ += (fell - drain_) * smooth;
+    excess_ += (fell - drunk - excess_) * smooth;
+    leakFor_ = excess_ > 1.2e-4 ? leakFor_ + Sim::kStep : 0;
     if (leakFor_ > 1.0) e.leak = true;
     e.emptyIn = drain_ > 1e-6 ? e.oxygen / drain_ : 1e9;
 
@@ -281,7 +284,7 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
         if (fuse < 14) abandon("Fire is spreading: getting the crew off");
         else if (hull < 0.3) abandon("Hull is failing: getting the crew off");
         else if (spinning_ > 2.5) abandon("Tumbling out of control: getting the crew off");
-        else if (!boosting && orbit.perigee > 90000 && ship.prop < 200) abandon("Stranded in orbit: crew takes the capsule home");
+        else if (!boosting && orbit.perigee > 90000 && std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level) < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
         else if (phase_ == Phase::Ascent && alt < 50000 && dot(b.vel, normalize(b.pos)) < (alt < 3000 ? -4 : -25)) abandon("Falling back: getting the crew off");
         else if (!landing && !boosting && phase_ != Phase::ShipBurn && phase_ != Phase::Orbit && phase_ != Phase::Return && alt < 9000 && alt > 2500) {
             // Last calm moment: would the ship land safely?
@@ -379,17 +382,22 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
                 if (a > lim) nose = normalize(lerp(v, nose, lim / a));
             }
             const bool holding = emergency_.active && emergency_.choice != Plan::CarryOn;
-            if (holding && b.dynamicPressure > kThinAir) nose = normalize(wind);   // straight into the wind, no side load
+            // Hurt: the quickest way out of thick air is straight up, as far as the side load allows.
+            if (holding) {
+                const Vec3 v = normalize(wind);
+                const double a = angleBetween(v, up), lim = std::min(25.0, 55000 / std::max(b.dynamicPressure, 1.0)) * kDeg;
+                nose = a > lim ? normalize(lerp(v, up, lim / a)) : up;
+            }
             c.nose = nose;
             c.belly = -east;
             double thrust = full;
             if (b.dynamicPressure > 27000) thrust *= lerp(1.0, 0.65, clamp((b.dynamicPressure - 27000) / 8000, 0, 1));
             thrust = std::min(thrust, b.mass * planet::kG0 * 4.0);  // keep it to 4 g
             // Hurt in thick air: ease off to spare the hull and starve the fire, but keep climbing.
-            if (holding && b.dynamicPressure > 15000) thrust = std::min(thrust, b.mass * planet::kG0 * 1.25);
+            if (holding && b.dynamicPressure > 26000) thrust = std::min(thrust, b.mass * planet::kG0 * 1.25);
             c.thrust = cutoff_ ? 0 : thrust;
             if (cutoff_) break;
-            if (std::min(sim.gauges().boosterTanks[0].level, sim.gauges().boosterTanks[1].level) < 0.004 || first.prop < 0.004 * first.propCapacity) {
+            if (std::min(sim.gauges().boosterTanks[0].level, sim.gauges().boosterTanks[1].level) < 0.004) {
                 c.thrust = 0;
                 if (first.engines[0].throttle < 0.1) {
                     c.separateStage = true;
@@ -736,13 +744,13 @@ Verdict Autopilot::explain(const Sim& sim) const {
     v.title = crewLost ? (shipHome ? "Crew lost" : "Crew and ship lost") : shipHome ? "Everyone home, ship and all" : "Crew saved, ship lost";
 
     double hit = -1, split = -1, escape = -1;
-    const Event* fatal = nullptr;    // the last disaster up to the moment the crew died
+    const Event* fatal = nullptr;    // the last disaster up to the moment the crew died, or up to the end
     for (const Event& e : sim.events()) {
         if (e.type == EventType::Impact && hit < 0) hit = e.time;
         if (e.type == EventType::Staging) split = e.time;
         if (e.type == EventType::CapsuleSeparation) escape = e.time;
         const bool disaster = e.type == EventType::Explosion || e.type == EventType::Breakup || e.type == EventType::Crash;
-        if (disaster && crewLost_ >= 0 && e.time <= crewLost_ + 0.1 && !(fatal && fatal->time == e.time)) fatal = &e;
+        if (disaster && (crewLost_ < 0 || e.time <= crewLost_ + 0.1) && !(fatal && fatal->time == e.time)) fatal = &e;
         if (e.type == EventType::Impact || disaster || e.type == EventType::Splashdown || e.type == EventType::Touchdown || e.type == EventType::StagingFailed || e.type == EventType::ChuteTorn)
             if (v.moments.empty() || e.time - v.moments.back().time > 0.2) v.moments.push_back({e.time, e.text});
     }

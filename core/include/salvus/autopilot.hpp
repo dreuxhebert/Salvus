@@ -45,7 +45,7 @@ struct Verdict {
 
 class Autopilot {
 public:
-    static constexpr double kThinAir = 2500;    // Pa, below this the stages come apart cleanly
+    static constexpr double kThinAir = 4000;    // Pa, below this the stages come apart cleanly
     static constexpr double kLaunchTime = 8.0;  // seconds of countdown
 
     void reset() { const Plan keep = plan; *this = Autopilot{}; plan = keep; }
@@ -92,6 +92,7 @@ private:
     std::vector<Decision> decisions_;
     Emergency emergency_;
     double lastLevel_ = -1, drain_ = 0;  // oxygen gauge, and how fast it falls per second
+    double excess_ = 0;                  // the part of that the engines do not explain
     double peakTemp_ = 0, purgeTime_ = -1;
     double leakFor_ = 0;                 // seconds the numbers have not added up
     double crewLost_ = -1;               // when, if it happened
