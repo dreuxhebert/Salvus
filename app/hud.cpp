@@ -301,6 +301,29 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
     if (finishedAt_ >= 0 && t - finishedAt_ > 3) ending(sim, pilot);
 }
 
+Rectangle Hud::skipButton() const {
+    const float u = float(height) / 1080.0f;
+    return {float(width) - 408 * u, 108 * u, 360 * u, 72 * u};
+}
+
+void Hud::drawSkip(bool on, bool hovered) {
+    const Rectangle r = skipButton();
+    const float u = u_ = float(height) / 1080.0f, mid = r.y + r.height / 2;
+    const Color dark{14, 15, 17, 255}, ink = on ? kText : dark;
+    DrawRectangleRounded({r.x + 3 * u, r.y + 4 * u, r.width, r.height}, 0.25f, 10, Fade(BLACK, 0.35f));
+    DrawRectangleRounded(r, 0.25f, 10, on ? Fade(dark, hovered ? 0.95f : 0.8f) : hovered ? WHITE : Color{232, 235, 240, 255});
+    if (on || hovered) DrawRectangleRoundedLinesEx(r, 0.25f, 10, 3 * u, on ? WHITE : kAccent);
+    // Two arrows to go faster, one to go back to normal
+    for (int i = 0; i < (on ? 1 : 2); ++i) {
+        const float x = r.x + (on ? 32 : 24 + 20 * float(i)) * u;
+        DrawTriangle({x, mid - 15 * u}, {x, mid + 15 * u}, {x + 21 * u, mid}, ink);
+    }
+    text(on ? "Normal speed" : "Fast forward", r.x + 84 * u, mid - 18 * u, 36, ink, true);
+    const Rectangle key{r.x + r.width - 56 * u, mid - 19 * u, 38 * u, 38 * u};
+    DrawRectangleRoundedLinesEx(key, 0.25f, 8, 2 * u, Fade(ink, 0.7f));
+    text("F", key.x + key.width / 2 + u, key.y + 4 * u, 30, ink, true, 0.5f);
+}
+
 void Hud::note(const std::string& s) {
     u_ = float(height) / 1080.0f;
     text(s, float(width) / 2, float(height) * 0.80f, 30, kText, true, 0.5f);
@@ -312,7 +335,7 @@ void Hud::drawHelp() {
     const float u = u_;
     const char* rows[][2] = {
         {"Esc", "Pause and menu"}, {"M", "Mission select"}, {"N", "Random disaster"}, {"R", "Fly this mission again, with new luck"}, {"Space", "Pause"},
-        {", and .", "Slow down, speed up time"}, {"T", "Skip the quiet parts automatically"},
+        {", and .", "Slow down, speed up time"}, {"F", "Fast forward, in slow moments"}, {"T", "Skip the quiet parts automatically"},
         {"1 to 6", "Camera: auto, tracking, chase, onboard, pad, wide"}, {"7 8 9 0", "Camera: lagoon, engines, tower, fly-by"},
         {"V", "Free camera: W A S D, Q E, Shift, drag to look"}, {"Mouse drag, wheel", "Move the chase camera, zoom"},
         {"L", "Time of day"}, {"G", "Graphics quality"}, {"C", "Cinema bars"},

@@ -35,6 +35,7 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 | R | Fly this mission again, with new luck (the same luck if you started with `--seed`) |
 | Space | Pause |
 | , and . | Slow down, speed up time |
+| F, or the button at the top right | Fast forward. Offered in slow moments, such as the parachute descent, and turns itself off when something happens |
 | T | Skip the quiet parts automatically |
 | 1 to 6 | Camera: auto, tracking, chase, onboard, pad, wide |
 | 7 8 9 0 | Camera: lagoon, engines, tower, fly-by |

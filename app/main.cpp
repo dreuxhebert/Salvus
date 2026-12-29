@@ -154,7 +154,7 @@ public:
         director_.reset();
         director_.shot = keep;
         owed_ = 0;
-        paused_ = false;
+        paused_ = fast_ = false;
         atHome_ = false;
         menu_.close();
     }
@@ -245,7 +245,40 @@ public:
         }
         return std::min(w, std::max(1.0, next / 2));
     }
-    double warp() const { return smart_ ? smartWarp() * warp_ : warp_; }
+    double normalWarp() const { return smart_ ? smartWarp() * warp_ : warp_; }
+    double warp() const { return fast_ && canSkip() ? skipWarp() : normalWarp(); }
+
+    // A long stretch with nothing to watch: coasting, or hanging under parachutes.
+    bool quiet() const {
+        const double t = sim_.time();
+        const Emergency& em = pilot_.emergency();
+        if (sim_.outcome().finished || !sim_.incoming().empty() || em.active || (em.end >= 0 && t - em.end < 8)) return false;
+        for (const Event& e : sim_.events()) {
+            const bool trouble = e.type == EventType::Impact || e.type == EventType::Damage || e.type == EventType::Explosion ||
+                                 e.type == EventType::Breakup || e.type == EventType::ChuteTorn || e.type == EventType::StagingFailed;
+            if (trouble && !e.text.empty() && t - e.time < 7) return false;
+        }
+        if (pilot_.phase() == Phase::Landing) return false;
+        if (const Body* c = sim_.capsule(); c && !c->atRest())
+            return pilot_.capsulePhase() != CapsulePhase::Escape && planet::altitude(c->pos) > 60;   // splashdown plays normally
+        const Body* b = sim_.stack();
+        if (!b) return false;
+        const double alt = planet::altitude(b->pos);
+        switch (pilot_.phase()) {
+            case Phase::Ascent: case Phase::ShipBurn: return alt > 11000 && !b->has(ModuleKind::Booster);
+            case Phase::Orbit: case Phase::Return: return true;
+            case Phase::Entry: return alt > 3500;
+            default: return false;
+        }
+    }
+    // Speed of the fast forward button. Slows down before the next disaster, like the automatic skip.
+    double skipWarp() const {
+        double next = 1e9;
+        for (const Hazard& h : scenario_.hazards) if (h.time > sim_.time()) next = std::min(next, h.time - sim_.time());
+        return std::min(clamp(smartWarp() * 4, 30, 120), std::max(1.0, next / 2));
+    }
+    // Whether to offer the button: a quiet stretch that it would really shorten.
+    bool canSkip() const { return quiet() && skipWarp() > normalWarp() * 1.5; }
 
     void advance(double dt) {
         owed_ += dt;
@@ -254,6 +287,7 @@ public:
             sim_.step();
             scene_.afterStep(sim_, Sim::kStep);
             owed_ -= Sim::kStep;
+            if (fast_ && !quiet()) { fast_ = false; owed_ = std::min(owed_, Sim::kStep); }   // something to see: back to normal at once
         }
     }
 
@@ -291,6 +325,10 @@ public:
         if (hit(KEY_PERIOD)) warp_ = std::min(64.0, warp_ * 2);
         if (hit(KEY_COMMA)) warp_ = std::max(0.125, warp_ / 2);
         if (hit(KEY_T)) smart_ = !smart_;
+        const bool offered = !paused_ && canSkip();
+        const bool onButton = offered && opt_.hud && !help_ && CheckCollisionPointRec(GetMousePosition(), hud_.skipButton());
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) pressedButton_ = onButton;
+        if (offered && (hit(KEY_F) || (onButton && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)))) fast_ = !fast_;
         if (hit(KEY_H)) opt_.hud = !opt_.hud;
         if (hit(KEY_TAB)) director_.toggleSubject();
         for (int k = 0; k < 9; ++k) if (hit(KEY_ONE + k)) director_.shot = Shot(k);
@@ -302,7 +340,7 @@ public:
             director_.fly(Vec3{axis(KEY_D, KEY_A), axis(KEY_E, KEY_Q), axis(KEY_W, KEY_S)} * speed, std::min(0.05, double(GetFrameTime())));
         }
         if (hit(KEY_C)) bars_ = !bars_;
-        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !pressedButton_) {
             const Vector2 d = GetMouseDelta();
             director_.orbitBy(d.x * 0.004, d.y * 0.004);
         }
@@ -341,7 +379,10 @@ public:
         hud_.width = canvas_.id ? int(w) : GetScreenWidth();
         hud_.height = canvas_.id ? int(h) : GetScreenHeight();
         if (canvas_.id) BeginTextureMode(canvas_);
-        if (opt_.hud && !atHome_ && !menu_.isOpen()) hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
+        if (opt_.hud && !atHome_ && !menu_.isOpen()) {
+            hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
+            if (!paused_ && canSkip()) hud_.drawSkip(fast_, !canvas_.id && CheckCollisionPointRec(GetMousePosition(), hud_.skipButton()));
+        }
         menu_.draw(hud_, menuAlpha());
         if (help_) hud_.drawHelp();
         if (GetTime() < noteUntil_) hud_.note(note_);
@@ -429,6 +470,8 @@ private:
     std::string note_;
     double noteUntil_ = 0, slow_ = 0, nextLook_ = 0;
     bool smart_, paused_ = false, help_ = false;
+    bool fast_ = false;            // the fast forward button is on
+    bool pressedButton_ = false;   // this mouse press began on it, so it does not turn the camera
     Menu menu_;
     HomeScene home_;
     bool atHome_ = false;
