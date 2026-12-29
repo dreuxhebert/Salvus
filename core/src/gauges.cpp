@@ -1,4 +1,4 @@
-// What the pilot can read. Today every gauge shows the exact truth.
+// What the pilot can read: close to the truth, never exactly it, and sometimes stuck.
 #include "salvus/sim.hpp"
 
 #include "internal.hpp"
@@ -6,19 +6,28 @@
 namespace salvus {
 
 void Sim::readGauges() {
+    const Gauges last = gauges_;
     gauges_ = {};
+    auto flicker = [&](double size) { return sensorRng_.range(-size, size); };
     for (const Body& b : bodies_) {
         if (b.status == BodyStatus::Destroyed) continue;
         for (const Module& m : b.modules) {
-            if (m.kind == ModuleKind::Capsule) { gauges_.cabinPressure = m.cabinPressure; continue; }
-            for (size_t i = 0; i < m.engines.size(); ++i)
-                *engineSlot(gauges_, m.kind, i) = {m.engines[i].throttle, m.engines[i].throttle > 0.05};
-            // Both tanks drain together and stay at full pressure until they are modelled apart.
-            const double level = m.propCapacity > 0 ? m.prop / m.propCapacity : 0;
-            const TankGauge tank{level, level > 0 ? 300000.0 : 0.0};
+            const bool capsule = m.kind == ModuleKind::Capsule;
+            for (size_t i = 0; i < m.jets.size(); ++i) (capsule ? gauges_.capsuleJets : gauges_.shipJets)[i] = m.jets[i].firing;
+            for (size_t i = 0; i < m.flaps.size(); ++i) gauges_.flaps[i] = m.flaps[i].deflection;
+            for (size_t i = 0; i < m.engines.size(); ++i) {
+                const Engine& e = m.engines[i];
+                (capsule ? gauges_.escape[i] : *engineSlot(gauges_, m.kind, i)) = EngineGauge{e.throttle, e.throttle > 0.05, !e.usable()};
+            }
+            if (capsule) { gauges_.cabinPressure = m.cabinPressure; continue; }
             const bool booster = m.kind == ModuleKind::Booster;
-            (booster ? gauges_.boosterTanks : gauges_.shipTanks) = {tank, tank};
-            (booster ? gauges_.boosterBayTemp : gauges_.shipBayTemp) = 288 + 900 * m.fire;
+            for (size_t i = 0; i < m.tanks.size(); ++i) {
+                const Tank& t = m.tanks[i];
+                (booster ? gauges_.boosterTanks : gauges_.shipTanks)[i] = t.gaugeStuck
+                    ? (booster ? last.boosterTanks : last.shipTanks)[i]
+                    : TankGauge{clamp(t.level() + flicker(0.0005), 0, 1), std::max(0.0, t.pressure + flicker(1500))};
+            }
+            (booster ? gauges_.boosterBayTemp : gauges_.shipBayTemp) = m.bayTemp + flicker(2);
         }
     }
 }

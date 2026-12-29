@@ -1,21 +1,30 @@
-// Engines, and the steering that is left over for flaps and jets.
+// Engines, flaps and steering jets: what each does with its own setting.
 #include "salvus/sim.hpp"
 
 #include "internal.hpp"
 
 namespace salvus {
+namespace {
+constexpr double kJetIsp = 300;   // s
+}
 
 double nextThrottle(const Module& m, const Engine& e, double wanted) {
-    const bool dead = !e.usable() || m.prop <= 0;
-    double t = approach(e.throttle, dead ? 0 : wanted, Sim::kStep * (e.group == EngineGroup::Abort ? 8.0 : 2.2));
-    if (dead) t = std::max(0.0, t - Sim::kStep * 10);
-    return t;
+    const double h = Sim::kStep;
+    if (!e.usable() || !m.fed()) return std::max(0.0, e.throttle - 12 * h);
+    if (wanted <= 0) return approach(e.throttle, 0, 2.2 * h);
+    // Turbopumps take their time. The backup thrusters and escape engines are fed by tank
+    // pressure alone, so they only wait for a valve.
+    if (e.group == EngineGroup::Abort) return approach(e.throttle, wanted, h / 0.15);
+    if (e.group == EngineGroup::Landing) return approach(e.throttle, wanted, h / 0.5);
+    const bool starting = e.starting || e.throttle < 0.01;
+    return approach(e.throttle, wanted, (starting ? 0.5 : 0.3) * h);
 }
 
 void Push::add(const Engine& e, double cg, double T) {
     total += T;
     const Vec3 arm = e.pos + Vec3{0, -cg, 0};
     offTorque += cross(arm, Vec3{0, T, 0});
+    if (e.maxGimbal <= 0) return;
     if (e.gimbalJammed) {
         const Vec3 push{T * std::sin(e.gimbalX), 0, T * std::sin(e.gimbalZ)};
         offTorque += cross(arm, push);
@@ -30,7 +39,6 @@ void Push::add(const Engine& e, double cg, double T) {
 void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
     const double pressure = planet::atmosphere(planet::altitude(b.pos)).pressure;
     Module& m = b.modules[0];  // only the bottom stage can fire
-    const Controls::Lumped& lumped = controls.lumped;
 
     // Spool, burn propellant, add up thrust with the bells straight.
     double burned = 0;
@@ -38,15 +46,18 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
     for (size_t i = 0; i < m.engines.size(); ++i) {
         Engine& e = m.engines[i];
         const EngineControl* slot = engineSlot(controls, m.kind, i);
-        const double wanted = seat == kNobody ? 0 : slot ? slot->throttle : controls.escape[2 * i];
-        e.throttleCmd = wanted > 0 && e.usable() && m.prop > 0 ? clamp(wanted, e.minThrottle, 1.0) : 0;
+        const double wanted = seat == kNobody ? 0 : slot ? slot->throttle : controls.escape[i];
+        e.throttleCmd = wanted > 0 && e.usable() && m.fed() ? clamp(wanted, e.minThrottle, 1.0) : 0;
         const bool wasOn = e.throttle > 0.05;
+        if (e.throttleCmd <= 0) e.starting = false;
+        else if (e.throttle < 0.01) e.starting = true;
         e.throttle = nextThrottle(m, e, e.throttleCmd);
+        if (e.throttle >= e.throttleCmd) e.starting = false;
         if (!wasOn && e.throttle > 0.05 && push.total == 0 && push.steerable == 0) emit(EventType::Ignition, b, "", e.thrustVac);
         burned += e.massFlow() * kStep;
         push.add(e, b.cg, e.throttle * e.maxThrust(pressure));
     }
-    m.prop = std::max(0.0, m.prop - burned);
+    m.burn(burned);
 
     // Holding steady against lopsided thrust takes a constant bell angle. Work out where the
     // total push then points, so that the pilot can aim the push rather than the nose.
@@ -58,42 +69,55 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
     }
 
     // Swing the bells.
-    Vec3 got;
     for (size_t i = 0; i < m.engines.size(); ++i) {
         Engine& e = m.engines[i];
         const double T = e.throttle * e.maxThrust(pressure);
-        if (!e.gimbalJammed) {
-            const EngineControl* slot = engineSlot(controls, m.kind, i);
-            const double lim = e.maxGimbal;
-            const double slew = 0.7 * kStep;  // 40 degrees per second
-            e.gimbalX = approach(e.gimbalX, clamp(slot ? slot->gimbalX : lumped.escapeTiltX[i], -lim, lim), slew);
-            e.gimbalZ = approach(e.gimbalZ, clamp(slot ? slot->gimbalZ : lumped.escapeTiltZ[i], -lim, lim), slew);
+        const EngineControl* slot = engineSlot(controls, m.kind, i);
+        if (slot && !e.gimbalJammed && seat != kNobody) {
+            const double lim = e.maxGimbal, swing = kGimbalRate * kStep;
+            e.gimbalX = approach(e.gimbalX, clamp(slot->gimbalX, -lim, lim), swing);
+            e.gimbalZ = approach(e.gimbalZ, clamp(slot->gimbalZ, -lim, lim), swing);
         }
         if (T <= 0) continue;
         const Vec3 f{T * std::sin(e.gimbalX), T * std::cos(e.gimbalX) * std::cos(e.gimbalZ), T * std::sin(e.gimbalZ)};
         force += f;
-        got += cross(e.pos + Vec3{0, -b.cg, 0}, f);
+        torque += cross(e.pos + Vec3{0, -b.cg, 0}, f);
     }
-    torque += got;
 
-    // Whatever is left goes to the flaps, then the cold-gas thrusters.
-    if (seat == kNobody || !lumped.on || b.status != BodyStatus::Flying) return;
-    Vec3 left = lumped.torque[seat] - got;
+    // Flaps turn at their own speed; the air does the rest. Jets are on or off.
+    double base = -b.cg;
     for (Module& c : b.modules) {
-        const double flap = c.fins * c.flapArea * c.flapArm * b.dynamicPressure * 1.3;
-        const Vec3 f{clamp(left.x, -flap, flap), clamp(left.y, -flap * 0.2, flap * 0.2), clamp(left.z, -flap, flap)};
-        torque += f;
-        left -= f;
-        if (c.rcsProp <= 0 || c.rcs <= 0) continue;
-        const double lim = c.rcsTorque * c.rcs;
-        // The capsule's own thrusters stay quiet until it flies alone.
-        if (c.kind == ModuleKind::Capsule && b.modules.size() > 1) continue;
-        Vec3 r{clamp(left.x, -lim, lim), clamp(left.y, -lim * 0.4, lim * 0.4), clamp(left.z, -lim, lim)};
-        if (length(r) < lim * 0.004) r = {};
-        c.rcsProp = std::max(0.0, c.rcsProp - length(r) / c.rcsTorque * 6.0 * kStep);
-        torque += r;
-        left -= r;
+        for (size_t i = 0; i < c.flaps.size(); ++i) {
+            Flap& f = c.flaps[i];
+            if (!f.jammed && seat != kNobody)
+                f.deflection = approach(f.deflection, clamp(controls.flaps[i], -1, 1), Flap::kRate / Flap::kTravel * kStep);
+        }
+        const bool ship = c.kind == ModuleKind::Ship;
+        if (!c.jets.empty()) c.podClosed = ship ? controls.shipPodClosed : controls.capsulePodClosed;
+        for (size_t i = 0; i < c.jets.size(); ++i) {
+            Jet& j = c.jets[i];
+            const bool asked = seat != kNobody && (ship ? controls.shipJets : controls.capsuleJets)[i];
+            j.firing = (asked || j.stuck) && j.health >= 0.5 && !c.podClosed[i / 3] && c.rcsProp > 0;
+            if (!j.firing) continue;
+            c.rcsProp = std::max(0.0, c.rcsProp - j.thrust / (kJetIsp * planet::kG0) * kStep);
+            force += j.push * j.thrust;
+            torque += cross(j.pos + Vec3{0, base, 0}, j.push * j.thrust);
+        }
+        base += c.length;
     }
+}
+
+void addFlapLoad(const Flap& f, double deflection, double base, const Vec3& v, const Vec3& spin, double rho, Vec3& F, Vec3& T) {
+    const double fold = f.fold() + Flap::kTravel * (f.deflection - deflection);
+    const double c = std::cos(fold), s = std::sin(fold);
+    const Vec3 arm = f.hinge + Vec3{f.side * f.reach * c, base, -f.reach * s};
+    const Vec3 normal{f.side * s, 0, c};   // out of the face that meets the wind belly first
+    const Vec3 local = v + cross(spin, arm);
+    const double into = dot(local, normal);
+    // Lift slope along the hull, plate drag across it.
+    const Vec3 push = normal * (-0.5 * rho * f.area * f.health * (2.6 * std::abs(local.y) + 1.1 * std::hypot(local.x, local.z)) * into);
+    F += push;
+    T += cross(arm, push);
 }
 
 }  // namespace salvus

@@ -1,6 +1,7 @@
 // Window, input and the main loop.
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -31,6 +32,8 @@ struct Options {
     bool bars = false;
     double yaw = 0, pitch = 0, zoom = 1;
     bool smart = true;
+    Plan plan = Plan::Judge;
+    bool fixedSeed = false;
     std::vector<std::pair<double, int>> presses;   // keys to press by itself: when, which
 };
 
@@ -38,6 +41,8 @@ void usage() {
     std::puts(
         "salvus [mission|random] [options]     no mission: start on the home page\n"
         "  --seed N              repeat a flight exactly\n"
+        "  --plan NAME           how a hit booster is handled: judge, carry-on,\n"
+        "                        escape, hold or split\n"
         "  --window              start in a window (F11 switches)\n"
         "  --size W H            window or recording size\n"
         "  --scale S             render scale: 2 is sharper, 0.5 is faster\n"
@@ -79,7 +84,8 @@ bool parse(int argc, char** argv, Options& o) {
         const std::string a = argv[i];
         const int left = argc - i - 1;
         auto num = [&] { return std::atof(argv[++i]); };
-        if (a == "--seed" && left) o.seed = std::strtoull(argv[++i], nullptr, 10);
+        if (a == "--seed" && left) { o.seed = std::strtoull(argv[++i], nullptr, 10); o.fixedSeed = true; }
+        else if (a == "--plan" && left) { if (!parsePlan(argv[++i], o.plan)) { usage(); return false; } }
         else if (a == "--window") o.window = true;
         else if (a == "--size" && left > 1) { o.width = int(num()); o.height = int(num()); }
         else if (a == "--scale" && left) { o.scale = float(clamp(num(), 0.25, 3)); o.fixedScale = true; }
@@ -121,6 +127,8 @@ bool parse(int argc, char** argv, Options& o) {
 class Game {
 public:
     explicit Game(const Options& o) : opt_(o), seed_(o.seed), smart_(o.smart) {
+        pilot_.plan = o.plan;
+        if (!o.fixedSeed && o.record.empty()) seed_ = uint64_t(std::time(nullptr));   // new luck every time
         scene_.load();
         hud_.load();
         renderer_.load(o.scale, o.quality);
@@ -150,6 +158,11 @@ public:
         atHome_ = false;
         menu_.close();
     }
+    // The same mission with different luck, unless a seed was asked for.
+    void startFresh(const Scenario& s) {
+        if (!opt_.fixedSeed) ++seed_;
+        start(s);
+    }
     // The rocket waits on the pad behind the main menu.
     void goHome() {
         start(scenarios()[0]);
@@ -172,8 +185,8 @@ public:
     void act(const Choice& c) {
         switch (c.what) {
             case Choice::Nothing: break;
-            case Choice::Mission: fadeTo([this, c] { warp_ = 1; start(scenarios()[size_t(c.mission)]); }); break;
-            case Choice::Restart: fadeTo([this] { start(scenario_); }); break;
+            case Choice::Mission: fadeTo([this, c] { warp_ = 1; startFresh(scenarios()[size_t(c.mission)]); }); break;
+            case Choice::Restart: fadeTo([this] { startFresh(scenario_); }); break;
             case Choice::Home: fadeTo([this] { goHome(); }); break;
             case Choice::Resume: menu_.close(); break;
             case Choice::Quit: fadeTo([this] { quit = true; }); break;
@@ -207,9 +220,11 @@ public:
         if (!b || sim_.outcome().finished) return 1;
         if (!sim_.incoming().empty()) return sim_.incoming()[0].impactTime - sim_.time() < 0.45 ? 0.35 : 1;
         const double t = sim_.time();
+        const Emergency& e = pilot_.emergency();
         // Slow motion for the moment of impact
         for (const Event& e : sim_.events()) if (e.type == EventType::Impact && t >= e.time && t - e.time < 0.8) return 0.35;
         for (const Event& e : sim_.events()) if (!e.text.empty() && t - e.time < 7 && t >= e.time) return 1;
+        if (e.active || (e.end >= 0 && t - e.end < 8)) return 1;   // every second counts
         if (t - pilot_.decisionTime() < 6 && pilot_.decisionTime() > 0) return 1;
         double next = 1e9;  // never skip past the next disaster
         for (const Hazard& h : scenario_.hazards) if (h.time > t) next = std::min(next, h.time - t);
@@ -270,7 +285,7 @@ public:
         if (hit(KEY_F1)) help_ = !help_;
         if (hit(KEY_ESCAPE)) { if (help_) help_ = false; else menu_.open(Menu::Page::Paused); return; }
         if (hit(KEY_M)) { help_ = false; menu_.openMissions(); return; }
-        if (hit(KEY_R)) start(scenario_);
+        if (hit(KEY_R)) startFresh(scenario_);
         if (hit(KEY_N)) randomFlight();
         if (hit(KEY_SPACE)) paused_ = !paused_;
         if (hit(KEY_PERIOD)) warp_ = std::min(64.0, warp_ * 2);

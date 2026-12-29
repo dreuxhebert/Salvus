@@ -112,6 +112,31 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
             f.items.push_back(shield);
         }
 
+        for (size_t k = 0; k < m.flaps.size(); ++k) {
+            const Flap& flap = m.flaps[k];
+            if (flap.health < 0.1) continue;
+            DrawItem plate = d;
+            plate.mesh = &models_.flaps[k];
+            plate.scars.clear();
+            plate.pos = at({flap.hinge.x, base, flap.hinge.z});
+            plate.rot = pose.rot * axisAngle({0, 1, 0}, flap.side * flap.fold());
+            plate.scale.x = 0.3 + 0.7 * flap.health;     // what is left after a break
+            f.items.push_back(plate);
+        }
+        // Steering jets: a short white puff from each nozzle that is open
+        for (const Jet& jet : m.jets) {
+            if (!jet.firing) continue;
+            const double size = jet.thrust > 1000 ? 0.12 : 0.07;
+            PlumeItem puff;
+            puff.pos = at(jet.pos + Vec3{0, base, 0} - jet.push * (size * 2.6));
+            puff.rot = lookAlong(pose.rot.rotate(jet.push), pose.rot.rotate(anyPerpendicular(jet.push)));
+            puff.jets = {{0, 0, 0, 0.25f}};   // thin and faint next to a main engine
+            puff.size = size;
+            puff.spread = 0.35 + 0.35 * clamp(1 - pressure, 0, 1);
+            puff.length = size * 28;
+            f.plumes.push_back(puff);
+        }
+
         // Engines: visible unless buried inside the stage below
         PlumeItem mains, small;
         mains.rot = small.rot = pose.rot;
@@ -153,7 +178,7 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
             }
             if (!small.jets.empty()) {
                 small.pos = at({0, base + 0.2, 0});
-                small.size = m.kind == ModuleKind::Capsule ? 0.30 : 0.32;
+                small.size = m.kind == ModuleKind::Capsule ? 0.21 : 0.32;
                 small.length = (m.kind == ModuleKind::Capsule ? 17 : 11) * (1 + spread);
                 small.spread = spread;
                 f.plumes.push_back(small);

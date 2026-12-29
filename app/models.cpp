@@ -309,13 +309,38 @@ Mesh boosterMesh() {
     }
     for (int i = 0; i < 4; ++i) {
         const double a = i * kPi / 2 + 0.55;
-        b.box(ring(a, 3.05, 38.4), {0.14, 0.5, 0.35}, kDarkSteel, a);  // attitude thrusters
-        for (double y : {38.1, 38.7}) b.tube(ring(a, 3.15, y), ring(a, 3.33, y), 0.07, kBellPaint, 10, 0.12);
         b.box(ring(a + 0.4, 3.02, 9.0), {0.05, 0.28, 0.22}, kSteel, a + 0.4);          // vents
     }
     // Roll marks: a checker round the top of the skirt
     for (int i = 0; i < 16; ++i) hullPatch(b, i * kPi / 8, (i + 0.5) * kPi / 8, 3.006, i % 2 ? 4.9 : 5.7, i % 2 ? 5.7 : 6.5, kBlack);
     for (double side : {0.0, kPi}) b.hullSign(side, 3.012, 23.2, 27.5, kLogo, true);
+    return b.upload();
+}
+
+// The steering-jet pods, with a nozzle opposite each push
+void jetPods(MeshBuilder& b, const Module& m, double size) {
+    for (size_t i = 0; i < m.jets.size(); i += 3) {
+        const Vec3 pod = m.jets[i].pos;
+        const double a = std::atan2(pod.z, pod.x);
+        b.box(pod - ring(a, size * 1.2, 0), {size * 1.4, size * 2.4, size * 2.0}, kDarkSteel, a);
+        for (size_t k = i; k < i + 3; ++k) {
+            const Vec3 out = m.jets[k].push * -size;
+            b.tube(pod + out * 0.4, pod + out * 2.6, size * 0.45, kBellPaint, 12, size * 0.8);
+        }
+    }
+}
+
+// One flap, hinged at x = z = 0, spread out to the +X or -X side
+Mesh flapMesh(bool front, double s) {
+    MeshBuilder b;
+    const Vec3 out{s, 0, 0};
+    if (front) {
+        b.wing({{0, 13.95, 18.0, 0.44}, {0.35, 13.95, 17.4, 0.42}, {2.25, 14.0, 15.6, 0.20}}, {}, out, kTilePaint);
+        b.wing({{2.25, 14.0, 15.6, 0.20}, {2.5, 14.0, 15.2, 0.10}}, {}, out, kWhite);
+    } else {
+        b.wing({{0, 0.85, 11.6, 0.60}, {0.45, 0.85, 10.3, 0.58}, {1.35, 0.85, 9.0, 0.52}, {4.25, 0.85, 3.7, 0.28}}, {}, out, kTilePaint);
+        b.wing({{4.25, 0.85, 3.7, 0.28}, {4.6, 0.80, 2.9, 0.14}}, {}, out, kWhite);
+    }
     return b.upload();
 }
 
@@ -335,15 +360,10 @@ Mesh shipMesh() {
     b.revolve(shoulder, hull, {}, 96, true);
     b.revolve({{2.22f, 22.0f}, {0, 22.0f}}, kDarkSteel);
     for (float y : {15.6f, 1.2f}) b.revolve({{3.0f, y}, {3.025f, y + 0.03f}, {3.025f, y + 0.35f}, {3.0f, y + 0.38f}}, y > 5 ? kBlack : kBlack, {}, 96);
-    // Delta wings low, canards high. Both sit slightly to the belly side.
+    // Hinge fairings; the flaps themselves are separate and turn about these
     for (double s : {1.0, -1.0}) {
-        const Vec3 out{s, 0, 0};
-        b.wing({{0, 0.15, 12.2, 1.05}, {0.7, 0.15, 10.2, 0.80}, {1.6, 0.15, 8.9, 0.62}, {4.5, 0.15, 3.1, 0.30}}, {s * 2.70, 0, 0.55}, out, kTilePaint);
-        b.wing({{4.5, 0.15, 3.1, 0.30}, {4.85, 0.10, 2.3, 0.14}}, {s * 2.70, 0, 0.55}, out, kWhite);
-        b.wing({{0, 13.9, 18.6, 0.70}, {0.6, 13.95, 17.4, 0.50}, {2.5, 14.0, 15.6, 0.20}}, {s * 2.72, 0, 0.5}, out, kTilePaint);
-        b.wing({{2.5, 14.0, 15.6, 0.20}, {2.72, 14.0, 15.2, 0.10}}, {s * 2.72, 0, 0.5}, out, kWhite);
-        b.tube({s * 2.93, 0.3, 0.55}, {s * 2.93, 11.4, 0.55}, 0.32, kDarkSteel, 14, 0.12);
-        b.tube({s * 2.93, 13.9, 0.5}, {s * 2.93, 18.0, 0.5}, 0.24, kDarkSteel, 14, 0.08);
+        b.tube({s * 2.93, 0.8, 0.55}, {s * 2.93, 11.7, 0.55}, 0.34, kDarkSteel, 16, 0.14);
+        b.tube({s * 2.93, 13.8, 0.5}, {s * 2.93, 18.1, 0.5}, 0.26, kDarkSteel, 16, 0.10);
         b.box({s * 1.25, 9.0, -2.78}, {0.10, 6.4, 0.10}, kDarkSteel);                  // bay door hinges
     }
     // Landing-thruster pods
@@ -355,11 +375,7 @@ Mesh shipMesh() {
     // Cargo bay doors on the back
     b.box({0, 9.0, -2.97}, {1.18, 6.2, 0.06}, kDarkSteel);
     for (double x : {-0.585, 0.585}) for (double y : {4.95, 9.0, 13.05}) b.box({x, y, -3.02}, {0.55, 1.95, 0.05}, kWhite);
-    for (int i = 0; i < 4; ++i) {
-        const double a = i * kPi / 2 - 0.5;
-        b.box(ring(a, 2.62, 18.9), {0.12, 0.35, 0.3}, kDarkSteel, a);
-        for (double y : {18.7, 19.1}) b.tube(ring(a, 2.7, y), ring(a, 2.86, y), 0.06, kBellPaint, 10, 0.10);
-    }
+    jetPods(b, makeShip(), 0.12);
     b.sphere({0, 17.9, -2.9}, 0.30, kPlainWhite, 12);                                    // antenna
     b.tube({0.8, 17.0, -2.85}, {0.8, 17.6, -3.3}, 0.03, kSteel, 6);
     for (double a : {-kPi / 2 - 0.92, -kPi / 2 + 0.92}) b.hullSign(a, 3.012, 12.6, 2.9, kMark, false);
@@ -398,15 +414,14 @@ Mesh capsuleMesh() {
     const Vec3 hu = normalize(Vec3{0, 1, 0} - ho * ho.y);
     b.quad(hc + ho * 0.02 - hs * 0.46 - hu * 0.72, hc + ho * 0.02 - hs * 0.40 + hu * 0.72, hc + ho * 0.02 + hs * 0.40 + hu * 0.72, hc + ho * 0.02 + hs * 0.46 - hu * 0.72, kDarkSteel);
     b.quad(hc + ho * 0.03 - hs * 0.42 - hu * 0.68, hc + ho * 0.03 - hs * 0.36 + hu * 0.68, hc + ho * 0.03 + hs * 0.36 + hu * 0.68, hc + ho * 0.03 + hs * 0.42 - hu * 0.68, kWhite);
-    // Escape motors
-    for (int i = 0; i < 4; ++i) {
-        const double a = i * kPi / 2;
-        b.tube(ring(a, 2.06, 0.42), ring(a, 1.80, 1.75), 0.30, kBlack, 20, 0.24);
-        b.tube(ring(a, 1.80, 1.75), ring(a, 1.62, 2.45), 0.24, kBlack, 20, 0.03);
-        b.tube(ring(a, 2.06, 0.42), ring(a, 2.09, 0.24), 0.18, kBellPaint, 16, 0.25);
-        const double q = a + kPi / 4;
-        for (double d : {-0.09, 0.09}) b.tube(ring(q + d, 1.42, 3.0), ring(q + d, 1.50, 3.03), 0.05, kDarkSteel, 10);   // steering jets
+    // Four housings with a pair of escape engines in each, and steering jets between them
+    for (const Engine& e : makeCapsule().engines) {
+        const double a = std::atan2(e.pos.z, e.pos.x);
+        b.tube(ring(a, 2.06, 0.42), ring(a, 1.80, 1.75), 0.27, kBlack, 20, 0.22);
+        b.tube(ring(a, 1.80, 1.75), ring(a, 1.62, 2.45), 0.22, kBlack, 20, 0.03);
+        b.tube(ring(a, 2.06, 0.42), ring(a, 2.09, 0.24), 0.16, kBellPaint, 16, 0.23);
     }
+    jetPods(b, makeCapsule(), 0.07);
     return b.upload();
 }
 
@@ -845,6 +860,7 @@ void Models::load() {
     booster = boosterMesh();
     ship = shipMesh();
     capsule = capsuleMesh();
+    for (int i = 0; i < 4; ++i) flaps[i] = flapMesh(i > 1, i % 2 ? -1 : 1);
     MeshBuilder b;
     b.revolve({{0, 0.0f}, {0.9f, 0.03f}, {1.6f, 0.12f}, {2.05f, 0.24f}, {2.2f, 0.35f}}, kTilePaint, {}, 64, true);
     capsuleShield = b.upload();

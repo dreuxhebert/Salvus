@@ -24,6 +24,9 @@ Sim::Load Sim::airLoads(const Body& b, const Vec3& pos, const Vec3& vel, const Q
     const Module& wide = b.modules.front();
     const double area = kPi * wide.radius * wide.radius;
     double cd = 0.25 + 0.35 * std::exp(-(mach - 1.15) * (mach - 1.15) / 0.12) + (mach > 1.15 ? 0.12 : 0);
+    // A capsule on its own is blunt from every side.
+    if (b.modules.size() == 1 && top.kind == ModuleKind::Capsule) cd = 0.5 + 0.35 * smoothstep(0.7, 1.2, mach);
+    cd *= 1 - 0.7 * b.drafting;
     if (v.y < 0) cd = b.modules.size() == 1 && top.kind == ModuleKind::Capsule ? 1.35 : 1.05;
     F.y -= 0.5 * rho * cd * area * std::abs(v.y) * v.y;
 
@@ -48,10 +51,11 @@ Sim::Load Sim::airLoads(const Body& b, const Vec3& pos, const Vec3& vel, const Q
             T += cross(arm, f);
             T.y -= 0.5 * rho * speed * m.finArea * m.fins * 9 * spin.y;
         }
+        addFlapLoads(m, base - b.cg, v, spin, rho, F, T);
         base += m.length;
     }
-    // Lift on the nose. This is what makes rockets want to swap ends.
-    if (v.y > 0) {
+    // Lift on the nose. This is what makes rockets want to swap ends. A capsule is too stubby for it.
+    if (v.y > 0 && !(b.modules.size() == 1 && top.kind == ModuleKind::Capsule)) {
         const Vec3 arm{0, base - 1.5 - b.cg, 0};
         const Vec3 f = Vec3{v.x, 0, v.z} * (-rho * area * v.y);
         F += f;

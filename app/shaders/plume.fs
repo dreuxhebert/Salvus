@@ -56,7 +56,7 @@ void main() {
             // Jets lean together as they mix into one
             vec2 c = uJets[j].xz * mix(1.0, 0.45, smoothstep(0.0, 0.5, along));
             float r = length(p.xz - c);
-            float width = uSize * 0.86 + s * 0.016 + s * uSpread * 0.50 + along * along * uSize * 2.6;
+            float width = uSize * 0.86 + max(s, 0.0) * (0.016 + uSpread * 0.50) + along * along * uSize * 2.6;
             float x = r / width * (1.0 + rag * 0.75);
             if (x > 2.6) continue;
             float thin = uSize / width;       // same gas spread over a wider disc

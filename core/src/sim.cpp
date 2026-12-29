@@ -20,7 +20,10 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
     time_ = 0;
     nextId_ = 1;
     stagingJammed_ = stagingTried_ = false;
-    bodies_.clear(); incoming_.clear(); events_.clear();
+    bodies_.clear(); incoming_.clear(); events_.clear(); splits_.clear();
+    strain_ = {};
+    sensorRng_ = Rng(seed ^ 0x5EA5ull);
+    gauges_ = {};
     pending_ = scenario.hazards;
     outcome_ = {};
     command[0] = command[1] = {};
@@ -39,7 +42,7 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
         b.rot = b.groundRot;
     } else {
         b.modules = {makeShip(), makeCapsule()};
-        b.modules[0].prop = 14000;
+        b.modules[0].fill(14000);
         b.updateMassProperties();
         // A circular orbit whose ground track passes over the base a while from now.
         const double arrival = rng_.range(4300, 5000);
@@ -109,8 +112,7 @@ void Sim::step() {
             incoming_.erase(incoming_.begin() + long(i));
             Body* b = findById(in.bodyId);
             if (b && b->status != BodyStatus::Destroyed && in.module < int(b->modules.size())) {
-                const double energy = std::pow(10.0, 5.2 + 2.4 * in.hazard.severity);
-                hit(*b, in.module, in.point, energy, in.closing);
+                hit(*b, in);
             }
         } else {
             ++i;
@@ -136,6 +138,7 @@ void Sim::step() {
         updateDamage(bodies_[i]);
         if (bodies_[i].status == BodyStatus::Flying) checkGround(bodies_[i]);
     }
+    checkSplits();
     time_ += kStep;
     updateOutcome();
     readGauges();
@@ -159,16 +162,16 @@ void Sim::stepBody(Body& b, int seat) {
         emit(EventType::Liftoff, b, "Liftoff");
     }
 
-    // Leaks push the vehicle sideways: 60 m/s is a pressurised tank venting.
+    // Leaks push the vehicle sideways.
     double base = 0;
     for (Module& m : b.modules) {
-        if (m.leak > 0 && m.prop > 0) {
-            const Vec3 f = m.leakDir * (-60.0 * m.leak);
-            const Vec3 arm = m.leakPoint + Vec3{0, base - b.cg, 0};
+        for (const Tank& t : m.tanks) {
+            if (t.jet <= 0) continue;
+            const Vec3 f = t.holeDir * -t.jet;
+            const Vec3 arm = t.holePoint + Vec3{0, base - b.cg, 0};
             force += f;
             torque += cross(arm, f);
         }
-        torque += m.stuckRcs * m.rcs;
         base += m.length;
     }
 
@@ -230,7 +233,14 @@ void Sim::stepBody(Body& b, int seat) {
     b.dynamicPressure = 0.5 * air.density * speed * speed;
     b.mach = speed / air.soundSpeed;
     b.angleOfAttack = speed > 1 ? angleBetween(b.rot.rotate({0, 1, 0}), wind) : 0;
-    b.gLoad = length(k1.a - planet::gravity(p0)) / planet::kG0;
+    // Away from the centre of mass, turning adds its own g.
+    b.felt = q0.unrotate(k1.a - planet::gravity(p0));
+    if (const int cabin = b.find(ModuleKind::Capsule); cabin >= 0) {
+        const Vec3 arm{0, b.baseOf(cabin) + b.modules[size_t(cabin)].cg() - b.cg, 0};
+        b.felt += cross(k1.alpha, arm) + cross(w0, cross(w0, arm));
+    }
+    b.felt = b.felt / planet::kG0;
+    b.gLoad = length(b.felt);
     b.disturbance = airLoads(b, b.pos, b.vel, b.rot, b.spin).torque;
 }
 
@@ -260,8 +270,73 @@ int Sim::split(int index, int firstModule, double pushSpeed) {
     low.prevPos = low.pos; top.prevPos = top.pos;
     low.prevRot = top.prevRot = top.rot;
     top.gLoad = low.gLoad; top.dynamicPressure = low.dynamicPressure;
+    splits_.push_back({low.id, top.id, time_});
     bodies_.push_back(top);
     return int(bodies_.size()) - 1;
+}
+
+// Freshly split bodies can drift back together: the one in front meets the wind, the one
+// behind hides in its wake.
+void Sim::checkSplits() {
+    for (size_t s = 0; s < splits_.size();) {
+        Body *low = findById(splits_[s].low), *top = findById(splits_[s].top);
+        if (time_ - splits_[s].time > 20 || !low || !top || low->status != BodyStatus::Flying || top->status != BodyStatus::Flying) {
+            if (low) low->drafting = 0;
+            splits_.erase(splits_.begin() + long(s));
+            continue;
+        }
+        Split& pair = splits_[s++];
+        const Vec3 y{0, 1, 0}, axis = low->rot.rotate(y);
+        const double lowLength = low->totalLength(), topLength = top->totalLength();
+        const double lowRadius = low->modules.back().radius, topRadius = top->modules.front().radius;
+        // Look for a rim point of either end that is inside the other vehicle.
+        double depth = -1e9;
+        Vec3 where;
+        for (int i = 0; i < 9; ++i) {
+            const double a = i * kPi / 4, r = i < 8 ? 0.95 : 0;
+            const Vec3 rim{r * std::cos(a), 0, r * std::sin(a)};
+            const Vec3 p = top->pos + top->rot.rotate(rim * topRadius + y * -top->cg);
+            const Vec3 inLow = low->rot.unrotate(p - low->pos) + y * low->cg;
+            if (inLow.y > 0 && std::hypot(inLow.x, inLow.z) < lowRadius && lowLength - inLow.y > depth) { depth = lowLength - inLow.y; where = p; }
+            const Vec3 q = low->pos + low->rot.rotate(rim * lowRadius + y * (lowLength - low->cg));
+            const Vec3 inTop = top->rot.unrotate(q - top->pos) + y * top->cg;
+            if (inTop.y < topLength && std::hypot(inTop.x, inTop.z) < topRadius && inTop.y > depth) { depth = inTop.y; where = q; }
+        }
+        const double shelter = std::min(1.0, topRadius * topRadius / (lowRadius * lowRadius));
+        low->drafting = depth > -1e8 ? shelter * clamp(1 + depth / 30, 0, 1) : 0;
+        if (depth <= 0) continue;
+
+        const Vec3 toLow = where - low->pos, toTop = where - top->pos;
+        const Vec3 gap = top->vel + cross(top->rot.rotate(top->spin), toTop) - low->vel - cross(low->rot.rotate(low->spin), toLow);
+        const double closing = -dot(gap, axis);
+        const Vec3 turnLow = cross(toLow, axis), turnTop = cross(toTop, axis);
+        if (closing > 0) {
+            // Metal crumples: only a tenth of the speed comes back.
+            const double push = 1.1 * closing / (1 / low->mass + 1 / top->mass + dot(turnLow, turnLow) / low->inertiaSide + dot(turnTop, turnTop) / top->inertiaSide);
+            low->vel -= axis * (push / low->mass);
+            top->vel += axis * (push / top->mass);
+            low->spin -= low->rot.unrotate(turnLow) * (push / low->inertiaSide);
+            top->spin += top->rot.unrotate(turnTop) * (push / top->inertiaSide);
+        }
+        const double total = low->mass + top->mass;
+        low->pos -= axis * (depth * top->mass / total);
+        top->pos += axis * (depth * low->mass / total);
+        // One that keeps leaning on the other has already done its damage.
+        const bool leaning = time_ - pair.touched < 0.3;
+        pair.touched = time_;
+        if (closing < 1 || leaning) continue;
+
+        emit(EventType::Damage, *top, std::string(name(top->modules.front().kind)) + " and " + (low->modules.back().kind == ModuleKind::Booster ? "booster" : "ship") + format(" collided at %.1f m/s", closing), 0.5 * low->mass * top->mass / total * closing * closing);
+        Module &under = low->modules.back(), &over = top->modules.front();
+        under.hull -= 0.05 * closing;
+        over.hull -= 0.05 * closing;
+        if (over.kind == ModuleKind::Capsule) { over.shield = std::max(0.0, over.shield - 0.1 * closing); continue; }
+        int dead = 0;
+        for (Engine& e : over.engines) if (e.usable() && rng_.chance(0.12 * closing)) { e.health = 0; ++dead; }
+        over.brokenLines += dead;
+        if (dead) emit(EventType::Damage, *top, format(dead > 1 ? "%.0f engines crushed" : "%.0f engine crushed", dead));
+        if (dead && rng_.chance(0.3)) ignite(*top, over, 0.2, "Ship engine bay on fire");
+    }
 }
 
 void Sim::handleSwitches() {
@@ -399,12 +474,18 @@ void Sim::updateOutcome() {
         for (const Engine& e : m.engines) clean = clean && e.usable();
         outcome_.ship = clean ? ShipFate::Recovered : ShipFate::Damaged;
     }
+    // A capsule left circling with nothing to brake with runs out of air.
+    if (c && !c->atRest() && c->modules.size() == 1 && outcome_.crewHealth > 0 && time_ > 9000 && !c->modules[0].fed() &&
+        orbitOf(c->pos, c->vel).perigee > 110000) {
+        outcome_.crewHealth = 0;
+        emit(EventType::Note, *c, "Stranded in orbit: the air has run out");
+    }
     if (!c || outcome_.crewHealth <= 0) { outcome_.crew = CrewFate::Lost; outcome_.crewHealth = 0; }
     else if (c->atRest()) outcome_.crew = outcome_.crewHealth > 0.75 ? CrewFate::Safe : CrewFate::Injured;
-    const bool crewDown = !c || c->atRest();
+    const bool crewDown = !c || c->atRest() || outcome_.crewHealth <= 0;
     // Crew home, ship still circling with no way down: call it.
     if (s && crewDown && outcome_.ship == ShipFate::Flying && planet::altitude(s->pos) > 120000 &&
-        orbitOf(s->pos, s->vel).perigee > 110000 && (s->modules[0].prop <= 0 || time_ > 9000)) outcome_.ship = ShipFate::Lost;
+        orbitOf(s->pos, s->vel).perigee > 110000 && (!s->modules[0].fed() || time_ > 9000)) outcome_.ship = ShipFate::Lost;
     outcome_.finished = outcome_.ship != ShipFate::Flying && crewDown;
 }
 
@@ -433,7 +514,7 @@ void Sim::observe(float out[kObservationSize]) const {
         put(site.x / 1e5); put(site.z / 1e5); put(std::tanh(o.perigee / 2e5));
         put(double(b->modules.size()) / 3);
         put(m.propCapacity > 0 ? m.prop / m.propCapacity : 0);
-        put(engines); put(hull); put(fire); put(leak / 500); put(m.shield); put(m.rcs * m.fins);
+        put(engines); put(hull); put(fire); put(leak / 500); put(m.shield); put(m.jetHealth() * m.flapHealth());
         put(outcome_.crewHealth);
     }
 }

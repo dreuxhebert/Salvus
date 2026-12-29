@@ -32,7 +32,7 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 | Esc | Pause and menu |
 | M | Mission select |
 | N | Random disaster |
-| R | Restart this flight |
+| R | Fly this mission again, with new luck (the same luck if you started with `--seed`) |
 | Space | Pause |
 | , and . | Slow down, speed up time |
 | T | Skip the quiet parts automatically |
@@ -84,9 +84,10 @@ Add any of these to change the look:
 salvus_cli --list                 # all missions
 salvus_cli shield-orbit --log 60  # fly one, print the state every 60 s
 salvus_cli random --batch 400     # 400 random disasters and how they ended
+salvus_cli meteor-ascent --plan hold --batch 200   # always make the same choice after the strike
 ```
 
-The same mission and seed always give the same flight.
+The same mission and seed always give the same flight. After a booster is hit the pilot normally judges from its gauges what to do; `--plan` makes it always `escape`, `hold` on until the air is thin and then split, `split` at once, or `carry-on` as if nothing happened. The viewer takes `--plan` too.
 
 ## How it is put together
 
@@ -97,13 +98,13 @@ The same mission and seed always give the same flight.
 | `tools/` | The command line runner. |
 | `tests/` | Unit tests and whole-flight tests. Run with `ctest --test-dir build -C Release`. |
 
-The physics is six degrees of freedom in double precision, stepped 50 times a second with RK4, over a round rotating Earth with a layered atmosphere and entry heating. The vehicle is a list of modules (tanks, engines, flaps, parachutes and so on), each with its own mass and health. Damage changes the modules, and the flight changes because the forces do.
+The physics is six degrees of freedom in double precision, stepped 50 times a second with RK4, over a round rotating Earth with a layered atmosphere and entry heating. The vehicle is a list of modules (tanks, engines, flaps, parachutes and so on), each with its own mass and health. Damage changes the modules, and the flight changes because the forces do. Oxygen and methane sit in separate pressurised tanks, leaks follow the size of the hole, fire takes engines one at a time, stages can run into each other, and the crew's limits are NASA's. `tests/test_physics.cpp` checks these against real flights.
 
 The viewer only reads the simulation, so the graphics can be replaced or improved without touching the physics.
 
 ### Where the AI will go
 
-`Sim::observe()` returns the state as 48 numbers, and there are two ways to fly: a simple `Command` (this much thrust, point there), or `Controls`, which will set every engine, flap, jet and parachute on its own. A mixer turns the first into the second. The built-in autopilot uses only `Command`, so a trained policy can take its place. Python bindings and training come later.
+`Sim::observe()` returns the state as 48 numbers, and there are two ways to fly: a simple `Command` (this much thrust, point there), or `Controls`, which sets every engine, flap, thruster, pod valve and parachute on its own (24 engines, 4 flaps, 24 thrusters, 5 parachutes). A mixer turns the first into the second and shares the work between the parts that still work. Set `sim.useMixer = false` to drive the parts yourself; `Sim::gauges()` says what each one is really doing. Parts take real time to answer: 2 s to start a main engine, 30 degrees a second for a flap. The built-in autopilot uses only `Command`, plus the switches for the fire bottles, so a trained policy can take its place. Python bindings and training come later.
 
 ## Notes
 

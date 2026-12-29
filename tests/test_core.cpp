@@ -36,6 +36,7 @@ TEST_CASE("ground frame round trip and coastline") {
 
 TEST_CASE("an unpowered orbit keeps its energy and momentum") {
     Sim sim(*findScenario("tumble"), 3);
+    sim.useMixer = false;  // even the steering jets push a little
     const Body* b = sim.stack();
     const auto energy = [&] { return dot(b->vel, b->vel) / 2 - planet::kMu / length(b->pos); };
     const double e0 = energy(), h0 = length(cross(b->pos, b->vel));
