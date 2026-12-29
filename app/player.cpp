@@ -171,8 +171,9 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
     // Steps and escape
     Guide g;
     const Step s = next(sim, crew, g);
+    bool done = false;                         // the rocket reacts on the next step
     if (stick.step && s != Step::None) {
-        if (g.ready || t - askedStep_ < kAskAgain * std::max(1.0, stick.pace)) { askedStep_ = -100; act(sim, crew, s); }
+        if (g.ready || t - askedStep_ < kAskAgain * std::max(1.0, stick.pace)) { askedStep_ = -100; act(sim, crew, s); done = true; }
         else askedStep_ = t;
     }
     if (stick.escape && b && b->active() && b->has(ModuleKind::Capsule) && !sim.capsule()) {
@@ -186,6 +187,7 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
     g = {};
     next(sim, crew, g);
     explain(sim, crew, g);
+    if (done) g.ready = false;
     if (t - askedStep_ < kAskAgain) g.warning = "It is early for that. Press Enter again to do it anyway.";
     if (t - askedEscape_ < kAskAgain) g.warning = "Really leave the ship? Press Backspace again.";
     guide_ = g;
@@ -227,7 +229,7 @@ Player::Step Player::next(const Sim& sim, const Autopilot& crew, Guide& g) const
     if (b->has(ModuleKind::Booster)) {
         if (e.active && e.fire && !m.purged) return offer(Step::Bottle, "Use the fire bottle", true);
         const bool dry = std::min(sim.gauges().boosterTanks[0].level, sim.gauges().boosterTanks[1].level) < 0.004;
-        if (e.active) return offer(Step::Split, "Split the ship from the booster", e.thinAir || dry);
+        if (e.active) return offer(Step::Split, "Split the ship off", e.thinAir || dry);
         return offer(Step::Split, "Drop the empty booster", dry || a.separateStage);
     }
     if (sim.gauges().shipBayTemp > 450 && !m.purged) return offer(Step::Bottle, "Use the fire bottle", true);

@@ -188,7 +188,7 @@ void Menu::drawMissions(Hud& hud, float alpha) const {
         }
     }
     drawFliers(hud, alpha);
-    hud.text(root_ == Page::None ? "Enter to launch, Esc to go back to the flight" : "Enter to launch, Esc to go back", left, h - 82 * u, 24, Fade(kDim, 0.85f * alpha));
+    hud.text(root_ == Page::None ? "Enter to launch, Esc to go back to the flight" : "Enter to launch, down to pick who flies, Esc to go back", left, h - 82 * u, 24, Fade(kDim, 0.85f * alpha));
 }
 
 void Menu::drawFliers(Hud& hud, float alpha) const {

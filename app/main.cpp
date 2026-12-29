@@ -78,7 +78,7 @@ void usage() {
 
 // "2:down,3.5:enter" into times and key codes
 std::vector<std::pair<double, int>> parsePresses(const std::string& list) {
-    static const std::pair<const char*, int> names[] = {{"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"enter", KEY_ENTER}, {"esc", KEY_ESCAPE}, {"space", KEY_SPACE}, {"back", KEY_BACKSPACE}};
+    static const std::pair<const char*, int> names[] = {{"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"enter", KEY_ENTER}, {"esc", KEY_ESCAPE}, {"space", KEY_SPACE}, {"back", KEY_BACKSPACE}, {"f1", KEY_F1}};
     std::vector<std::pair<double, int>> out;
     for (size_t i = 0; i < list.size();) {
         const size_t end = std::min(list.find(',', i), list.size());

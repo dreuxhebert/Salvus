@@ -150,7 +150,7 @@ void Hud::emergency(const Sim& sim, const Emergency& e, float x, float y) {
 
     at += 10 * u;
     const bool yours = flier == Flier::You;
-    text(yours ? "WAYS OUT, YOUR CALL (WHITE: WHAT THE CREW WOULD DO)" : e.choice == Plan::Judge ? "WAYS OUT, PILOT DECIDING" : "WAYS OUT", x + 24 * u, at, 22, dim, true);
+    text(yours ? "YOUR CALL. IN WHITE: WHAT THE CREW WOULD DO" : e.choice == Plan::Judge ? "WAYS OUT, PILOT DECIDING" : "WAYS OUT", x + 24 * u, at, 22, dim, true);
     at += 32 * u;
     static const struct { Plan plan; const char* about; const char* key; } ways[] = {
         {Plan::Escape, "Crew lives, ship is lost", "Backspace"},
