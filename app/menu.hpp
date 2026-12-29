@@ -3,11 +3,12 @@
 #pragma once
 #include <functional>
 #include "hud.hpp"
+#include "player.hpp"
 
 namespace salvus {
 
 struct Choice {
-    enum What { Nothing, Mission, Resume, Restart, Home, Quit } what = Nothing;
+    enum What { Nothing, Mission, Resume, Restart, Home, Quit, Swap } what = Nothing;
     int mission = 0;          // index into scenarios()
 };
 
@@ -32,16 +33,22 @@ public:
     Choice update(const Input& in, const Hud& hud);
     void draw(Hud& hud, float alpha) const;
 
+    Flier flier = Flier::Crew;        // who flies the next mission
+    bool handsOn = false;             // the person is flying right now
+
 private:
-    void go(Page p) { page_ = p; if (p != Page::Missions) selected_ = 0; }
+    void go(Page p) { page_ = p; onFliers_ = false; if (p != Page::Missions) selected_ = 0; }
     int count() const;
     Rectangle area(int i, const Hud& hud) const;   // where entry i is on the screen
+    Rectangle flierArea(int i, const Hud& hud) const;
     Choice choose();
+    void drawFliers(Hud& hud, float alpha) const;
     void drawList(Hud& hud, float alpha) const;
     void drawMissions(Hud& hud, float alpha) const;
 
     Page root_ = Page::None, page_ = Page::None;
     int selected_ = 0, mission_ = 0;
+    bool onFliers_ = false;           // the arrow keys are on the row that says who flies
     Texture2D logo_{};
 };
 

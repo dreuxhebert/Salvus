@@ -50,6 +50,12 @@ public:
 
     void reset() { const Plan keep = plan; *this = Autopilot{}; plan = keep; }
     void update(Sim& sim);  // call once per Sim::step, before it
+    // The same, while a person flies: works out what it would do now, whatever they did so far.
+    // Leaves the sim's commands as they are. update() can take over again at any moment.
+    void advise(Sim& sim);
+    const Command& advice(Seat seat) const { return advice_[seat]; }
+    bool wouldEscape() const { return wouldEscape_; }     // it would have the crew leave the ship
+    void record(const Sim& sim, const std::string& text) { decisions_.push_back({sim.time(), text}); }  // what the person did
 
     Phase phase() const { return phase_; }
     CapsulePhase capsulePhase() const { return capsulePhase_; }
@@ -71,7 +77,9 @@ private:
     void abandon(const Sim& sim, const Body& b, Command& c, const std::string& why);
     void land(const Sim& sim, const Body& b, Command& c);
     void glide(const Sim& sim, const Body& b, Command& c);
+    void aimEntry(const Body& b, double t);
     void decide(const Sim& sim, const std::string& text);
+    void catchUp(const Sim& sim);              // make the phase fit what the rocket is really doing
     void enter(const Sim& sim, Phase p) { phase_ = p; phaseStart_ = nextPredict_ = sim.time(); }
 
     Phase phase_ = Phase::Countdown;
@@ -87,9 +95,14 @@ private:
     Vec3 approach_;                 // which way the nose points for the flip, chosen on the way down
     Vec3 escapeDir_{0, 1, 0};
     double steer_ = 0;                 // nose tilt during the glide, rad
+    double entryLift_ = 0.28;          // upward lift, as a share of drag, that should reach the base from orbit
+    bool fromOrbit_ = false;           // coming down from orbit, so fast that lift does the steering
     bool abandoned_ = false;           // capsule told to leave
     bool urgent_ = false;              // come down now, never mind where
     double holdPitch_ = 0;
+
+    Command advice_[2];
+    bool wouldEscape_ = false;
 
     std::vector<Decision> decisions_;
     Emergency emergency_;

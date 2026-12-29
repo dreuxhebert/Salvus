@@ -98,6 +98,27 @@ TEST_CASE("the booster shuts down where real ones do") {  // Falcon 9: about 80 
     CHECK(flown < 180);
 }
 
+TEST_CASE("coming home from orbit is as gentle as a winged ship") {  // Space Shuttle: up to about 3 g, a falling capsule: 8 or more
+    Sim sim(*findScenario("nominal"), 1);
+    Autopilot pilot;
+    double up = 0, down = 0, heat = 0;
+    while (!sim.outcome().finished && sim.time() < 13000) {
+        pilot.update(sim);
+        sim.step();
+        if (!sim.stack()) break;
+        const double g = sim.stack()->gLoad;
+        if (pilot.phase() == Phase::Ascent || pilot.phase() == Phase::ShipBurn) up = std::max(up, g);
+        if (pilot.phase() == Phase::Entry) { down = std::max(down, g); heat = std::max(heat, sim.stack()->heatFlux); }
+    }
+    CHECK(up > 3);
+    CHECK(up < 4.5);      // Falcon 9: about 4
+    CHECK(down > 1.2);
+    CHECK(down < 3.2);
+    CHECK(heat > 1e5);    // W/m^2, a few tens of W/cm^2
+    CHECK(heat < 1e6);
+    CHECK(sim.outcome().ship == ShipFate::Recovered);
+}
+
 TEST_CASE("one engine lost at 79 seconds still reaches orbit") {  // Falcon 9, October 2012
     Scenario s;
     s.hazards = {{HazardType::EngineFailure, 79, 0.11, ModuleKind::Booster, 0, 0}};

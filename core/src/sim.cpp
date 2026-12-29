@@ -529,13 +529,21 @@ Orbit orbitOf(const Vec3& r, const Vec3& v) {
     return {p / (1 + e) - planet::kRadius, e < 0.999 ? p / (1 - e) - planet::kRadius : 1e12};
 }
 
-Impact predictImpact(Vec3 r, Vec3 v, double t, double mass, double dragArea) {
+Impact predictImpact(Vec3 r, Vec3 v, double t, double mass, double dragArea, double lift) {
+    // Leaning into the wind for lift shows it less of the hull.
+    const double lean = std::pow(1 + lift * lift, -1.5);
     auto accel = [&](const Vec3& p, const Vec3& u) {
         Vec3 a = planet::gravity(p);
         const double alt = planet::altitude(p);
         if (alt < 150000) {
             const Vec3 wind = u - planet::airVelocity(p);
-            a -= wind * (0.5 * planet::atmosphere(alt).density * dragArea / mass * length(wind));
+            const double speed = length(wind);
+            double drag = 0.5 * planet::atmosphere(alt).density * dragArea / mass * speed;
+            if (lift > 0 && speed > kFastEntry) {
+                drag *= lean;
+                a += normalize(reject(p, wind / speed), Vec3{}) * (drag * speed * lift);
+            }
+            a -= wind * drag;
         }
         return a;
     };
