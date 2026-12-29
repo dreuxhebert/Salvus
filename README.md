@@ -19,7 +19,7 @@ cmake --build build --config Release --parallel
 
 Then run `build/bin/salvus` (`build\bin\salvus.exe` on Windows). The first build downloads raylib, so it takes a few minutes. Linux also needs `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
 
-It opens in borderless full screen. If it runs slowly, lower the render resolution with `salvus --scale 0.6`.
+It opens in borderless full screen. It lowers its own sharpness if your computer can't keep up. Press G to pick a graphics quality, or start with `salvus --quality low`.
 
 ## Controls
 
@@ -32,7 +32,12 @@ It opens in borderless full screen. If it runs slowly, lower the render resoluti
 | , and . | Slow down, speed up time |
 | T | Skip the quiet parts automatically |
 | 1 to 6 | Camera: auto, tracking, chase, onboard, pad, wide |
-| Mouse drag, wheel | Move the chase camera |
+| 7 8 9 0 | Camera: lagoon, engines, tower, fly-by |
+| V | Free camera: WASD to move, Q and E for down and up, Shift for fast, Ctrl for slow, drag to look |
+| Mouse drag, wheel | Move the chase camera, zoom |
+| L | Time of day: morning, day, sunset, twilight |
+| G | Graphics quality: low, medium, high, ultra |
+| C | Widescreen cinema bars |
 | Tab | Switch between ship and capsule |
 | X | Throw a meteoroid at it |
 | Z | Break something at random |
@@ -46,14 +51,26 @@ It opens in borderless full screen. If it runs slowly, lower the render resoluti
 
 For a live capture, press H to hide the text and record the screen with OBS or similar.
 
-For a perfectly smooth clip on any machine, let Salvus render every frame to disk and join them with ffmpeg:
+For a perfectly smooth clip on any machine, let Salvus render every frame to disk and join them with ffmpeg. The size can be larger than your monitor, so 4K works too:
 
 ```
 salvus meteor-ascent --from 62 --seconds 7 --size 1920 1080 --fps 60 --record frames
 ffmpeg -framerate 60 -i frames/frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p clip.mp4
 ```
 
-![A meteoroid hits the booster](docs/hit.jpg)
+Add any of these to change the look:
+
+| Option | What it does |
+| --- | --- |
+| `--time sunset` | Light: `morning`, `day`, `sunset` or `twilight` |
+| `--camera engines` | One shot for the whole clip. `auto` cuts between shots by itself |
+| `--quality ultra` | Sharpest shadows, clouds and edges |
+| `--blur 8` | Real motion blur: 8 pictures averaged into every frame |
+| `--cinema` | Widescreen bars and no text |
+
+`salvus --help` lists the rest.
+
+![The booster explodes](docs/explosion.jpg)
 
 ## Simulation without graphics
 

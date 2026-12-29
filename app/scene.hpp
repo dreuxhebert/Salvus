@@ -8,6 +8,9 @@
 
 namespace salvus {
 
+enum class Daylight { Morning, Noon, Sunset, Twilight, Count };
+const char* name(Daylight d);
+
 struct Pose { Vec3 pos; Quat rot; };   // ground frame
 
 class Scene {
@@ -18,7 +21,8 @@ public:
     // `blend` 0..1 slides between the last two sim steps, so motion is smooth at any frame rate.
     void build(const Sim& sim, double blend, const View& view, Frame& frame);
     static Pose poseOf(const Sim& sim, const Body& b, double blend);
-    static Vec3 sunDirection(double time);          // ground frame
+    static Vec3 sunDirection(double time, Daylight d);   // ground frame
+    Daylight daylight = Daylight::Morning;
     double shake() const { return shake_; }
 
 private:

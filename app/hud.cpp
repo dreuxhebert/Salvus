@@ -96,7 +96,7 @@ void Hud::vehicle(const Body& b, float x, float y, float h) {
 }
 
 void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director, double warp, bool paused, double) {
-    const float w = float(GetScreenWidth()), h = float(GetScreenHeight());
+    const float w = float(width), h = float(height);
     u_ = h / 1080.0f;
     const float u = u_, pad = 48 * u;
     const double t = sim.time();
@@ -202,7 +202,7 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
 }
 
 void Hud::drawMenu(const std::vector<Scenario>& list, int selected) {
-    const float w = float(GetScreenWidth()), h = float(GetScreenHeight());
+    const float w = float(width), h = float(height);
     u_ = h / 1080.0f;
     const float u = u_;
     DrawRectangle(0, 0, int(w), int(h), Color{4, 8, 14, 150});
@@ -223,17 +223,24 @@ void Hud::drawMenu(const std::vector<Scenario>& list, int selected) {
     text("Up and Down to choose, Enter to fly, Esc to close", x, y + 18 * u, 22, kDim);
 }
 
+void Hud::note(const std::string& s) {
+    u_ = float(height) / 1080.0f;
+    text(s, float(width) / 2, float(height) * 0.80f, 30, kText, true, 0.5f);
+}
+
 void Hud::drawHelp() {
-    const float w = float(GetScreenWidth()), h = float(GetScreenHeight());
+    const float w = float(width), h = float(height);
     u_ = h / 1080.0f;
     const float u = u_;
     const char* rows[][2] = {
         {"M", "Choose a mission"}, {"N", "Random disaster"}, {"R", "Restart this flight"}, {"Space", "Pause"},
         {", and .", "Slow down, speed up time"}, {"T", "Skip the quiet parts automatically"},
-        {"1 to 6", "Camera: auto, tracking, chase, onboard, pad, wide"}, {"Mouse drag, wheel", "Move the chase camera"},
+        {"1 to 6", "Camera: auto, tracking, chase, onboard, pad, wide"}, {"7 8 9 0", "Camera: lagoon, engines, tower, fly-by"},
+        {"V", "Free camera: W A S D, Q E, Shift, drag to look"}, {"Mouse drag, wheel", "Move the chase camera, zoom"},
+        {"L", "Time of day"}, {"G", "Graphics quality"}, {"C", "Cinema bars"},
         {"Tab", "Switch between ship and capsule"}, {"X", "Throw a meteoroid at it"}, {"Z", "Break something at random"},
         {"H", "Hide all text, for recording"}, {"P", "Save a screenshot"}, {"F11", "Borderless full screen or window"}, {"Esc", "Quit"}};
-    const float pw = 760 * u, ph = 76 * u + float(std::size(rows)) * 40 * u, x = w / 2 - pw / 2;
+    const float pw = 760 * u, ph = 76 * u + float(std::size(rows)) * 38 * u, x = w / 2 - pw / 2;
     float y = h / 2 - ph / 2;
     DrawRectangleRounded({x, y, pw, ph}, 0.04f, 8, Color{8, 12, 18, 225});
     text("Controls", x + 36 * u, y + 20 * u, 34, kText, true);
@@ -241,7 +248,7 @@ void Hud::drawHelp() {
     for (auto& r : rows) {
         text(r[0], x + 36 * u, y, 26, kAccent, true);
         text(r[1], x + 270 * u, y, 26, kText);
-        y += 40 * u;
+        y += 38 * u;
     }
 }
 

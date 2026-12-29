@@ -12,7 +12,11 @@ struct Particle {
     float size0 = 1, size1 = 2;
     float alpha = 1, heat = 0, seed = 0;
     float drag = 0.5f, rise = 0;
-    float shade = 0.9f;
+    float shade = 0.9f, clean = 1;   // brightness; 1 = white, 0 = brown
+    float cool = 0;            // seconds for the glow to die; 0 = a bit under half its life
+    float swirl = 0;           // how much the air stirs it, m/s^2
+    bool spark = false;        // a hot streak that falls, instead of a puff
+    Vec3 carry;                // spark only: streaks are drawn relative to this velocity
 };
 struct Wreck {
     Vec3 pos, vel, axis;
@@ -26,12 +30,14 @@ public:
     void update(double dt);
     void follow(const Sim& sim, double dt);     // smoke from engines, fires, leaks and entry
     void burst(const Event& e);                 // explosions, hits, splashes
-    void collect(Frame& frame, const Mesh* panel, const Mesh* rock) const;
+    // `lag`: seconds to step back, since vehicles are drawn between two sim steps
+    void collect(Frame& frame, double lag, const Mesh* panel, const Mesh* rock) const;
 
 private:
-    void add(const Particle& p) { if (list_.size() < 9000) list_.push_back(p); }
+    void add(const Particle& p) { if (list_.size() < 14000) list_.push_back(p); }
     float random(double a, double b) { return float(rng_.range(a, b)); }
     Rng rng_{99};
+    double clock_ = 0;
     std::vector<Particle> list_;
     std::vector<Wreck> wrecks_;
 };

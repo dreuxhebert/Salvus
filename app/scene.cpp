@@ -9,10 +9,24 @@ void Scene::reset() {
     flash_ = shake_ = legs_ = arm_ = blastPower_ = 0;
 }
 
-Vec3 Scene::sunDirection(double time) {
+const char* name(Daylight d) {
+    switch (d) {
+        case Daylight::Morning: return "Morning";
+        case Daylight::Noon: return "Day";
+        case Daylight::Sunset: return "Sunset";
+        case Daylight::Twilight: return "Twilight";
+        case Daylight::Count: break;
+    }
+    return "";
+}
+
+Vec3 Scene::sunDirection(double time, Daylight d) {
     // Fixed among the stars, so it moves across the sky as the planet turns.
-    static const Vec3 fixed = normalize(Vec3{0.62, 0.42, 0.62});
-    return planet::groundRotation(time).unrotate(fixed);
+    struct Place { double height, bearing; };     // degrees; bearing from east towards south
+    static const Place places[] = {{13, 12}, {46, 40}, {5, 168}, {-4.2, 14}};
+    const Place p = places[int(d)];
+    const double h = p.height * kDeg, b = p.bearing * kDeg;
+    return planet::groundRotation(time).unrotate({std::cos(h) * std::cos(b), std::sin(h), std::cos(h) * std::sin(b)});
 }
 
 Pose Scene::poseOf(const Sim& sim, const Body& b, double blend) {
@@ -53,8 +67,8 @@ void Scene::afterStep(const Sim& sim, double dt) {
         }
     }
     blastPower_ *= std::exp(-dt * 1.7);
-    particles_.follow(sim, dt);
     particles_.update(dt);
+    particles_.follow(sim, dt);
     const Body* s = sim.stack();
     const bool down = s && s->modules[size_t(s->find(ModuleKind::Ship))].legsDeployed;
     legs_ = clamp(legs_ + (down ? dt / 1.6 : -dt), 0, 1);
@@ -71,18 +85,6 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
 
     double base = 0;
     const double glow = b.heatFlux > 40000 && b.active() ? clamp((b.heatFlux - 40000) / 380000, 0, 1) : 0;
-    if (glow > 0.01) {
-        DrawItem shock;
-        shock.mesh = &models_.ball;
-        shock.rot = pose.rot;
-        const double len = b.totalLength(), r = b.modules[0].radius;
-        shock.pos = at({0, len * 0.5, 0}) + f.wind * (r * 0.30);
-        shock.scale = {r * 1.45 + 0.4, len * 0.56 + 0.8, r * 1.45 + 0.4};
-        shock.plasma = std::pow(glow, 1.2) * 1.4;
-        shock.shock = true;
-        shock.castsShadow = false;
-        f.items.push_back(shock);
-    }
     bool mainsOpen = false;
     for (const Module& m : b.modules) for (const Parachute& p : m.chutes) mainsOpen = mainsOpen || (p.main && p.working && p.inflation > 0.15);
     for (size_t i = 0; i < b.modules.size(); ++i) {
@@ -94,6 +96,7 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
         d.mesh = m.kind == ModuleKind::Booster ? &models_.booster : m.kind == ModuleKind::Ship ? &models_.ship : &models_.capsule;
         d.heat = m.skinTemp;
         d.soot = m.propCapacity > 0 && m.kind != ModuleKind::Capsule ? 0.75 * (1 - m.prop / m.propCapacity) : 0;
+        d.frost = m.propCapacity > 0 ? smoothstep(0.02, 0.25, m.prop / m.propCapacity) * (1 - smoothstep(60, 300, sim.time())) : 0;
         d.plasma = std::pow(glow, 1.3) * 1.5;
         if (auto s = scars_.find({int(m.kind), 0}); s != scars_.end()) d.scars = s->second;
         f.items.push_back(d);
@@ -195,7 +198,7 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
 void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
     f.view = view;
     f.time = sim.time() - Sim::kStep * (1 - blend);
-    f.sun = sunDirection(f.time);
+    f.sun = sunDirection(f.time, daylight);
     const Vec3 up = normalize(view.pos + Vec3{0, planet::kRadius, 0});
     const double camAlt = length(view.pos + Vec3{0, planet::kRadius, 0}) - planet::kRadius;
 
@@ -208,12 +211,19 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
     for (const Body& b : sim.bodies()) addBody(sim, b, blend, f);
 
     // The base, unless it is far over the horizon
+    f.nearBase = length(view.pos) < 9000;
     if (length(view.pos) < 400000 && camAlt < 200000) {
         const double dusk = 1 - smoothstep(0.02, 0.35, dot(f.sun, up));
         DrawItem g;
         g.mesh = &models_.ground;
         g.lamp = 0.25 + 1.2 * dusk;
+        g.fixed = true;
+        g.frost = 0.8;
+        f.flood = 1 - smoothstep(-0.02, 0.10, f.sun.y);
         f.items.push_back(g);
+        g.mesh = &models_.plants;
+        f.items.push_back(g);
+        g.fixed = false;
         g.mesh = &models_.arm;
         g.pos = {-12.6, 6.0 + 44 + 22 + 1.6, 0};
         g.rot = axisAngle({0, 1, 0}, -smoothstep(0, 1, arm_) * 115 * kDeg);
@@ -261,7 +271,7 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
         shake_ = clamp(brightest / 3.6 * 90 / (d + 60), 0, 1) * std::min(1.0, planet::atmosphere(camAlt).density + 0.08);
     }
     shake_ = std::min(1.5, shake_ + blastPower_ * clamp(600 / (length(blastPos_ - view.pos) + 100), 0, 1.5));
-    particles_.collect(f, &models_.panel, &models_.rock);
+    particles_.collect(f, Sim::kStep * (1 - blend), &models_.panel, &models_.rock);
 }
 
 }  // namespace salvus

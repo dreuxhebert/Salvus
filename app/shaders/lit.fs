@@ -13,10 +13,9 @@ uniform float uHeat;         // skin temperature, K
 uniform float uThrottle;     // engine glow
 uniform vec3 uWind;
 uniform float uPlasma;       // > 0 when drawing the re-entry glow
-uniform vec3 uFire;
-uniform vec3 uFirePos;
 uniform float uLamp;
-uniform float uShock;
+uniform sampler2D uDepth;     // solid scene, for the glow pass
+uniform float uFrost;         // ice on the cold tanks, 0..1
 out vec4 outColor;
 
 vec3 blackbody(float t) {    // rough glow colour, zero below about 750 K
@@ -32,14 +31,12 @@ float hexTiles(vec2 p, out vec2 id) {
     id = a ? c.xy : c.zw + 7.5;
     return 0.5 - max(dot(q, s * 0.5), q.x);
 }
-vec3 environment(vec3 r, vec3 up, float h, float rough, vec3 sun, vec3 amb) {
-    float y = dot(r, up);
-    float inAir = exp(-max(h, 0.0) / 14000.0);
-    vec3 sky = mix(amb * 2.2 + sun * 0.18 * inAir, amb * 1.1, pow(max(y, 0.0), 0.5));
-    float day = max(dot(up, uSun), 0.0);
-    vec3 ground = mix(vec3(0.20, 0.19, 0.15), vec3(0.10, 0.17, 0.26), smoothstep(2000.0, 40000.0, h)) * (sun * day * 2.2 + amb);
-    float w = mix(0.03, 0.6, rough);
-    return mix(ground, sky, smoothstep(-w, w, y));
+// Bend the normal by a height field sampled around the point.
+vec3 bump(vec3 n, vec3 p, float size, float amount) {
+    float e = 0.25 * size;
+    float h0 = noise3(p / size);
+    vec3 g = vec3(noise3((p + vec3(e, 0, 0)) / size), noise3((p + vec3(0, e, 0)) / size), noise3((p + vec3(0, 0, e)) / size)) - h0;
+    return normalize(n - (g - n * dot(g, n)) * amount / 0.25);
 }
 
 void main() {
@@ -50,43 +47,52 @@ void main() {
     if (dot(n, v) < 0.0) n = -n;     // seen from inside (engine bells, canopies)
 
     if (uPlasma > 0.0) {
+        if (texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < gl_FragDepth) discard;
         float facing = dot(n, uWind);
         float rim = pow(1.0 - abs(dot(n, v)), 2.0);
         float flick = noise3(vLocal * vec3(1.5, 0.7, 1.5) + uWind * uTime * -26.0);
         float front = smoothstep(-0.15, 0.95, facing);
-        if (uShock > 0.5) {      // the smooth shock layer standing off the hull
-            float soft = pow(abs(dot(n, v)), 0.8);
-            outColor = vec4(mix(vec3(1.0, 0.24, 0.10), vec3(1.0, 0.66, 0.50), front * front) * uPlasma * front * (0.35 + 0.65 * (1.0 - soft)) * smoothstep(0.0, 0.25, soft) * (0.7 + 0.5 * flick) * 0.9, 0.0);
-            return;
-        }
-        vec3 c = mix(vec3(1.0, 0.20, 0.06), vec3(1.0, 0.62, 0.42), front);
+        vec3 c = mix(vec3(1.0, 0.16, 0.04), vec3(1.0, 0.42, 0.18), front * front);
         c = mix(c, vec3(0.75, 0.45, 1.0), 0.25 * (1.0 - front));
-        outColor = vec4(c * uPlasma * (front * 1.3 + rim * front * 0.8 + 0.03) * (0.55 + 0.7 * flick), 0.0);
+        outColor = vec4(c * uPlasma * (front * front * 0.34 + rim * front * 0.7 + 0.01) * (0.55 + 0.7 * flick), 0.0);
         return;
     }
 
     int mat = int(vColor.a * 255.0 + 0.5);
+    float pixel = max(fwidth(vLocal.x), max(fwidth(vLocal.y), fwidth(vLocal.z)));   // metres per pixel
+    float wet = 0.0, coat = 0.0, leaf = 0.0;
     vec3 albedo = pow(vColor.rgb, vec3(2.2));
     float metal = vMat.x, rough = vMat.y;
     vec3 emit = vec3(0.0);
     float fine = smoothstep(0.03, 0.004, fwidth(vUv.y));   // drop tiny lines when far away
 
     if (mat == 6) mat = vNormalLocal.z > 0.12 ? 2 : 1;       // ship: tiles on the belly only
-    if (mat == 1 || mat == 8) {
+    if (mat == 1 || mat == 8 || mat == 12) {
+        coat = 1.0;
         if (mat == 8) {
             vec4 d = texture(uDecal, vec2(vUv.x, vUv.y));
             albedo = mix(albedo, vec3(0.012, 0.014, 0.02), d.a);
         } else {
-            // Welded rings, vertical seams and slightly mismatched panels
+            // Welded rings, vertical seams, rivets and slightly mismatched panels
             vec2 cell = vec2(vUv.x / 3.14, vUv.y / 1.85);
             vec2 f = abs(fract(cell) - 0.5);
             float line = max(smoothstep(0.492, 0.498, f.y), smoothstep(0.494, 0.499, f.x));
             float tone = hash3(ivec3(floor(cell), 3));
-            albedo *= 0.94 + 0.09 * tone;
-            albedo *= 1.0 - 0.45 * line * fine;
+            albedo *= 0.95 + 0.07 * tone;
+            albedo *= 1.0 - 0.5 * line * fine;
+            vec2 rv = abs(fract(vec2(vUv.x / 0.157, cell.y)) - vec2(0.5, 0.5));
+            float rivet = smoothstep(0.30, 0.18, length(vec2(rv.x, (0.472 - rv.y) * 11.8))) * smoothstep(0.012, 0.004, pixel);
+            albedo *= 1.0 - 0.22 * rivet;
             rough = clamp(rough + (tone - 0.5) * 0.10, 0.05, 1.0);
-            float streak = noise2(vec2(vUv.x * 2.5, vUv.y * 0.12));
-            albedo *= 0.93 + 0.10 * streak;
+            float streak = noise2(vec2(vUv.x * 2.5, vUv.y * 0.10)) * 0.6 + noise2(vec2(vUv.x * 9.0, vUv.y * 0.25)) * 0.4;
+            albedo *= 0.88 + 0.17 * streak;
+            n = normalize(n + 0.012 * (noise2(vUv * 0.9) - 0.5) * vec3(0.0, 1.0, 0.0));   // faint oil-canning
+        }
+        if (mat == 12 && uFrost > 0.0) {   // rime on the cold tank, thicker in patches and thin at the ends
+            float k = noise3(vLocal * vec3(0.9, 0.35, 0.9)) * 0.6 + noise3(vLocal * vec3(4.0, 1.4, 4.0)) * 0.4;
+            float ice = smoothstep(0.36, 0.62, k + 0.10) * uFrost;
+            albedo = mix(albedo, vec3(0.80, 0.85, 0.90) * (0.86 + 0.2 * noise3(vLocal * 11.0)), ice * 0.8);
+            rough = mix(rough, 0.95, ice); coat *= 1.0 - ice;
         }
     } else if (mat == 2) {
         vec2 id;
@@ -96,14 +102,45 @@ void main() {
         albedo = mix(albedo, vec3(0.055), smoothstep(0.035, 0.0, e) * fine * 1.4);
         rough = 0.55 + 0.2 * tone; metal = 0.0;
     } else if (mat == 3) {
-        emit += vec3(1.0, 0.28, 0.06) * uThrottle * smoothstep(0.75, 0.0, vUv.y) * 1.6;
+        float rib = abs(fract(atan(vLocal.z, vLocal.x) * 14.0) - 0.5) * 2.0;     // cooling channels
+        albedo *= mix(1.0, 0.72 + 0.5 * rib, smoothstep(0.02, 0.005, pixel));
+        albedo = mix(albedo, albedo * vec3(0.75, 0.62, 0.95), smoothstep(0.25, 0.75, noise3(vec3(vLocal.y * 3.0, 0.0, 2.0))) * 0.6);   // heat tint
+        emit += vec3(1.0, 0.26, 0.05) * uThrottle * smoothstep(0.9, 0.0, vUv.y) * 2.6;
     } else if (mat == 4) {
         emit += vec3(1.0, 0.72, 0.38) * 0.9;
     } else if (mat == 5) {
-        float k = noise3(vLocal * 0.7) * 0.6 + noise3(vLocal * 4.0) * 0.4;
-        albedo *= 0.72 + 0.5 * k;
+        float k = noise3(vLocal * 0.35) * 0.5 + noise3(vLocal * 1.7) * 0.3 + noise3(vLocal * 6.0) * 0.2;
+        albedo *= 0.55 + 0.85 * k;
+        float run = noise3(vLocal * vec3(1.6, 0.09, 1.6));                       // rain streaks
+        albedo *= 1.0 - 0.35 * smoothstep(0.55, 0.85, run) * (1.0 - abs(vNormalLocal.y));
+        if (pixel < 0.12) n = bump(n, vLocal, 0.5, 0.05);
     } else if (mat == 7) {
         emit += albedo * uLamp * 14.0;
+    } else if (mat == 9) {           // leaves and bushes: ragged edges, light through the leaves
+        float k = noise3(vLocal * 3.1) * 0.55 + noise3(vLocal * 9.0) * 0.45;
+        if (pixel < 0.5 && k < 0.30 + 0.35 * (1.0 - abs(dot(n, v)))) discard;
+        albedo *= 0.45 + 1.1 * k;
+        n = normalize(n + (vec3(noise3(vLocal * 5.0), noise3(vLocal * 5.0 + 40.0), noise3(vLocal * 5.0 + 80.0)) - 0.5) * 1.3);
+        leaf = 1.0;
+    } else if (mat == 10) {          // ribbed metal cladding
+        vec3 a = abs(vNormalLocal);
+        float across = a.x > a.z ? vLocal.z : vLocal.x;
+        float rib = fract(across / 0.9);
+        float seen = smoothstep(0.35, 0.08, pixel);
+        vec3 side = a.x > a.z ? vec3(0, 0, 1) : vec3(1, 0, 0);
+        if (a.y < 0.5) n = normalize(n + side * cos(rib * 6.2832) * 0.28 * seen);
+        vec2 sheet = vec2(across / 7.2, vLocal.y / 9.0);
+        albedo *= 0.88 + 0.16 * hash3(ivec3(floor(sheet), 11));
+        vec2 f = abs(fract(sheet) - 0.5);
+        albedo *= 1.0 - 0.35 * max(smoothstep(0.490, 0.498, f.x), smoothstep(0.492, 0.498, f.y)) * smoothstep(0.3, 0.05, pixel);
+        albedo *= 1.0 - 0.30 * smoothstep(0.5, 0.9, noise3(vLocal * vec3(0.8, 0.05, 0.8)));
+    } else if (mat == 11) {          // painted steelwork with some rust
+        float k = noise3(vLocal * 0.9) * 0.6 + noise3(vLocal * 5.0) * 0.4;
+        albedo = mix(albedo * (0.75 + 0.5 * k), vec3(0.13, 0.055, 0.025), smoothstep(0.62, 0.78, k) * 0.6);
+    } else if (mat == 13) {          // dark glazing
+        coat = 1.0;
+        vec2 cell = floor(vec2(vLocal.x + vLocal.z, vLocal.y) / vec2(2.4, 3.0));
+        emit += vec3(1.0, 0.70, 0.40) * step(0.55, hash3(ivec3(cell, 21))) * uLamp * 0.55;
     }
 
     // Soot creeping up from the engines, and the marks of whatever hit us
@@ -124,8 +161,9 @@ void main() {
     float h = altitudeOf(vPos);
     vec3 up = upAt(vPos);
     vec3 sun = sunlightAt(h, up), amb = skyAmbient(h, up);
-    float ndl = max(dot(n, uSun), 0.0);
-    float lit = ndl > 0.0 ? shadowAt(vPos + n * 0.12, 0.0004) : 0.0;
+    float ndl = max(leaf > 0.0 ? dot(n, uSun) * 0.55 + 0.45 : dot(n, uSun), 0.0);
+    float lit = ndl > 0.0 ? shadowAt(vPos + n * (0.06 + 0.0007 * dist), 0.0004) : 0.0;
+    if (h < 60.0) lit *= smokeShade(vPos);
     vec3 f0 = mix(vec3(0.04), albedo, metal);
     vec3 H = normalize(v + uSun);
     float a = max(rough * rough, 0.004), nh = max(dot(n, H), 0.0), nv = max(dot(n, v), 0.02);
@@ -140,17 +178,22 @@ void main() {
     float skyward = 0.5 + 0.5 * dot(n, up);
     vec3 bounce = mix(vec3(0.24, 0.21, 0.16), vec3(0.14, 0.24, 0.40), smoothstep(2000.0, 40000.0, h)) * (sun * max(dot(up, uSun), 0.0) * 1.7 + amb * 0.5);
     color += albedo * (1.0 - metal) * mix(bounce, amb * 1.15, skyward);
+    color *= mix(1.0, smoothstep(-0.5, 6.0, h) * 0.45 + 0.55, 1.0 - skyward);   // darker close to the ground
     vec3 Fr = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
-    color += environment(reflect(-v, n), up, h, rough, sun, amb) * Fr * mix(1.0, 0.55, rough);
-    vec3 L = uFirePos - vPos;
-    float d2 = dot(L, L);
-    color += (albedo * 0.8 + f0 * 0.4) * uFire * max(dot(n, normalize(L)) * 0.8 + 0.2, 0.0) / (d2 + 500.0);
+    vec3 r = reflect(-v, n);
+    color += surroundings(r, up, h, rough, sun, amb) * Fr * mix(1.0, 0.55, rough) * (1.0 - leaf * 0.9);
+    if (coat > 0.0) {                 // lacquer over the paint
+        float cf = 0.04 + 0.96 * pow(1.0 - nv, 5.0);
+        color += surroundings(r, up, h, 0.05, sun, amb) * cf * 0.55 * coat;
+        float d = nh * nh * (0.0016 - 1.0) + 1.0;
+        color += sun * lit * ndl * min(0.0016 / (PI * d * d) * 0.25, 40.0) * 0.06 * coat * 4.3;
+    }
+    color += (albedo * 0.8 + f0 * 0.4) * (fireLight(vPos, n, 0.25, 500.0) + floodLight(vPos, n));
     color += emit;
 
     vec3 T;
     vec3 air = airLight(dir, dist, 5, T);
     color = color * T + air;
-    float cloud = cloudBetween(dir, dist);
-    color = mix(color, air + sun * 1.6 + amb, cloud);
+    if (uCamH > 30000.0) color = mix(color, air + sun * 1.6 + amb, cloudBetween(dir, dist));
     outColor = vec4(max(color, vec3(0.0)), 1.0);
 }
