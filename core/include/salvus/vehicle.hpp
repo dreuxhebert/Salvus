@@ -18,11 +18,12 @@ struct Engine {
     double thrustSea = 0;      // N
     double ispVac = 0;         // s
     double minThrottle = 0.4;
-    double maxGimbal = 0;      // rad
+    double maxGimbal = 0;      // rad, 0 = fixed nozzle
     double health = 1;         // below 0.5 the engine cannot run
     bool gimbalJammed = false;
     double throttle = 0;       // what it is doing now, lags the command
     double throttleCmd = 0;
+    bool starting = false;     // spooling up from cold
     double gimbalX = 0, gimbalZ = 0;
 
     bool usable() const { return health >= 0.5; }
@@ -30,6 +31,30 @@ struct Engine {
         return usable() ? (thrustVac - (thrustVac - thrustSea) * pressure / 101325.0) * std::min(1.0, health * 1.25) : 0;
     }
     double massFlow() const { return throttle * thrustVac / (ispVac * 9.80665); }
+};
+
+// A plate hinged along the hull. It steers a belly-first fall by folding back out of the
+// wind. Nose first it lies along the flow and does very little.
+struct Flap {
+    static constexpr double kTravel = 40 * kDeg, kNeutral = 40 * kDeg, kRate = 30 * kDeg;
+    Vec3 hinge;                // module frame
+    double side = 1;           // +1 on the +X (left) side, -1 on the other
+    double reach = 0;          // hinge to centre of pressure, m
+    double area = 0;           // m^2
+    double deflection = 0;     // -1 folded back .. 1 spread out
+    double health = 1;         // share of the plate still there
+    bool jammed = false;
+
+    double fold() const { return kNeutral - kTravel * deflection; }  // away from the belly, rad
+};
+
+// A small thruster, on or off. Three share a pod and its fuel valve.
+struct Jet {
+    Vec3 pos, push;            // module frame; push is the way it shoves the vehicle
+    double thrust = 0;         // N
+    double health = 1;         // below 0.5 it will not fire
+    bool stuck = false;        // jammed open: fires until its pod is shut
+    bool firing = false;
 };
 
 struct Parachute {
@@ -68,15 +93,16 @@ struct Module {
     std::array<Tank, 2> tanks;               // oxygen, methane. The capsule keeps its ready-mixed propellant in the first
     std::vector<Engine> engines;
     std::vector<Parachute> chutes;
+    std::vector<Flap> flaps;                 // order as in Controls::flaps
+    std::vector<Jet> jets;                   // pods of three, order as in Controls
+    std::array<bool, 4> podClosed{};
 
     // Aerodynamic surfaces
-    double finArea = 0, finY = 0;            // passive area
-    double flapArea = 0, flapArm = 0;        // steerable area
-    double rcsTorque = 0;                    // N m per axis
-    double rcsProp = 0;                      // kg
+    double finArea = 0, finY = 0;            // fixed fins
+    double rcsProp = 0;                      // kg for the jets
 
     // Condition, 1 = perfect, 0 = gone
-    double hull = 1, shield = 1, fins = 1, rcs = 1, legs = 1, avionics = 1;
+    double hull = 1, shield = 1, fins = 1, legs = 1, avionics = 1;
     bool hasShield = false, hasLegs = false, legsDeployed = false;
     double skinTemp = 288;                   // K
     double fire = 0;                         // 0..1
@@ -87,10 +113,12 @@ struct Module {
     bool purged = false;                     // the one bottle of inert gas is spent
     double leak = 0;                         // kg/s of propellant going overboard, worked out from the holes
     Vec3 leakPoint, leakDir;                 // module frame
-    Vec3 stuckRcs;                           // torque from a jammed-open thruster, N m
     double cabinLeak = 0;                    // fraction of cabin air lost per second
     double cabinPressure = 1;
 
+    double flapHealth() const;               // 0..1 of the control surfaces, by area
+    double jetHealth() const;                // 0..1 of the jets that still answer
+    bool jetStuck() const;                   // some jet is pushing and will not stop
     double mass() const { return dryMass + prop + rcsProp; }
     double cg() const;
     void setTanks(double base, double oxygen, double methane, double gap);  // stacked oxygen first, filled up

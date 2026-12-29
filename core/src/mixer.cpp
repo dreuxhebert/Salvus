@@ -6,7 +6,68 @@
 namespace salvus {
 namespace {
 
-Vec3 controlTorque(const Body& b, const Command& cmd) {
+// Torque divided by inertia: every axis then counts for what it does.
+Vec3 perInertia(const Body& b, const Vec3& t) { return {t.x / b.inertiaSide, t.y / b.inertiaRoll, t.z / b.inertiaSide}; }
+
+// The flaps, seen from the centre of mass, and what a small move of each would do.
+struct FlapSet {
+    const Module* ship = nullptr;
+    double base = 0, rho = 0;
+    Vec3 v;                       // through the air, body frame
+    Vec3 gain[4];                 // rad/s^2 per unit of deflection
+    bool steering = false;        // belly to the wind, so they can steer
+
+    explicit FlapSet(const Body& b) {
+        const int i = b.find(ModuleKind::Ship);
+        if (i < 0) return;
+        ship = &b.modules[size_t(i)];
+        base = b.baseOf(i) - b.cg;
+        rho = planet::atmosphere(planet::altitude(b.pos)).density;
+        v = b.rot.unrotate(b.vel - planet::airVelocity(b.pos));
+        steering = b.dynamicPressure > 1 && std::hypot(v.x, v.z) > 0.5 * std::abs(v.y);
+        for (size_t k = 0; steering && k < ship->flaps.size(); ++k) {
+            const Flap& f = ship->flaps[k];
+            if (f.jammed || f.health <= 0) continue;
+            Vec3 force, up, down;
+            // Over a wide step: a plate square to the wind feels no difference from a small one.
+            const double hi = std::min(1.0, f.deflection + 0.4), lo = std::max(-1.0, f.deflection - 0.4);
+            addFlapLoad(f, hi, base, v, b.spin, rho, force, up);
+            addFlapLoad(f, lo, base, v, b.spin, rho, force, down);
+            gain[k] = perInertia(b, up - down) / (hi - lo);
+        }
+    }
+};
+
+// Hardest the vehicle can be turned right now about each body axis, rad/s^2.
+Vec3 authority(const Body& b, const FlapSet& flaps, double pressure) {
+    Vec3 t;
+    const Module& m = b.modules[0];
+    for (const Engine& e : m.engines) {
+        const double T = e.throttle * e.maxThrust(pressure);
+        if (e.maxGimbal > 0) {
+            const double side = e.gimbalJammed ? 0 : 0.5 * T * std::sin(e.maxGimbal) * std::abs(b.cg - e.pos.y);
+            t += {side, T * std::hypot(e.pos.x, e.pos.z) * 0.03, side};
+        } else {
+            t += {T * std::abs(e.pos.z) * 0.4, 0, T * std::abs(e.pos.x) * 0.4};
+        }
+    }
+    double base = -b.cg;
+    for (const Module& c : b.modules) {
+        const bool idle = c.kind == ModuleKind::Capsule && b.modules.size() > 1;
+        for (size_t i = 0; i < c.jets.size() && !idle; ++i) {
+            const Jet& j = c.jets[i];
+            if (j.health < 0.5 || c.podClosed[i / 3] || c.rcsProp <= 0) continue;
+            const Vec3 one = cross(j.pos + Vec3{0, base, 0}, j.push * j.thrust);
+            t += Vec3{std::abs(one.x), std::abs(one.y), std::abs(one.z)} * 0.5;
+        }
+        base += c.length;
+    }
+    Vec3 a = perInertia(b, t);
+    for (const Vec3& g : flaps.gain) a += Vec3{std::abs(g.x), std::abs(g.y), std::abs(g.z)} * 0.4;
+    return a;
+}
+
+Vec3 controlTorque(const Body& b, const Command& cmd, const Vec3& limit) {
     // Turn at a rate proportional to the pointing error (capped), and ask for whatever
     // torque gets the spin there.
     // With an engine out on one side the others push at an angle, so aim the push, not the nose.
@@ -19,11 +80,165 @@ Vec3 controlTorque(const Body& b, const Command& cmd) {
     const Vec3 v{e.x, e.y, e.z};
     const double s = length(v);
     const double angle = 2 * std::atan2(s, e.w);
-    Vec3 rate = s > 1e-9 ? v / s * std::min(angle * 0.9, cmd.maxRate) : Vec3{};
+    Vec3 rate;
+    if (s > 1e-9) {
+        // Never turn faster than the parts can stop again in the angle that is left.
+        const Vec3 axis = v / s;
+        const double brake = 1 / std::max({std::abs(axis.x) / std::max(limit.x, 1e-6), std::abs(axis.y) / std::max(limit.y, 1e-6),
+                                           std::abs(axis.z) / std::max(limit.z, 1e-6)});
+        rate = axis * std::min({angle * 0.9, cmd.maxRate, std::sqrt(brake * angle)});
+    }
     const double gain = 2.2;
     Vec3 t = (rate - b.spin) * gain;
     t = {t.x * b.inertiaSide, t.y * b.inertiaRoll, t.z * b.inertiaSide};
     return t;
+}
+
+// ---- Engines --------------------------------------------------------------------------
+
+// Which engines to burn. Starting one takes seconds, so whatever burns keeps burning while
+// it can meet the demand, and as many as possible share the work.
+std::vector<bool> chooseEngines(const Module& m, const Command& cmd, double demand, double pressure) {
+    const size_t n = m.engines.size();
+    std::vector<bool> chosen(n, false);
+    std::vector<size_t> usable;
+    double most = 0, least = 0, all = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const Engine& e = m.engines[i];
+        const bool allowed = e.group == EngineGroup::Main ? cmd.useMain : e.group == EngineGroup::Landing ? cmd.useLanding : cmd.useAbort;
+        if (!allowed || !e.usable()) continue;
+        usable.push_back(i);
+        const double T = e.maxThrust(pressure);
+        all += T;
+        if (e.throttleCmd <= 0) continue;
+        chosen[i] = true;
+        most += T;
+        least += T * e.minThrottle;
+    }
+    if (most > 0 && (demand <= most * 1.001 || most >= all) && demand >= least * 0.85) return chosen;
+
+    unsigned best = 0;
+    double bestCost = 1e30;
+    for (unsigned set = 1; set < (1u << usable.size()); ++set) {
+        double hi = 0, lo = 0, cost = 0;
+        Vec3 offset;
+        for (size_t k = 0; k < usable.size(); ++k) if (set >> k & 1) {
+            const Engine& e = m.engines[usable[k]];
+            const double T = e.maxThrust(pressure);
+            hi += T;
+            lo += T * e.minThrottle;
+            offset += Vec3{e.pos.x, 0, e.pos.z} * T;
+            cost -= e.throttleCmd > 0 ? 0.15 : 0.1;
+        }
+        cost += 20 * std::max(0.0, demand - hi) / all + 20 * std::max(0.0, lo - demand) / all + 3 * length(offset) / (hi * m.radius);
+        if (cost < bestCost) { bestCost = cost; best = set; }
+    }
+    std::fill(chosen.begin(), chosen.end(), false);
+    for (size_t k = 0; k < usable.size(); ++k) chosen[usable[k]] = best >> k & 1;
+    return chosen;
+}
+
+// Fixed nozzles steer by pushing unevenly. Finds throttles t = a + b x + c z that give the
+// wanted torque, and gives up total push rather than steering when an engine tops out.
+void throttleSteer(const Module& m, const Vec3& want, double pressure, std::vector<double>& throttle) {
+    double sum = 0, xx = 0, zz = 0, x0 = 0, z0 = 0, tx = 0, tz = 0;
+    for (size_t i = 0; i < m.engines.size(); ++i) {
+        if (throttle[i] <= 0) continue;
+        const Engine& e = m.engines[i];
+        const double T = e.maxThrust(pressure);
+        sum += T; x0 += T * e.pos.x; z0 += T * e.pos.z;
+        xx += T * e.pos.x * e.pos.x; zz += T * e.pos.z * e.pos.z;
+        tx -= throttle[i] * T * e.pos.z;
+        tz += throttle[i] * T * e.pos.x;
+    }
+    if (sum <= 0 || xx <= 0 || zz <= 0) return;
+    const double mx = x0 / sum, mz = z0 / sum;
+    const double bx = (want.z - tz) / std::max(xx - sum * mx * mx, 1.0), bz = -(want.x - tx) / std::max(zz - sum * mz * mz, 1.0);
+    double top = 0;
+    for (size_t i = 0; i < m.engines.size(); ++i) {
+        if (throttle[i] <= 0) continue;
+        throttle[i] += bx * (m.engines[i].pos.x - mx) + bz * (m.engines[i].pos.z - mz);
+        top = std::max(top, throttle[i]);
+    }
+    for (size_t i = 0; i < m.engines.size(); ++i)
+        if (throttle[i] != 0) throttle[i] = clamp(throttle[i] - std::max(0.0, top - 1), m.engines[i].minThrottle, 1.0);
+}
+
+// ---- Flaps ----------------------------------------------------------------------------
+
+// Moves the flaps to add `need` (rad/s^2) and returns what they cannot do.
+Vec3 steerFlaps(const FlapSet& set, Vec3 need, Controls& out) {
+    if (!set.ship) return need;
+    if (!set.steering) {
+        // Flying along its length the ship wants its feathers at the back, like an arrow.
+        const bool alone = set.base < 0 && set.ship->flaps.size() == 4;
+        const double tail = alone && set.v.y > 0 ? 1 : -1, nose = alone && set.v.y < 0 ? 1 : -1;
+        out.flaps = {tail, tail, nose, nose};
+        return need;
+    }
+    double move[4] = {}, now[4] = {};
+    bool free[4] = {};
+    for (size_t i = 0; i < 4; ++i) {
+        now[i] = set.ship->flaps[i].deflection;
+        free[i] = length(set.gain[i]) > 0;
+        if (free[i]) move[i] = -0.1 * now[i];                 // drift to the middle when it costs nothing
+        need -= set.gain[i] * move[i];
+    }
+    // Damped least squares, again without the flaps that ran out of travel.
+    for (int pass = 0; pass < 3; ++pass) {
+        const double damp = 4e-6;
+        double A[3][3] = {{damp, 0, 0}, {0, damp, 0}, {0, 0, damp}};
+        for (size_t i = 0; i < 4; ++i) if (free[i]) {
+            const double g[3] = {set.gain[i].x, set.gain[i].y, set.gain[i].z};
+            for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) A[r][c] += g[r] * g[c];
+        }
+        const Vec3 r0{A[0][0], A[0][1], A[0][2]}, r1{A[1][0], A[1][1], A[1][2]}, r2{A[2][0], A[2][1], A[2][2]};
+        const double det = dot(r0, cross(r1, r2));
+        const Vec3 y = (cross(r1, r2) * need.x + cross(r2, r0) * need.y + cross(r0, r1) * need.z) / det;
+        bool stopped = false;
+        for (size_t i = 0; i < 4; ++i) if (free[i]) {
+            const double to = now[i] + move[i] + dot(set.gain[i], y), held = clamp(to, -1, 1);
+            need -= set.gain[i] * (held - now[i] - move[i]);
+            move[i] = held - now[i];
+            if (held != to) { free[i] = false; stopped = true; }
+        }
+        if (!stopped) break;
+    }
+    // They all turn at the same speed. Shorten the moves together, or the ones that arrive
+    // first would throw the ship about while the others are still on their way.
+    double longest = 0;
+    for (double d : move) longest = std::max(longest, std::abs(d));
+    const double share = std::min(1.0, Flap::kRate / Flap::kTravel * Sim::kStep / std::max(longest, 1e-9));
+    for (size_t i = 0; i < 4; ++i) out.flaps[i] = now[i] + move[i] * share;
+    return need;
+}
+
+// ---- Jets -------------------------------------------------------------------------------
+
+// On or off is all a jet knows. Take the single jet or pair that helps most, until none does.
+void steerJets(const Body& b, const Module& m, double base, Vec3 need, bool* fire) {
+    std::array<Vec3, 12> kick;
+    std::vector<size_t> ready;
+    const double y0 = base - b.cg;
+    for (size_t i = 0; i < m.jets.size(); ++i) {
+        const Jet& j = m.jets[i];
+        kick[i] = perInertia(b, cross(j.pos + Vec3{0, y0, 0}, j.push * j.thrust));
+        if (j.health >= 0.5 && !m.podClosed[i / 3] && !j.stuck && m.rcsProp > 0) ready.push_back(i);
+    }
+    while (!ready.empty()) {
+        double best = 0;
+        size_t a = 0, c = 0;
+        bool found = false;
+        for (size_t p = 0; p < ready.size(); ++p) for (size_t q = p; q < ready.size(); ++q) {
+            const Vec3 push = kick[ready[p]] + (q == p ? Vec3{} : kick[ready[q]]);
+            const double help = 2 * dot(need, push) - 1.2 * dot(push, push);   // less than about half a push is not worth one
+            if (help > best) { best = help; a = p; c = q; found = true; }
+        }
+        if (!found) return;
+        for (size_t k : {a, c}) if (!fire[ready[k]]) { fire[ready[k]] = true; need -= kick[ready[k]]; }
+        ready.erase(ready.begin() + long(c));
+        if (a != c) ready.erase(ready.begin() + long(a));
+    }
 }
 
 }  // namespace
@@ -34,8 +249,6 @@ void mixSwitches(const Command (&command)[2], Controls& out) {
     out.separateCapsule = stack.separateCapsule;
     out.legs = stack.legs;
     out.dumpPropellant = stack.dumpPropellant;
-    out.shipPodClosed.fill(stack.isolateRcs);
-    out.capsulePodClosed.fill(capsule.isolateRcs);
     for (size_t i = 0; i < out.chutes.size(); ++i) out.chutes[i] = i < 2 ? capsule.drogues : capsule.mains;
 }
 
@@ -47,9 +260,10 @@ void mixFlight(const Body& b, const Command* cmd, Rng& rng, Controls& out) {
     double avionics = 1;
     for (const Module& c : b.modules) if (c.kind != ModuleKind::Booster) { avionics = c.avionics; break; }
 
+    const FlapSet flaps(b);
     Vec3 want;
     if (cmd && b.status == BodyStatus::Flying) {
-        want = controlTorque(b, *cmd);
+        want = controlTorque(b, *cmd, authority(b, flaps, pressure));
         want -= b.disturbance * avionics;  // healthy gyros cancel wind loads
         if (avionics < 0.95) {
             const double noise = (1 - avionics) * 0.5;
@@ -57,63 +271,58 @@ void mixFlight(const Body& b, const Command* cmd, Rng& rng, Controls& out) {
             want.z += b.inertiaSide * noise * rng.range(-1, 1);
         }
     }
-    out.lumped.on = true;
-    if (cmd) out.lumped.torque[b.has(ModuleKind::Ship) ? kStack : kCapsule] = want;
 
-    // Which engines are allowed, and how many are needed for the thrust asked for.
-    std::vector<int> usable;
-    double demand = 0;
-    if (cmd && m.fed()) {
-        for (int pass = 0; pass < 3; ++pass)
-            for (size_t i = 0; i < m.engines.size(); ++i) {
-                const Engine& e = m.engines[i];
-                const bool allowed = e.group == EngineGroup::Main ? cmd->useMain
-                                   : e.group == EngineGroup::Landing ? cmd->useLanding : cmd->useAbort;
-                if (int(e.group) == pass && allowed && e.usable()) usable.push_back(int(i));
-            }
-        demand = std::max(0.0, cmd->thrust);
-    }
-    size_t count = 0;
-    if (demand > 1000) {
-        auto offset = [&](size_t n) {
-            Vec3 s;
-            for (size_t i = 0; i < n; ++i) s += Vec3{m.engines[usable[i]].pos.x, 0, m.engines[usable[i]].pos.z} * m.engines[usable[i]].maxThrust(pressure);
-            return length(s);
-        };
-        double most = 0;
-        while (count < usable.size() && most < demand) most += m.engines[usable[count++]].maxThrust(pressure);
-        // Light extra engines if that makes the pattern better balanced and they can throttle low enough.
-        for (size_t n = count + 1; n <= usable.size(); ++n) {
-            double least = 0;
-            for (size_t i = 0; i < n; ++i) least += m.engines[usable[i]].maxThrust(pressure) * m.engines[usable[i]].minThrottle;
-            if (least <= demand && offset(n) < offset(count) * 0.6) { count = n; break; }
-        }
-    }
-    double available = 0;
-    for (size_t i = 0; i < count; ++i) available += m.engines[usable[i]].maxThrust(pressure);
     std::vector<double> throttle(m.engines.size(), 0.0);
-    for (size_t i = 0; i < count; ++i)
-        throttle[size_t(usable[i])] = clamp(demand / std::max(available, 1.0), m.engines[size_t(usable[i])].minThrottle, 1.0);
+    if (cmd && m.fed() && cmd->thrust > 1000) {
+        const std::vector<bool> chosen = chooseEngines(m, *cmd, cmd->thrust, pressure);
+        double available = 0;
+        for (size_t i = 0; i < m.engines.size(); ++i) if (chosen[i]) available += m.engines[i].maxThrust(pressure);
+        for (size_t i = 0; i < m.engines.size(); ++i)
+            if (chosen[i]) throttle[i] = clamp(cmd->thrust / std::max(available, 1.0), m.engines[i].minThrottle, 1.0);
+    }
+    if (m.kind == ModuleKind::Capsule) throttleSteer(m, want, pressure, throttle);
 
     // Swing the bells to make the torque we want, given the thrust one step from now. For a
     // force (Fx, Fz) at -d below the cg the torque is (-d Fz, 0, d Fx).
     Push push;
-    for (size_t i = 0; i < m.engines.size(); ++i)
-        push.add(m.engines[i], b.cg, nextThrottle(m, m.engines[i], throttle[i]) * m.engines[i].maxThrust(pressure));
+    std::vector<double> soon(m.engines.size());
+    for (size_t i = 0; i < m.engines.size(); ++i) {
+        soon[i] = nextThrottle(m, m.engines[i], throttle[i]) * m.engines[i].maxThrust(pressure);
+        push.add(m.engines[i], b.cg, soon[i]);
+    }
     const Vec3 need = want - push.offTorque;
     const double fx = push.steerable > 1 ? need.z / push.steerable : 0;   // sine of the angle needed
     const double fz = push.steerable > 1 ? -need.x / push.steerable : 0;
     const double roll = push.ring > 1 ? clamp(need.y / push.ring, -0.03, 0.03) : 0;
+    Vec3 left = want;
     for (size_t i = 0; i < m.engines.size(); ++i) {
         const Engine& e = m.engines[i];
-        const double x = clamp(fx + roll * e.pos.z, -e.maxGimbal, e.maxGimbal);
-        const double z = clamp(fz - roll * e.pos.x, -e.maxGimbal, e.maxGimbal);
-        if (EngineControl* slot = engineSlot(out, m.kind, i)) *slot = {throttle[i], x, z};
-        else {
-            out.escape[2 * i] = out.escape[2 * i + 1] = throttle[i];  // a pair drives one engine for now
-            out.lumped.escapeTiltX[i] = x;
-            out.lumped.escapeTiltZ[i] = z;
+        double x = e.gimbalX, z = e.gimbalZ;
+        if (EngineControl* slot = engineSlot(out, m.kind, i)) {
+            *slot = {throttle[i], clamp(fx + roll * e.pos.z, -e.maxGimbal, e.maxGimbal), clamp(fz - roll * e.pos.x, -e.maxGimbal, e.maxGimbal)};
+            if (!e.gimbalJammed) { x = slot->gimbalX; z = slot->gimbalZ; }
+        } else {
+            out.escape[i] = throttle[i];
         }
+        left -= cross(e.pos + Vec3{0, -b.cg, 0}, Vec3{soon[i] * std::sin(x), soon[i], soon[i] * std::sin(z)});
+    }
+
+    // What the engines cannot do goes to the flaps, and the rest to the jets.
+    const bool flying = cmd && b.status == BodyStatus::Flying;
+    Vec3 rest = perInertia(b, left);
+    if (flying) rest = steerFlaps(flaps, rest, out);
+    double base = 0;
+    for (const Module& c : b.modules) {
+        const bool ship = c.kind == ModuleKind::Ship;
+        if (!c.jets.empty() && cmd) {
+            auto& closed = ship ? out.shipPodClosed : out.capsulePodClosed;
+            for (size_t i = 0; i < c.jets.size(); ++i) if (cmd->isolateRcs && c.jets[i].stuck) closed[i / 3] = true;
+            bool fire[12] = {};
+            // The capsule's own jets stay quiet until it flies alone.
+            if (flying && (ship || b.modules.size() == 1)) steerJets(b, c, base, rest, fire);
+            std::copy(fire, fire + 12, (ship ? out.shipJets : out.capsuleJets).begin());
+        }
+        base += c.length;
     }
 }
 

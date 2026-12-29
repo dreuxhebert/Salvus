@@ -33,9 +33,6 @@ void puncture(Tank& t, double across, Vec3 at) {
 
 void Sim::updateDamage(Body& b) {
     if (b.status != BodyStatus::Flying) return;
-    // While the capsule is attached, everything on the stack answers to the ship's valves.
-    const auto& pods = b.has(ModuleKind::Ship) ? controls.shipPodClosed : controls.capsulePodClosed;
-    const bool podsClosed = std::all_of(pods.begin(), pods.end(), [](bool closed) { return closed; });
 
     double weakest = 1;
     for (Module& m : b.modules) {
@@ -43,7 +40,6 @@ void Sim::updateDamage(Body& b) {
         updateTanks(b, m);
         updateFire(b, m);
         if (m.cabinLeak > 0) m.cabinPressure = std::max(0.0, m.cabinPressure - m.cabinLeak * kStep);
-        if (podsClosed && length(m.stuckRcs) > 0) { m.stuckRcs = {}; m.rcs *= 0.5; }
         if (controls.dumpPropellant && m.kind == ModuleKind::Ship) m.burn(1400 * kStep);
         if (m.kind == ModuleKind::Ship && controls.legs && !m.legsDeployed) m.legsDeployed = true;
     }
@@ -265,6 +261,14 @@ void Sim::hit(Body& b, const Incoming& in) {
         m.fins = std::max(0.0, m.fins - 0.6 * harm(std::max(0.0, std::abs(local.y - m.finY) - 3)));
         if (before - m.fins > 0.1) say("Control surfaces damaged");
     }
+    for (size_t i = 0; i < m.flaps.size(); ++i) {
+        Flap& f = m.flaps[i];
+        const double before = f.health;
+        f.health = std::max(0.0, f.health - harm(std::max(0.0, length(f.hinge + Vec3{f.side * f.reach, 0, 0} - local) - 2.5)));
+        if (before - f.health < 0.1) continue;
+        f.jammed = f.jammed || rng_.chance(0.3);
+        say(flapName(i) + (f.health <= 0 ? " flap torn off" : f.jammed ? " flap jammed" : " flap damaged"));
+    }
     if (m.hasShield) {
         const double facing = m.kind == ModuleKind::Capsule ? 1 - local.y / m.length : normalize(Vec3{local.x, 0, local.z}).z;
         if (facing > 0.1) {
@@ -273,7 +277,11 @@ void Sim::hit(Body& b, const Incoming& in) {
         }
     }
     if (m.hasLegs && local.y < 4) m.legs = std::max(0.0, m.legs - harm(local.y));
-    if (rng_.chance(0.15 * reach)) { m.rcs *= 0.4; say("Attitude thrusters damaged"); }
+    for (size_t pod = 0; pod * 3 < m.jets.size(); ++pod) {
+        if (harm(std::max(0.0, length(m.jets[pod * 3].pos - local) - 0.5)) < 0.5) continue;
+        for (size_t i = pod * 3; i < pod * 3 + 3; ++i) m.jets[i].health = 0;
+        say("Steering jets lost");
+    }
     if (rng_.chance(0.08 * reach)) { m.avionics *= 0.4; say("Flight computer damaged"); }
     if (m.kind == ModuleKind::Capsule) {
         m.cabinLeak += 0.012 * reach * rng_.range(0.4, 1.5);
@@ -290,6 +298,7 @@ void Sim::apply(const Hazard& h) {
     ModuleKind target = h.target;
     if (h.type == HazardType::ParachuteFault || h.type == HazardType::CabinLeak) target = ModuleKind::Capsule;
     if (h.type == HazardType::LandingGearFault || h.type == HazardType::AvionicsFault) target = ModuleKind::Ship;
+    if (h.type == HazardType::StuckThruster && target == ModuleKind::Booster) target = ModuleKind::Ship;  // it has no jets
     for (Body& b : bodies_) if (b.active() && b.has(target)) { body = &b; mi = b.find(target); }
     if (!body) for (Body& b : bodies_) if (b.active() && b.has(ModuleKind::Ship)) { body = &b; mi = 0; }
     if (!body) return;
@@ -347,11 +356,19 @@ void Sim::apply(const Hazard& h) {
             break;
         }
         case HazardType::FinLoss:
-            m.fins = std::max(0.0, m.fins - 0.3 - 0.7 * h.severity);
-            say(who + format(" control surfaces down to %.0f%%", m.fins * 100));
+            if (m.flaps.empty()) {
+                m.fins = std::max(0.0, m.fins - 0.3 - 0.7 * h.severity);
+                say(who + format(" fins down to %.0f%%", m.fins * 100));
+            } else {
+                const size_t i = size_t(rng_.index(int(m.flaps.size())));
+                m.flaps[i].health = std::max(0.0, m.flaps[i].health - 0.3 - 0.7 * h.severity);
+                m.flaps[i].jammed = rng_.chance(0.5);
+                say(flapName(i) + format(m.flaps[i].jammed ? " flap jammed, %.0f%% of it left" : " flap down to %.0f%%", m.flaps[i].health * 100));
+            }
             break;
         case HazardType::StuckThruster:
-            m.stuckRcs = Vec3{rng_.range(-1, 1), rng_.range(-0.3, 0.3), rng_.range(-1, 1)} * (m.rcsTorque * (0.5 + h.severity));
+            if (m.jets.empty()) break;
+            m.jets[size_t(rng_.index(int(m.jets.size())))].stuck = true;
             say(who + ": attitude thruster stuck open");
             break;
         case HazardType::ShieldDamage:

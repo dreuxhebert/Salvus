@@ -11,6 +11,26 @@ const char* name(ModuleKind k) {
     return "";
 }
 
+double Module::flapHealth() const {
+    if (flaps.empty()) return fins;
+    double sum = 0, all = 0;
+    for (const Flap& f : flaps) { sum += f.jammed ? 0 : f.area * f.health; all += f.area; }
+    return sum / all;
+}
+
+double Module::jetHealth() const {
+    if (jets.empty()) return 1;
+    int good = 0;
+    for (size_t i = 0; i < jets.size(); ++i) good += jets[i].health >= 0.5 && !podClosed[i / 3];
+    return double(good) / double(jets.size());
+}
+
+bool Module::jetStuck() const {
+    for (size_t i = 0; i < jets.size(); ++i)
+        if (jets[i].stuck && jets[i].health >= 0.5 && !podClosed[i / 3] && rcsProp > 0) return true;
+    return false;
+}
+
 double Module::cg() const {
     // Propellant settles at the bottom of its tank, so the cg moves as it burns.
     double moment = (dryMass + rcsProp) * dryCg;
@@ -93,7 +113,7 @@ Module makeBooster() {
     Module m;
     m.kind = ModuleKind::Booster;
     m.length = 44; m.radius = 3;
-    m.dryMass = 35000; m.dryCg = 17;
+    m.dryMass = 35600; m.dryCg = 17;
     m.setTanks(5, 469565, 130435, 5);  // 3.6 to 1 by weight
     Engine e;
     e.thrustVac = 1350000; e.thrustSea = 1220000; e.ispVac = 345;
@@ -107,7 +127,6 @@ Module makeBooster() {
         m.engines.push_back(e);
     }
     m.finArea = 34; m.finY = 3;
-    m.rcsTorque = 300000; m.rcsProp = 600;
     return m;
 }
 
@@ -131,9 +150,16 @@ Module makeShip() {
         l.pos = {2.6 * std::cos(a), 0.6, 2.6 * std::sin(a)};
         m.engines.push_back(l);
     }
-    m.finArea = 26; m.finY = 2.5;
-    m.flapArea = 48; m.flapArm = 10;
-    m.rcsTorque = 420000; m.rcsProp = 1200;
+    // Areas and places are those of the 3D model.
+    m.flaps = {{{2.95, 4.5, 0.55}, 1, 1.7, 30}, {{-2.95, 4.5, 0.55}, -1, 1.7, 30},
+               {{2.95, 15.9, 0.5}, 1, 1.0, 6.5}, {{-2.95, 15.9, 0.5}, -1, 1.0, 6.5}};
+    // Pods front left, front right, aft left, aft right. Each pushes to the belly, to the back
+    // and inwards, so any three pods can still turn the ship every way.
+    for (double y : {18.9, 1.4}) for (double s : {1.0, -1.0}) {
+        const Vec3 pod{s * (y > 9 ? 2.0 : 2.85), y, y > 9 ? -1.9 : -0.95};
+        for (const Vec3& push : {Vec3{0, 0, 1}, Vec3{0, 0, -1}, Vec3{-s, 0, 0}}) m.jets.push_back({pod, push, 2000});
+    }
+    m.rcsProp = 1200;
     m.hasShield = m.hasLegs = true;
     return m;
 }
@@ -146,14 +172,21 @@ Module makeCapsule() {
     m.setTanks(0.4, 1500, 0, 0);
     Engine e;
     e.group = EngineGroup::Abort;
-    e.thrustVac = 190000; e.thrustSea = 175000; e.ispVac = 290;
-    e.minThrottle = 0.2; e.maxGimbal = 12 * kDeg;
-    for (int i : {0, 2, 1, 3}) {
-        const double a = i * kPi / 2;
+    e.thrustVac = 95000; e.thrustSea = 87500; e.ispVac = 290;
+    e.minThrottle = 0.2;
+    // Four pairs round the base with fixed nozzles. Opposite pairs follow each other.
+    for (int i : {0, 2, 1, 3}) for (double d : {-0.14, 0.14}) {
+        const double a = i * kPi / 2 + d;
         e.pos = {2.0 * std::cos(a), 0.5, 2.0 * std::sin(a)};
         m.engines.push_back(e);
     }
-    m.rcsTorque = 45000; m.rcsProp = 200;
+    // Pods between the escape engines. Each pushes both ways round and downwards.
+    for (int i = 0; i < 4; ++i) {
+        const double a = kPi / 4 + i * kPi / 2;
+        const Vec3 pod{1.95 * std::cos(a), 1.6, 1.95 * std::sin(a)}, round{-std::sin(a), 0, std::cos(a)};
+        for (const Vec3& push : {round, -round, Vec3{0, -1, 0}}) m.jets.push_back({pod, push, 400});
+    }
+    m.rcsProp = 200;
     m.hasShield = true;
     for (int i = 0; i < 2; ++i) m.chutes.push_back({false, 26, 16000});
     for (int i = 0; i < 3; ++i) m.chutes.push_back({true, 900, 2800});
