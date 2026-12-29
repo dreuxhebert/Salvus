@@ -12,9 +12,12 @@
 
 using namespace salvus;
 
+static Plan plan = Plan::Judge;
+
 static double fly(const Scenario& s, uint64_t seed, double logEvery, Outcome& out) {
     Sim sim(s, seed);
     Autopilot pilot;
+    pilot.plan = plan;
     size_t seen = 0;
     double nextLog = 0;
     std::string said;
@@ -40,6 +43,7 @@ static double fly(const Scenario& s, uint64_t seed, double logEvery, Outcome& ou
         }
     }
     out = sim.outcome();
+    if (logEvery >= 0) { const Verdict v = pilot.explain(sim); std::printf("%s. %s\n", v.title.c_str(), v.reason.c_str()); }
     return sim.time();
 }
 
@@ -65,10 +69,11 @@ int main(int argc, char** argv) {
         if (a == "--seed" && more) seed = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--batch" && more) batch = std::atoi(argv[++i]);
         else if (a == "--log" && more) log = std::atof(argv[++i]);
+        else if (a == "--plan" && more) { if (!parsePlan(argv[++i], plan)) { std::puts("Plans: judge, carry-on, escape, hold, split"); return 1; } }
         else if (a == "--verbose") verbose = true;
         else if (a == "--list") { for (const Scenario& s : scenarios()) std::printf("%-15s %s\n", s.id.c_str(), s.summary.c_str()); return 0; }
         else if (a[0] != '-') id = a;
-        else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--batch N [--verbose]] [--list]"); return a == "--help" ? 0 : 1; }
+        else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]"); return a == "--help" ? 0 : 1; }
     }
     if (id != "random" && !findScenario(id)) { std::printf("No scenario called '%s'. Try --list.\n", id.c_str()); return 1; }
 

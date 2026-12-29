@@ -1,5 +1,8 @@
 #include "salvus/autopilot.hpp"
 
+#include <algorithm>
+#include <cctype>
+
 namespace salvus {
 namespace {
 
@@ -19,7 +22,40 @@ double deltaV(const Module& m, double totalMass, double isp) {
     return isp * planet::kG0 * std::log(totalMass / std::max(1.0, totalMass - m.prop));
 }
 
+constexpr double kHotBay = 450;             // K in the engine bay: something is burning
+constexpr double kReadTime = 1.5;           // s to take in the gauges before acting on them
+
+// What an engine is rated for. Whether it still works is for the gauges to say.
+double ratedThrust(const Engine& e, double pressure) {
+    return e.thrustVac - (e.thrustVac - e.thrustSea) * pressure / planet::kSeaLevelPressure;
+}
+std::string count(int n) {
+    static const char* words[] = {"No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"};
+    return words[std::clamp(n, 0, 9)];
+}
+std::string lower(std::string s) {
+    if (!s.empty()) s[0] = char(std::tolower((unsigned char)s[0]));
+    return s;
+}
+std::string seconds(double t) { return std::to_string(std::max(1, int(std::lround(t)))) + (std::lround(t) <= 1 ? " second" : " seconds"); }
+
 }  // namespace
+
+const char* name(Plan p) {
+    switch (p) {
+        case Plan::Judge: return "Deciding";
+        case Plan::CarryOn: return "Carry on";
+        case Plan::Escape: return "Escape now";
+        case Plan::HoldThenSplit: return "Hold on, then split";
+        case Plan::SplitNow: return "Split now";
+    }
+    return "";
+}
+bool parsePlan(const std::string& id, Plan& out) {
+    static const char* ids[] = {"judge", "carry-on", "escape", "hold", "split"};
+    for (int i = 0; i < 5; ++i) if (id == ids[i]) { out = Plan(i); return true; }
+    return false;
+}
 
 const char* name(Phase p) {
     switch (p) {
@@ -53,6 +89,7 @@ void Autopilot::decide(const Sim& sim, const std::string& text) {
     if (text == decision_) return;
     decision_ = text;
     decisionTime_ = sim.time();
+    decisions_.push_back({decisionTime_, text});
 }
 
 void Autopilot::update(Sim& sim) {
@@ -60,19 +97,164 @@ void Autopilot::update(Sim& sim) {
     if (const Body* s = sim.stack()) {
         if (s->atRest()) phase_ = Phase::Down;
         else {
-            watch(sim, *s, sim.command[kStack]);
+            readBooster(sim, *s);
+            // A pilot who carries on has not noticed anything.
+            if (plan != Plan::CarryOn || !s->has(ModuleKind::Booster)) watch(sim, *s, sim.command[kStack]);
+            else if (emergency_.active) emergency_.choice = Plan::CarryOn;
             flyStack(sim, *s, sim.command[kStack]);
         }
     } else {
         phase_ = Phase::Lost;
+        endEmergency(sim);
     }
+    if (crewLost_ < 0 && sim.outcome().crew == CrewFate::Lost) crewLost_ = sim.time();
     if (const Body* c = sim.capsule()) {
         if (c->atRest()) capsulePhase_ = CapsulePhase::Down;
+        // Thrown clear with nobody reacting: nothing tells the parachutes to open.
+        else if (plan == Plan::CarryOn && emergency_.start > 0 && !abandoned_) capsulePhase_ = CapsulePhase::Coast;
         else flyCapsule(sim, *c, sim.command[kCapsule]);
     }
 }
 
 // ---- Judgement ---------------------------------------------------------------------
+
+void Autopilot::abandon(const Sim& sim, const Body& b, Command& c, const std::string& why) {
+    if (abandoned_ || !b.has(ModuleKind::Capsule)) return;
+    abandoned_ = true;
+    c.separateCapsule = true;
+    capsulePhase_ = CapsulePhase::Escape;
+    capsuleStart_ = sim.time();
+    const Vec3 up = normalize(b.pos);
+    const Vec3 east = normalize(cross(planet::spinVector(), b.pos));
+    // Away from the ship; near the ground, also up and out to sea.
+    const Vec3 nose = b.rot.rotate({0, 1, 0});
+    escapeDir_ = planet::altitude(b.pos) < 20000 ? normalize(nose + up * 1.2 + east * 0.25) : nose;
+    // An escape shuts the booster down so that it cannot chase the capsule. In thick air the
+    // open nose and dead engines finish off whatever is left behind.
+    givenUp_ = b.has(ModuleKind::Booster) && b.dynamicPressure > 5000;
+    if (b.has(ModuleKind::Booster)) emergency_.choice = Plan::Escape;
+    endEmergency(sim);
+    decide(sim, why);
+}
+
+void Autopilot::endEmergency(const Sim& sim) {
+    if (emergency_.active) emergency_.end = sim.time();
+    emergency_.active = false;
+}
+
+// Works out what is wrong with the booster from its gauges, never from the damage itself.
+void Autopilot::readBooster(const Sim& sim, const Body& b) {
+    Emergency& e = emergency_;
+    if (!b.has(ModuleKind::Booster) || b.status != BodyStatus::Flying) { endEmergency(sim); return; }
+    const Gauges& g = sim.gauges();
+    const Module& booster = b.modules[0];
+    const double pressure = planet::atmosphere(planet::altitude(b.pos)).pressure;
+
+    e.engines = e.lost = 0;
+    double push = 0, burn = 0;
+    for (size_t i = 0; i < g.booster.size(); ++i) {
+        const Engine& engine = booster.engines[i];
+        burn += g.booster[i].chamberPressure * engine.thrustVac / (engine.ispVac * planet::kG0);
+        if (g.booster[i].failed) { ++e.lost; continue; }
+        ++e.engines;
+        push += ratedThrust(engine, pressure);
+    }
+    e.lift = push / (b.mass * planet::kG0);
+    e.air = b.dynamicPressure;
+    e.thinAir = e.air < kThinAir && planet::altitude(b.pos) > 15000;
+
+    // A tank that empties faster than the engines drink has a hole in it.
+    e.oxygen = g.boosterTanks[0].level;
+    const double drunk = burn / booster.propCapacity;
+    if (lastLevel_ < 0) { lastLevel_ = e.oxygen; drain_ = drunk; }
+    const double fell = (lastLevel_ - e.oxygen) / Sim::kStep, smooth = Sim::kStep / 0.8;
+    lastLevel_ = e.oxygen;
+    drain_ += (fell - drain_) * smooth;
+    excess_ += (fell - drunk - excess_) * smooth;
+    leakFor_ = excess_ > 1.2e-4 ? leakFor_ + Sim::kStep : 0;
+    if (leakFor_ > 1.0) e.leak = true;
+    e.emptyIn = drain_ > 1e-6 ? e.oxygen / drain_ : 1e9;
+
+    e.bayTemp = g.boosterBayTemp;
+    peakTemp_ = std::max(peakTemp_, e.bayTemp);
+    e.fire = e.bayTemp > kHotBay;
+
+    if (!e.active && !abandoned_ && phase_ == Phase::Ascent && (e.lost || e.leak || e.fire)) {
+        e.active = true;
+        e.start = sim.time();
+    }
+}
+
+// The booster is hurt and everyone is still on it. The capsule can leave at once and lose
+// the ship; or the ship can wait for thin air and split off, if the booster lasts that long.
+void Autopilot::handleBooster(Sim& sim, const Body& b, Command& c) {
+    Emergency& e = emergency_;
+    const double t = sim.time(), since = t - e.start;
+    const std::string alive = lower(count(e.engines)) + (e.engines == 1 ? " engine" : " engines");
+    auto split = [&](const std::string& why) {
+        c.separateStage = true;
+        c.thrust = 0;
+        decide(sim, why);
+        enter(sim, Phase::Return);
+        endEmergency(sim);
+    };
+    // Swinging side-on in thick air is what tears rockets apart, sooner with a soft tank.
+    // Tests of the real thing abort on angle and spin too, before anything breaks.
+    const double limit = lerp(100000, 200000, clamp(sim.gauges().boosterTanks[0].pressure / 250000, 0, 1));
+    if (e.air * b.angleOfAttack / kDeg > limit) { abandon(sim, b, c, "The rocket is swinging side-on in thick air, so the crew is leaving now."); return; }
+    if (!e.active || since < kReadTime) return;
+
+    // Every plan starts by fighting the fire: the bottle costs nothing to use.
+    if (e.fire && !e.purged) {
+        e.purged = true;
+        purgeTime_ = t;
+        sim.controls.boosterPurge = true;
+        if (plan == Plan::Judge && e.choice == Plan::Judge)
+            decide(sim, count(e.lost) + (e.lost == 1 ? " engine is" : " engines are") + " out and the engine bay is burning, so the fire bottle goes in first.");
+    }
+
+    if (e.choice == Plan::Judge) {
+        if (plan == Plan::Escape) { abandon(sim, b, c, "The booster is hit and burning, so the crew is leaving now."); return; }
+        if (plan == Plan::SplitNow) { e.choice = plan; split("The booster is hit, so the ship breaks away at once."); return; }
+        if (plan == Plan::HoldThenSplit) {
+            e.choice = plan;
+            decide(sim, "The booster still climbs on " + alive + ", so everyone stays on until the air is thin.");
+        } else if (e.lift < 1.0 && !e.thinAir) {
+            abandon(sim, b, c, "Only " + alive + " still work and that cannot hold the rocket up, so the crew is leaving.");
+            return;
+        } else if (e.purged) {
+            // The gauge lags, so give the bottle a few seconds to show.
+            if (e.fire && t - purgeTime_ > 7) { abandon(sim, b, c, "The fire bottle did not stop the fire, so the crew is leaving now."); return; }
+            if (!e.fire && t - purgeTime_ > 3) {
+                e.choice = Plan::HoldThenSplit;
+                decide(sim, "The fire is out and " + alive + " still climb, so everyone stays on until the air is thin.");
+            }
+        } else if (since > 6) {
+            // No fire. A slow leak or a dead engine is no reason to throw the flight away.
+            const bool lasts = e.emptyIn > 45;
+            e.choice = lasts ? Plan::CarryOn : Plan::HoldThenSplit;
+            decide(sim, lasts ? "There is no fire and " + alive + " still climb, so the flight goes on."
+                              : "There is no fire but the oxygen is draining, so the ship will split off in thin air.");
+        }
+    }
+    // A fire that starts late reopens the question.
+    if (e.choice == Plan::CarryOn && e.fire && e.oxygen > 0.04) e.choice = Plan::Judge;
+
+    if (e.choice == Plan::HoldThenSplit) {
+        const bool fading = e.lift < 0.95 && e.air > 4 * kThinAir && dot(b.vel, normalize(b.pos)) < 250;
+        if (plan == Plan::Judge && e.fire && t - purgeTime_ > 7 && !e.thinAir) { abandon(sim, b, c, "The fire is back and the air is still too thick to split, so the crew is leaving now."); return; }
+        if (fading) { abandon(sim, b, c, "Too few engines are left to reach thin air, so the crew is leaving now."); return; }
+        const bool dry = e.oxygen < 0.004, spent = e.lift < 0.95 && e.air < 4 * kThinAir;
+        if (!cutoff_ && (e.thinAir || dry || spent)) { cutoff_ = true; cutoffTime_ = t; }
+        // Engines off first, or the booster would push straight back into the ship.
+        bool quiet = true;
+        for (const EngineGauge& x : sim.gauges().booster) quiet = quiet && x.chamberPressure < 0.1;
+        if (cutoff_ && (quiet || t - cutoffTime_ > 3)) split(e.thinAir ? "The air is thin enough to split cleanly, so the ship leaves the booster and turns back."
+                                            : "The booster has nothing left to give, so the ship leaves it and turns back.");
+    } else if (e.choice == Plan::CarryOn && e.lift < 1.02 && e.oxygen > 0.02 && planet::altitude(b.pos) > 1500) {
+        split("The booster can no longer climb, so the ship breaks away and turns back.");
+    }
+}
 
 void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
     if (b.status == BodyStatus::Clamped) return;
@@ -90,32 +272,20 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
     // How long until something blows up?
     double fuse = 1e9, hull = 1;
     for (const Module& m : b.modules) {
+        if (m.kind == ModuleKind::Booster) continue;  // handleBooster() reads its gauges instead
         hull = std::min(hull, m.hull);
         if (m.fire > 0 && m.leak > 0 && m.prop > 0.01 * m.propCapacity) fuse = std::min(fuse, m.hull / (0.028 * std::max(m.fire, 0.3)));
     }
     spinning_ = length(b.spin) > 0.9 ? spinning_ + Sim::kStep : std::max(0.0, spinning_ - Sim::kStep);
 
-    auto abandon = [&](const std::string& why) {
-        if (!crewAboard || abandoned_) return;
-        abandoned_ = true;
-        c.separateCapsule = true;
-        capsulePhase_ = CapsulePhase::Escape;
-        capsuleStart_ = sim.time();
-        const Vec3 up = normalize(b.pos);
-        const Vec3 east = normalize(cross(planet::spinVector(), b.pos));
-        // Away from the ship; near the ground, also up and out to sea.
-        const Vec3 nose = b.rot.rotate({0, 1, 0});
-        escapeDir_ = alt < 20000 ? normalize(nose + up * 1.2 + east * 0.25) : nose;
-        decide(sim, why);
-    };
+    auto abandon = [&](const std::string& why) { this->abandon(sim, b, c, why); };
 
     if (crewAboard && !abandoned_) {
         const bool landing = phase_ == Phase::Landing;
         if (fuse < 14) abandon("Fire is spreading: getting the crew off");
         else if (hull < 0.3) abandon("Hull is failing: getting the crew off");
         else if (spinning_ > 2.5) abandon("Tumbling out of control: getting the crew off");
-        else if (!boosting && orbit.perigee > 90000 && ship.usable() < 200) abandon("Stranded in orbit: crew takes the capsule home");
-        else if (boosting && b.overload > 0.02) abandon("About to break apart: getting the crew off");
+        else if (!boosting && orbit.perigee > 90000 && std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level) < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
         else if (phase_ == Phase::Ascent && alt < 50000 && dot(b.vel, normalize(b.pos)) < (alt < 3000 ? -4 : -25)) abandon("Falling back: getting the crew off");
         else if (!landing && !boosting && phase_ != Phase::ShipBurn && phase_ != Phase::Orbit && phase_ != Phase::Return && alt < 9000 && alt > 2500) {
             // Last calm moment: would the ship land safely?
@@ -136,19 +306,7 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
         }
     }
 
-    // Dump the booster if it is dying but the ship is fine.
-    if (boosting && phase_ == Phase::Ascent && !sim.stagingJammed()) {
-        const Module& booster = b.modules[0];
-        const double pressure = planet::atmosphere(alt).pressure;
-        const double thrust = maxThrust(booster, EngineGroup::Main, pressure);
-        const bool weak = thrust < b.mass * planet::kG0 * 1.02 && booster.prop > 0.02 * booster.propCapacity;
-        const bool burning = booster.fire > 0.1 && booster.leak > 0;
-        if ((weak || burning || booster.hull < 0.35) && (alt > 1500 || abandoned_)) {
-            c.separateStage = true;
-            decide(sim, "Booster is finished: ship breaks away and turns back");
-            enter(sim, Phase::Return);
-        }
-    }
+    if (boosting && phase_ == Phase::Ascent && !abandoned_) handleBooster(sim, b, c);
 
     // In orbit or on the way up: is it still worth carrying on?
     if (phase_ == Phase::Orbit && !urgent_) {
@@ -192,6 +350,11 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
     c.useMain = true;
     c.useLanding = c.useAbort = false;
     c.maxRate = 0.12;
+    if (givenUp_ && b.has(ModuleKind::Booster)) {
+        c.thrust = 0;
+        c.nose = b.rot.rotate({0, 1, 0});
+        return;
+    }
 
     switch (phase_) {
         case Phase::Countdown:
@@ -206,12 +369,12 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             const Vec3 east = normalize(cross(planet::spinVector(), b.pos));
             // Tip over as the air thins, but never point far from where we are going
             // while the air is thick: that is what tears rockets apart.
-            const double f = clamp((alt - 400) / 70000, 0, 1);
-            double pitch = 68 * kDeg * std::pow(f, 0.62);
+            const double f = clamp((alt - 400) / 40000, 0, 1);
+            double pitch = 84 * kDeg * std::pow(f, 0.85);
             // With engines out there may be little thrust to spare: hold the nose high
             // enough to keep climbing until the ship can take over.
-            const double full = maxThrust(first, EngineGroup::Main, pressure);
-            const double lift = b.mass * planet::kG0 * (alt < 45000 ? 1.12 : 0.8) / std::max(full, 1.0);
+            const double full = emergency_.lift * b.mass * planet::kG0;
+            const double lift = b.mass * planet::kG0 * (alt < 45000 ? 1.3 : 0.9) / std::max(full, 1.0);
             pitch = std::min(pitch, std::acos(clamp(lift, 0.0, 1.0)));
             Vec3 nose = up * std::cos(pitch) + east * std::sin(pitch);
             if (b.dynamicPressure > 3000) {
@@ -219,13 +382,25 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
                 const double a = angleBetween(v, nose), lim = lerp(6.0, 2.5, clamp(b.dynamicPressure / 30000, 0, 1)) * kDeg;
                 if (a > lim) nose = normalize(lerp(v, nose, lim / a));
             }
+            const bool holding = emergency_.active && emergency_.choice != Plan::CarryOn;
+            // Hurt: go straight up, or lean back towards the base, as far as the side load allows.
+            // It is the quickest way out of thick air and leaves the ship close enough to get home.
+            if (holding) {
+                const Vec3 v = normalize(wind);
+                const Vec3 aim = normalize(up - normalize(reject(wind, up)) * 0.5);
+                const double a = angleBetween(v, aim), lim = std::min(25.0, 70000 / std::max(b.dynamicPressure, 1.0)) * kDeg;
+                nose = a > lim ? normalize(lerp(v, aim, lim / a)) : aim;
+            }
             c.nose = nose;
             c.belly = -east;
             double thrust = full;
             if (b.dynamicPressure > 27000) thrust *= lerp(1.0, 0.65, clamp((b.dynamicPressure - 27000) / 8000, 0, 1));
             thrust = std::min(thrust, b.mass * planet::kG0 * 4.0);  // keep it to 4 g
-            c.thrust = thrust;
-            if (first.usable() < 0.004 * first.propCapacity) {
+            // Hurt in thick air: ease off to spare the hull and starve the fire, but keep climbing.
+            if (holding && b.dynamicPressure > 26000) thrust = std::min(thrust, b.mass * planet::kG0 * 1.25);
+            c.thrust = cutoff_ ? 0 : thrust;
+            if (cutoff_) break;
+            if (std::min(sim.gauges().boosterTanks[0].level, sim.gauges().boosterTanks[1].level) < 0.004) {
                 c.thrust = 0;
                 if (first.engines[0].throttle < 0.1) {
                     c.separateStage = true;
@@ -576,6 +751,50 @@ void Autopilot::flyCapsule(Sim& sim, const Body& b, Command& c) {
         case CapsulePhase::Down:
             break;
     }
+}
+
+// ---- Afterwards ------------------------------------------------------------------------
+
+Verdict Autopilot::explain(const Sim& sim) const {
+    const Outcome& o = sim.outcome();
+    Verdict v;
+    const bool crewLost = o.crew == CrewFate::Lost, shipHome = o.ship == ShipFate::Recovered || o.ship == ShipFate::Damaged;
+    v.title = crewLost ? (shipHome ? "Crew lost" : "Crew and ship lost") : shipHome ? "Everyone home, ship and all" : "Crew saved, ship lost";
+
+    double hit = -1, split = -1, escape = -1;
+    const Event* fatal = nullptr;    // the last disaster up to the moment the crew died, or up to the end
+    for (const Event& e : sim.events()) {
+        if (e.type == EventType::Impact && hit < 0) hit = e.time;
+        if (e.type == EventType::Staging) split = e.time;
+        if (e.type == EventType::CapsuleSeparation) escape = e.time;
+        const bool disaster = e.type == EventType::Explosion || e.type == EventType::Breakup || e.type == EventType::Crash;
+        if (disaster && (crewLost_ < 0 || e.time <= crewLost_ + 0.1) && !(fatal && fatal->time == e.time)) fatal = &e;
+        if (e.type == EventType::Impact || disaster || e.type == EventType::Splashdown || e.type == EventType::Touchdown || e.type == EventType::StagingFailed || e.type == EventType::ChuteTorn)
+            if (v.moments.empty() || e.time - v.moments.back().time > 0.2) v.moments.push_back({e.time, e.text});
+    }
+    v.moments.insert(v.moments.end(), decisions_.begin(), decisions_.end());
+    std::stable_sort(v.moments.begin(), v.moments.end(), [](const Decision& a, const Decision& b) { return a.time < b.time; });
+
+    // Counted from the hit, which is the clock that mattered.
+    const double from = hit >= 0 ? hit : emergency_.start;
+    const std::string mark = hit >= 0 ? " after the hit" : " after the trouble started";
+    if (crewLost) {
+        if (fatal && from > 0) v.reason = fatal->text + " " + seconds(fatal->time - from) + mark + (escape >= 0 && escape < fatal->time ? "." : ", with the crew still aboard.");
+        else v.reason = fatal ? fatal->text + "." : "The crew did not survive the forces of the flight.";
+    } else if (from <= 0) {
+        v.reason = escape >= 0 ? "The crew left in the capsule and came down on parachutes." : "Nothing went badly wrong.";
+    } else if (shipHome) {
+        v.reason = split >= from && emergency_.choice == Plan::HoldThenSplit
+                       ? "Holding on for " + seconds(split - from) + " got the ship to thin air, where it could split off cleanly."
+                 : split >= from && emergency_.choice == Plan::SplitNow ? "The ship broke away " + seconds(split - from) + mark + " and got clear of the booster."
+                       : "The damage was small enough to fly with.";
+    } else if (escape >= from) {
+        v.reason = split >= from && split < escape ? "The ship got away from the booster but could not land, so the crew came home by parachute."
+                                                   : "Leaving in the capsule " + seconds(escape - from) + mark + " got the crew clear of the booster.";
+    } else {
+        v.reason = "The capsule was thrown clear when the rocket came apart.";
+    }
+    return v;
 }
 
 }  // namespace salvus

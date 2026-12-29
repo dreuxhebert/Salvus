@@ -32,7 +32,7 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 | Esc | Pause and menu |
 | M | Mission select |
 | N | Random disaster |
-| R | Restart this flight |
+| R | Fly this mission again, with new luck (the same luck if you started with `--seed`) |
 | Space | Pause |
 | , and . | Slow down, speed up time |
 | T | Skip the quiet parts automatically |
@@ -84,9 +84,10 @@ Add any of these to change the look:
 salvus_cli --list                 # all missions
 salvus_cli shield-orbit --log 60  # fly one, print the state every 60 s
 salvus_cli random --batch 400     # 400 random disasters and how they ended
+salvus_cli meteor-ascent --plan hold --batch 200   # always make the same choice after the strike
 ```
 
-The same mission and seed always give the same flight.
+The same mission and seed always give the same flight. After a booster is hit the pilot normally judges from its gauges what to do; `--plan` makes it always `escape`, `hold` on until the air is thin and then split, `split` at once, or `carry-on` as if nothing happened. The viewer takes `--plan` too.
 
 ## How it is put together
 
@@ -103,7 +104,7 @@ The viewer only reads the simulation, so the graphics can be replaced or improve
 
 ### Where the AI will go
 
-`Sim::observe()` returns the state as 48 numbers, and there are two ways to fly: a simple `Command` (this much thrust, point there), or `Controls`, which will set every engine, flap, jet and parachute on its own. A mixer turns the first into the second. The built-in autopilot uses only `Command`, so a trained policy can take its place. Python bindings and training come later.
+`Sim::observe()` returns the state as 48 numbers, and there are two ways to fly: a simple `Command` (this much thrust, point there), or `Controls`, which will set every engine, flap, jet and parachute on its own. A mixer turns the first into the second. The built-in autopilot uses only `Command`, plus the switch for the fire bottle, so a trained policy can take its place. Python bindings and training come later.
 
 ## Notes
 

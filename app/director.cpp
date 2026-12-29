@@ -50,18 +50,24 @@ Shot Director::choose(const Sim& sim, const Autopilot& pilot) {
     autoCapsule_ = false;
     if (cap && !cap->atRest()) autoCapsule_ = !(ship && !ship->atRest() && pilot.phase() == Phase::Landing);
     if (cap && !ship) autoCapsule_ = true;
-    if (!ship) return Shot::Chase;
-    const double t = sim.time(), alt = planet::altitude(ship->pos);
+    const Body* here = autoCapsule_ || !ship ? cap : ship;
+    if (!here) return Shot::Chase;
+    const double t = sim.time();
     if (!sim.incoming().empty()) return Shot::Chase;
     // Something else blew up: turn and look at it
     for (const Event& e : sim.events())
         if (e.type == EventType::Explosion && t >= e.time && t - e.time < 4.5) {
-            const double away = length(e.pos - planet::toGround(ship->pos, t));
-            if (away > 150 && away < 40000 && planet::altitude(ship->pos) < 120000) { blastAt_ = e.pos + e.vel * (0.5 * (t - e.time)); return Shot::Blast; }
+            const double away = length(e.pos - planet::toGround(here->pos, t));
+            if (away > 150 && away < 40000 && planet::altitude(here->pos) < 120000) { blastAt_ = e.pos + e.vel * (0.5 * (t - e.time)); return Shot::Blast; }
         }
     for (const Event& e : sim.events())
         if ((e.type == EventType::Impact || e.type == EventType::Explosion) && t - e.time < 7) return Shot::Chase;
-    if (autoCapsule_) return Shot::Chase;
+    if (autoCapsule_ || !ship) return Shot::Chase;
+    // Trouble on the way up: stay on the wound, with a look down the hull now and then
+    const Emergency& e = pilot.emergency();
+    if (e.active) return std::fmod(t - e.start, 20) > 13 ? Shot::Onboard : Shot::Chase;
+    if (e.end >= 0 && t - e.end < 8) return Shot::Chase;
+    const double alt = planet::altitude(ship->pos);
     switch (pilot.phase()) {
         case Phase::Countdown: return t < 3.4 ? Shot::Lagoon : Shot::Ignition;
         case Phase::Ascent:

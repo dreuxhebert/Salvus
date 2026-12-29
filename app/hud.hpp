@@ -15,9 +15,12 @@ public:
     static Texture2D loadLogo();
     // Sizes are for a 1080 line screen. `align` 0.5 centres on x, 1 ends there.
     void text(const std::string& s, float x, float y, float size, Color c, bool bold = false, float align = 0);
-    void paragraph(const std::string& s, float x, float y, float size, float width, Color c);   // wraps
+    // Wraps at `width`, returns the height used. A clear colour only measures.
+    float paragraph(const std::string& s, float x, float y, float size, float width, Color c, bool bold = false, float align = 0);
 
 private:
+    void emergency(const Sim& sim, const Emergency& e, float x, float y);
+    void ending(const Sim& sim, const Autopilot& pilot);
     void vehicle(const Body& b, float x, float y, float u);
     Font medium_{}, bold_{};
     double finishedAt_ = -1;
