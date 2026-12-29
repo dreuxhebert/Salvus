@@ -6,6 +6,7 @@ namespace {
 constexpr double kTargetAltitude = 220000;
 constexpr double kBellyDragArea = 185;      // Cd * A falling belly first
 constexpr double kLandingPropellant = 7000; // kg to keep for the landing burn
+constexpr double kFlipReach = 110;         // m the ship slides while it flips upright to land
 constexpr double kMaxSteer = 24 * kDeg;
 
 double maxThrust(const Module& m, EngineGroup g, double pressure) {
@@ -82,9 +83,9 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
     const double alt = planet::altitude(b.pos);
     const Orbit orbit = orbitOf(b.pos, b.vel);
 
-    double stuck = 0;
-    for (const Module& m : b.modules) stuck += length(m.stuckRcs);
-    if (stuck > 0 && length(b.spin) > 0.03) { c.isolateRcs = true; decide(sim, "Shutting off the stuck thruster"); }
+    bool stuck = false;
+    for (const Module& m : b.modules) stuck = stuck || m.jetStuck();
+    if (stuck && length(b.spin) > 0.03) { c.isolateRcs = true; decide(sim, "Shutting off the stuck thruster"); }
 
     // How long until something blows up?
     double fuse = 1e9, hull = 1;
@@ -131,7 +132,7 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
         else if (phase_ == Phase::Entry && alt > 85000 && alt < 125000 && length(b.vel) > 3000) {
             if (ship.shield < 0.55) abandon("Heat shield will not hold: crew rides the capsule down");
             else if (ship.prop < 2200) abandon("Tanks are empty, no way to land: crew rides the capsule down");
-            else if (ship.fins < 0.4) abandon("Not enough control for entry: crew rides the capsule down");
+            else if (ship.flapHealth() < 0.4) abandon("Not enough control for entry: crew rides the capsule down");
         }
     }
 
@@ -363,17 +364,20 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             double lift = clamp((floorAlt - alt) / 8000 - vs / 220, -0.2, 2.5);
             if (b.mass > 90000 && alt < 45000) lift = std::max(lift, 1.6);
             c.nose = normalize(normalize(missWorld) * clamp(needed / 60, 0.05, 1) + up * lift);
-            if (b.dynamicPressure > 6000) {
+            if (b.dynamicPressure > 1500) {
                 const Vec3 v = normalize(wind);
-                const double a = angleBetween(v, c.nose);
-                if (a > 25 * kDeg && vs > 0) c.nose = normalize(lerp(v, c.nose, 25 * kDeg / a));
+                const double a = angleBetween(v, c.nose), q = b.dynamicPressure;
+                const double lim = (q > 6000 ? lerp(25.0, 5.0, clamp((q - 6000) / 9000, 0, 1)) : lerp(90.0, 25.0, (q - 1500) / 4500)) * kDeg;
+                if (a > lim && vs > 0) c.nose = normalize(lerp(v, c.nose, lim / a));
             }
-            c.belly = -missWorld;
+            c.belly = needed > 15 ? -missWorld : b.rot.rotate({0, 0, 1});
             c.maxRate = 0.3;
             const bool heavy = first.prop > kLandingPropellant + 3000;
             const bool pointed = dot(b.rot.rotate({0, 1, 0}), c.nose) > 0.9;
             c.thrust = pointed || alt < 5000 ? avail : avail * 0.3;
             if (needed < 25 && lift < 0.4) c.thrust = std::max(avail * 0.12, b.mass * needed);
+            // Nose first in thick air the ship wants to swap ends. Only the engines hold it.
+            if (b.dynamicPressure > 3000 && vs > 0) c.thrust = std::max(c.thrust, avail * 0.42);
             c.dumpPropellant = heavy && alt > 2500 && (needed < 250 || first.prop > 60000);
             const bool onTarget = needed < 4 && lift < 0.4 && !heavy;
             if (onTarget || first.prop < kLandingPropellant * 0.6 || (vs < 0 && alt < 3500 && !heavy)) {
@@ -405,7 +409,7 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     const Vec3 v = normalize(wind);
     const Module& ship = b.modules[0];
     c.thrust = 0;
-    c.maxRate = 0.3;
+    c.maxRate = 0.18;  // the flaps are strong but slow, so turn gently
     c.dumpPropellant = ship.prop > kLandingPropellant + 4000 && alt < 60000;
 
     if (t >= nextPredict_) {
@@ -413,6 +417,8 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
         impact_ = predictImpact(b.pos, b.vel, t, b.mass, kBellyDragArea);
         if (impact_.valid) {
             Vec3 miss = planet::kLandingSite - impact_.pos;
+            // The landing flip burns sideways before it burns up. Leave room for that.
+            if (alt < 12000) miss -= normalize(reject(planet::groundRotation(t).unrotate(b.rot.rotate({0, 1, 0})), {0, 1, 0})) * kFlipReach;
             miss.y = 0;
             const bool reachable = length(miss) < 400000;
             // Split the miss into along-track and cross-track. Along-track is steered by
@@ -439,12 +445,15 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
                 liftWant = normalize(reject(up, v));
                 steer_ = 16 * kDeg;
             }
+            steer_ *= clamp((alt - 700) / 1500, 0, 1);  // level off before the flip
             if (length(liftWant) > 0.5) lift_ = normalize(liftWant);
         }
     }
     // Pointing along +L with a tilt equals pointing along -L with the opposite tilt.
-    Vec3 axis = normalize(reject(lift_, v), anyPerpendicular(v));
     const Vec3 nose = b.rot.rotate({0, 1, 0});
+    Vec3 axis = normalize(reject(lift_, v), anyPerpendicular(v));
+    // Turning the whole ship to face a tiny miss is not worth it.
+    if (std::abs(steer_) < 3 * kDeg) axis = normalize(reject(nose, v), axis);
     double tilt = steer_;
     if (b.dynamicPressure < 20) {
         // No air yet: get into position, belly down the flight path, nose up.
@@ -452,6 +461,8 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
         tilt = 0;
     }
     if (dot(axis, nose) < 0) { axis = -axis; tilt = -tilt; }
+    // Until the ship has turned to face that way, lift would push it somewhere else.
+    tilt *= dot(axis, normalize(reject(nose, v), axis));
     c.nose = axis * std::cos(tilt) + v * std::sin(tilt);
     c.belly = v;
 
@@ -461,7 +472,7 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     const double thrust = std::max(main, backup) * 0.7;
     const double speed = -dot(wind, up);
     const double brake = std::max(1.0, thrust / b.mass - planet::kG0);
-    const double flipHeight = speed * 5.5 + speed * speed / (2 * brake) + 60;
+    const double flipHeight = speed * 7.0 + speed * speed / (2 * brake) + 60;
     if (alt < clamp(flipHeight, 250.0, 5000.0)) enter(sim, Phase::Landing);
 }
 
@@ -489,17 +500,22 @@ void Autopilot::land(const Sim& sim, const Body& b, Command& c) {
     const double vertical = planet::kG0 + climb;
 
     const double tgo = std::max(2.2, 2 * height / std::max(down, 3.0));
-    const double reachable = std::max(0.0, length(miss) - 600) > 0 ? 0 : 1;  // too far: just null the drift
-    Vec3 push = miss * (reachable * 5.0 / (tgo * tgo)) - slide * (3.6 / tgo);
-    const double limit = vertical * std::tan((height > 40 ? 16.0 : 5.0) * kDeg);
-    if (length(push) > std::abs(limit)) push = normalize(push) * std::abs(limit);
+    // Drift towards the pad, but never faster than a gentle lean can stop again in time.
+    // Too far away: just null the drift.
+    const double reachable = length(miss) > 600 ? 0 : 1;
+    const Vec3 drift = normalize(miss) * (reachable * std::min(length(miss) / (0.55 * tgo), 0.6 * tgo));
+    Vec3 push = (drift - slide) * (3.6 / tgo);
+    const double limit = std::max(vertical, 3.0) * std::tan((height > 40 ? 16.0 : 5.0) * kDeg);
+    if (length(push) > limit) push = normalize(push) * limit;
 
     const Vec3 a = push + up * std::max(vertical, 3.0);
     c.nose = normalize(a);
     c.belly = b.rot.rotate({0, 0, 1});
     c.maxRate = 0.7;
     const double facing = dot(b.rot.rotate({0, 1, 0}), c.nose);
-    c.thrust = facing > 0.85 ? clamp(length(a) * b.mass, avail * 0.08, avail) : avail * 0.12;
+    // Keep every engine lit until nearly down: they steer, and a restart takes two seconds.
+    const bool falling = facing < 0.85 || (height > 25 && down > wantDown * 0.5);
+    c.thrust = clamp(facing > 0.85 ? length(a) * b.mass : 0, avail * (falling ? 0.42 : 0.08), avail);
     c.legs = true;
     c.dumpPropellant = false;
 }
@@ -522,7 +538,7 @@ void Autopilot::flyCapsule(Sim& sim, const Body& b, Command& c) {
     c.belly = b.rot.rotate({0, 0, 1});
     c.maxRate = 0.6;
     c.nose = normalize(-wind, up);  // shield first
-    if (length(m.stuckRcs) > 0) c.isolateRcs = true;
+    if (m.jetStuck()) c.isolateRcs = true;
 
     switch (capsulePhase_) {
         case CapsulePhase::Escape: {

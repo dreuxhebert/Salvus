@@ -48,6 +48,7 @@ Sim::Load Sim::airLoads(const Body& b, const Vec3& pos, const Vec3& vel, const Q
             T += cross(arm, f);
             T.y -= 0.5 * rho * speed * m.finArea * m.fins * 9 * spin.y;
         }
+        addFlapLoads(m, base - b.cg, v, spin, rho, F, T);
         base += m.length;
     }
     // Lift on the nose. This is what makes rockets want to swap ends.

@@ -168,7 +168,6 @@ void Sim::stepBody(Body& b, int seat) {
             force += f;
             torque += cross(arm, f);
         }
-        torque += m.stuckRcs * m.rcs;
         base += m.length;
     }
 
@@ -401,7 +400,7 @@ void Sim::updateOutcome() {
     }
     if (!c || outcome_.crewHealth <= 0) { outcome_.crew = CrewFate::Lost; outcome_.crewHealth = 0; }
     else if (c->atRest()) outcome_.crew = outcome_.crewHealth > 0.75 ? CrewFate::Safe : CrewFate::Injured;
-    const bool crewDown = !c || c->atRest();
+    const bool crewDown = !c || c->atRest() || outcome_.crewHealth <= 0;
     // Crew home, ship still circling with no way down: call it.
     if (s && crewDown && outcome_.ship == ShipFate::Flying && planet::altitude(s->pos) > 120000 &&
         orbitOf(s->pos, s->vel).perigee > 110000 && (s->modules[0].prop <= 0 || time_ > 9000)) outcome_.ship = ShipFate::Lost;
@@ -433,7 +432,7 @@ void Sim::observe(float out[kObservationSize]) const {
         put(site.x / 1e5); put(site.z / 1e5); put(std::tanh(o.perigee / 2e5));
         put(double(b->modules.size()) / 3);
         put(m.propCapacity > 0 ? m.prop / m.propCapacity : 0);
-        put(engines); put(hull); put(fire); put(leak / 500); put(m.shield); put(m.rcs * m.fins);
+        put(engines); put(hull); put(fire); put(leak / 500); put(m.shield); put(m.jetHealth() * m.flapHealth());
         put(outcome_.crewHealth);
     }
 }
