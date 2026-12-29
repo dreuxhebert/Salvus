@@ -6,11 +6,14 @@
 #include "models.hpp"
 #include "raymath.h"
 #include "rlgl.h"
+#include "external/glad.h"
 
 namespace salvus {
 namespace {
 
-constexpr int kShadowSize = 2048;
+constexpr double kEarth = 6371000.0;
+// Texture units that raylib leaves alone
+enum Unit { kRays = 7, kBloom = 8, kDepth = 10, kMirror = 11, kNoise = 12, kShadow = 13, kShadowWide = 14, kSmoke = 15 };
 constexpr int kHdr = PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;
 
 Vector3 f3(Vec3 v) { return {float(v.x), float(v.y), float(v.z)}; }
@@ -38,10 +41,43 @@ Matrix openProjection(double fovy, double aspect, double nearPlane) {
     return m;
 }
 
-Shader compile(const assets::Blob* vs, const assets::Blob& fs, bool common) {
-    const std::string v = vs->text();
-    const std::string f = common ? "#version 330\n" + assets::common_glsl.text() + fs.text() : fs.text();
-    return LoadShaderFromMemory(v.c_str(), f.c_str());
+Shader compile(const assets::Blob& vs, const assets::Blob& fs, bool commonVs, bool commonFs) {
+    const std::string common = assets::common_glsl.text();
+    const std::string v = commonVs ? "#version 330\n#define VERTEX\n" + common + vs.text() : vs.text();
+    const std::string f = commonFs ? "#version 330\n" + common + fs.text() : fs.text();
+    Shader s = LoadShaderFromMemory(v.c_str(), f.c_str());
+    if (s.id == rlGetShaderIdDefault()) TraceLog(LOG_ERROR, "SALVUS: a shader did not compile");
+    rlEnableShader(s.id);
+    const std::pair<const char*, int> samplers[] = {{"uRays", kRays}, {"uBloom", kBloom}, {"uDepth", kDepth}, {"uMirror", kMirror},
+        {"uNoise", kNoise}, {"uShadowMap", kShadow}, {"uShadowWideMap", kShadowWide}, {"uSmokeMap", kSmoke}};
+    for (const auto& [name, unit] : samplers) {
+        const int loc = rlGetLocationUniform(s.id, name);
+        if (loc >= 0) rlSetUniform(loc, &unit, SHADER_UNIFORM_INT, 1);
+    }
+    rlDisableShader();
+    return s;
+}
+
+// Random corners for value noise: each texel holds itself and its three neighbours.
+unsigned int makeNoise() {
+    Rng rng(20261229);
+    std::vector<unsigned char> v(256 * 256), px(256 * 256 * 4);
+    for (auto& c : v) c = (unsigned char)rng.index(256);
+    for (int y = 0; y < 256; ++y) for (int x = 0; x < 256; ++x) {
+        unsigned char* p = &px[size_t(y * 256 + x) * 4];
+        const int x1 = (x + 1) & 255, y1 = (y + 1) & 255;
+        p[0] = v[size_t(y * 256 + x)]; p[1] = v[size_t(y * 256 + x1)]; p[2] = v[size_t(y1 * 256 + x)]; p[3] = v[size_t(y1 * 256 + x1)];
+    }
+    return rlLoadTexture(px.data(), 256, 256, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+}
+
+// How bright the scene is, so the camera can expose for it.
+double exposureFor(double altitude, double sunHeight, double fire) {
+    const double mass = 1 / (std::max(sunHeight, 0.0) + 0.045) * std::exp(-altitude / 8000);
+    const double sun = std::exp(-0.115 * mass) * smoothstep(-0.05 - 0.02 * altitude / 10000, 0.06, sunHeight);
+    const double light = 4.3 * sun * (0.45 + 0.55 * std::max(sunHeight, 0.0)) + 0.55 * smoothstep(-0.2, 0.35, sunHeight) + 0.05 + fire;
+    const double ground = 0.62 * std::pow(2.35 / light, 0.72);
+    return lerp(std::min(ground, 4.2), 0.40, smoothstep(3000, 45000, altitude) * smoothstep(-0.25, 0.1, sunHeight));
 }
 
 }  // namespace
@@ -49,6 +85,14 @@ Shader compile(const assets::Blob* vs, const assets::Blob& fs, bool common) {
 void Renderer::set(Shader& s, const char* n, float v) {
     const int loc = GetShaderLocation(s, n);
     if (loc >= 0) SetShaderValue(s, loc, &v, SHADER_UNIFORM_FLOAT);
+}
+void Renderer::set(Shader& s, const char* n, int v) {
+    const int loc = GetShaderLocation(s, n);
+    if (loc >= 0) SetShaderValue(s, loc, &v, SHADER_UNIFORM_INT);
+}
+void Renderer::set(Shader& s, const char* n, const Matrix& v) {
+    const int loc = GetShaderLocation(s, n);
+    if (loc >= 0) SetShaderValueMatrix(s, loc, v);
 }
 void Renderer::set(Shader& s, const char* n, Vec3 v) {
     const Vector3 f = f3(v);
@@ -74,10 +118,17 @@ Renderer::Target Renderer::makeTarget(int w, int h, int format, bool depth) {
         rlFramebufferAttach(t.fbo, t.color, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     }
     if (depth) {
-        t.depth = rlLoadTextureDepth(t.w, t.h, false);
+        // Made by hand so that its format matches the multisampled one exactly.
+        glGenTextures(1, &t.depth);
+        glBindTexture(GL_TEXTURE_2D, t.depth);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT32F, t.w, t.h, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+        for (GLenum k : {GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER}) glTexParameteri(GL_TEXTURE_2D, k, GL_NEAREST);
+        for (GLenum k : {GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T}) glTexParameteri(GL_TEXTURE_2D, k, GL_CLAMP_TO_EDGE);
+        glBindTexture(GL_TEXTURE_2D, 0);
         rlFramebufferAttach(t.fbo, t.depth, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
     }
-    if (!format) rlActiveDrawBuffers(0);
+    rlEnableFramebuffer(t.fbo);     // attaching unbinds it
+    if (!format) { glDrawBuffer(GL_NONE); glReadBuffer(GL_NONE); }
     if (!rlFramebufferComplete(t.fbo)) TraceLog(LOG_WARNING, "SALVUS: framebuffer %dx%d is incomplete", t.w, t.h);
     rlDisableFramebuffer();
     return t;
@@ -86,66 +137,133 @@ Renderer::Target Renderer::makeTarget(int w, int h, int format, bool depth) {
 void Renderer::freeTarget(Target& t) {
     if (t.color) rlUnloadTexture(t.color);
     if (t.depth) rlUnloadTexture(t.depth);
-    if (t.fbo) rlUnloadFramebuffer(t.fbo);
+    if (t.fbo) glDeleteFramebuffers(1, &t.fbo);
     t = {};
 }
 
-void Renderer::load(float scale) {
+void Renderer::load(float scale, int quality) {
     using namespace assets;
     renderScale = scale;
-    sky_ = compile(&quad_vs, sky_fs, true);
-    lit_ = compile(&lit_vs, lit_fs, true);
-    plume_ = compile(&plume_vs, plume_fs, true);
-    smoke_ = compile(&smoke_vs, smoke_fs, true);
-    shadow_ = compile(&shadow_vs, shadow_fs, false);
-    down_ = compile(&quad_vs, down_fs, false);
-    up_ = compile(&quad_vs, up_fs, false);
-    final_ = compile(&quad_vs, final_fs, false);
-    fxaa_ = compile(&quad_vs, fxaa_fs, false);
+    sky_ = compile(quad_vs, sky_fs, false, true);
+    clouds_ = compile(quad_vs, clouds_fs, false, true);
+    cloudsMix_ = compile(quad_vs, clouds_mix_fs, false, false);
+    lit_ = compile(lit_vs, lit_fs, false, true);
+    plume_ = compile(plume_vs, plume_fs, true, true);
+    smoke_ = compile(smoke_vs, smoke_fs, true, true);
+    shadow_ = compile(shadow_vs, shadow_fs, false, false);
+    rays_ = compile(quad_vs, rays_fs, false, false);
+    down_ = compile(quad_vs, down_fs, false, false);
+    up_ = compile(quad_vs, up_fs, false, false);
+    final_ = compile(quad_vs, final_fs, false, false);
+    fxaa_ = compile(quad_vs, fxaa_fs, false, false);
+    smokeShadow_ = LoadShaderFromMemory(nullptr, smoke_shadow_fs.text().c_str());
 
     lit_.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(lit_, "matModel");
-    lit_.locs[SHADER_LOC_MAP_METALNESS] = GetShaderLocation(lit_, "uShadowMap");
     lit_.locs[SHADER_LOC_MAP_NORMAL] = GetShaderLocation(lit_, "uDecal");
     plume_.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(plume_, "matModel");
     litMat_ = LoadMaterialDefault(); litMat_.shader = lit_;
     shadowMat_ = LoadMaterialDefault(); shadowMat_.shader = shadow_;
     plumeMat_ = LoadMaterialDefault(); plumeMat_.shader = plume_;
 
-    shadowMap_ = makeTarget(kShadowSize, kShadowSize, 0, true);
+    noise_ = makeNoise();
+    smokeMap_ = makeTarget(512, 512, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, false);
     MeshBuilder b;
     b.box({0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {});
     cube_ = b.upload();
+    setQuality(quality);
+}
+
+void Renderer::setQuality(int q) {
+    quality_ = int(clamp(q, 0, int(std::size(kQualities)) - 1));
+    width_ = 0;                // rebuild everything sized by it
+    freeTarget(shadowMap_); freeTarget(shadowWide_);
+    shadowMap_ = makeTarget(kQualities[quality_].shadowSize, kQualities[quality_].shadowSize, 0, true);
+    shadowWide_ = makeTarget(kQualities[quality_].shadowSize, kQualities[quality_].shadowSize, 0, true);
+    wideSun_ = {};
 }
 
 void Renderer::resize(int w, int h) {
-    if (w == width_ && h == height_) return;
-    width_ = w; height_ = h;
-    freeTarget(scene_); freeTarget(ldr_);
+    if (w == width_ && h == height_ && renderScale == builtScale_) return;
+    width_ = w; height_ = h; builtScale_ = renderScale;
+    for (Target* t : {&solid_, &ldr_, &sum_, &mirror_, &cloud_, &ray_}) freeTarget(*t);
     for (Target& t : bloom_) freeTarget(t);
+    if (openFbo_) glDeleteFramebuffers(1, &openFbo_);
+    if (multiFbo_) { glDeleteFramebuffers(1, &multiFbo_); glDeleteRenderbuffers(1, &multiColor_); glDeleteRenderbuffers(1, &multiDepth_); }
+    openFbo_ = multiFbo_ = 0;
+
     const int sw = std::max(16, int(w * renderScale)), sh = std::max(16, int(h * renderScale));
-    scene_ = makeTarget(sw, sh, kHdr, true);
+    solid_ = makeTarget(sw, sh, kHdr, true);
+    openFbo_ = rlLoadFramebuffer();
+    rlEnableFramebuffer(openFbo_);
+    rlFramebufferAttach(openFbo_, solid_.color, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+    rlDisableFramebuffer();
     ldr_ = makeTarget(sw, sh, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, false);
+    sum_ = makeTarget(sw, sh, kHdr, false);
+    cloud_ = makeTarget((sw + 1) / 2, (sh + 1) / 2, kHdr, false);
+    mirror_ = makeTarget(sw / 2, sh / 2, kHdr, true);
+    ray_ = makeTarget(sw / 4, sh / 4, kHdr, false);
     for (int i = 0; i < 6; ++i) bloom_[i] = makeTarget(sw >> (i + 1), sh >> (i + 1), kHdr, false);
+
+    GLint most = 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &most);
+    samples_ = std::min<int>(kQualities[quality_].samples, most);
+    if (samples_ > 1) {
+        glGenRenderbuffers(1, &multiColor_);
+        glBindRenderbuffer(GL_RENDERBUFFER, multiColor_);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples_, GL_RGBA16F, sw, sh);
+        glGenRenderbuffers(1, &multiDepth_);
+        glBindRenderbuffer(GL_RENDERBUFFER, multiDepth_);
+        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples_, GL_DEPTH_COMPONENT32F, sw, sh);
+        glGenFramebuffers(1, &multiFbo_);
+        glBindFramebuffer(GL_FRAMEBUFFER, multiFbo_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, multiColor_);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, multiDepth_);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            TraceLog(LOG_WARNING, "SALVUS: no multisampling on this graphics card");
+            glDeleteFramebuffers(1, &multiFbo_); glDeleteRenderbuffers(1, &multiColor_); glDeleteRenderbuffers(1, &multiDepth_);
+            multiFbo_ = 0;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    }
 }
 
-void Renderer::bindScene(Shader& s, const Frame& f) {
-    const Vec3 centre = f.view.pos + Vec3{0, 6371000.0, 0};
+void Renderer::bindTexture(int unit, unsigned int id) {
+    rlActiveTextureSlot(unit);
+    if (id) rlEnableTexture(id); else rlDisableTexture();
+    rlActiveTextureSlot(0);
+}
+
+void Renderer::bindScene(Shader& s, const Frame& f, const Lens& lens) {
+    const Vec3 centre = lens.pos + Vec3{0, kEarth, 0};
+    const double h = length(centre) - kEarth;
     set(s, "uCamUp", normalize(centre));
-    set(s, "uCamH", float(std::max(0.3, length(centre) - 6371000.0)));
-    set(s, "uCamPos", f.view.pos);
-    set(s, "uForward", f.view.forward);
+    set(s, "uCamH", float(h >= 0 ? std::max(0.3, h) : h));   // below ground only for the reflection
+    set(s, "uCamPos", lens.pos);
+    set(s, "uForward", lens.fwd);
     set(s, "uSun", f.sun);
     set(s, "uTime", float(std::fmod(f.time, 3600.0)));
     set(s, "uFire", f.fireColor);
-    set(s, "uFirePos", f.firePos - f.view.pos);
-    set(s, "uShadowOn", 1.0f);
-    const int loc = GetShaderLocation(s, "uShadowMat");
-    if (loc >= 0) SetShaderValueMatrix(s, loc, shadowMatrix_);
+    set(s, "uFirePos", f.firePos - lens.pos);
+    set(s, "uFlood", float(f.flood));
+    set(s, "uShadowOn", f.nearBase ? 2.0f : 1.0f);
+    // The matrices were made around the real camera
+    const Vec3 shift = lens.pos - f.view.pos;
+    const Matrix move = MatrixTranslate(float(shift.x), float(shift.y), float(shift.z));
+    set(s, "uShadowMat", MatrixMultiply(move, shadowMatrix_));
+    set(s, "uShadowWide", MatrixMultiply(move, wideMatrix_));
+    set(s, "uSmokeMat", MatrixMultiply(move, smokeMatrix_));
+    set(s, "uRight", lens.right * (lens.tanHalf * lens.aspect));
+    set(s, "uUpv", lens.up * lens.tanHalf);
+}
+
+void Renderer::use(const Lens& lens) {
+    rlSetMatrixProjection(lens.proj);
+    rlSetMatrixModelview(lens.view);
 }
 
 void Renderer::quad(Shader& s, unsigned int texture, const Target* out, int w, int h) {
     if (out) { rlEnableFramebuffer(out->fbo); rlViewport(0, 0, out->w, out->h); }
-    else { rlDisableFramebuffer(); rlViewport(0, 0, w, h); }
+    else if (w) { rlDisableFramebuffer(); rlViewport(0, 0, w, h); }
     rlEnableShader(s.id);
     if (texture) {
         const int unit = 0;
@@ -158,32 +276,155 @@ void Renderer::quad(Shader& s, unsigned int texture, const Target* out, int w, i
     rlDisableShader();
 }
 
-void Renderer::drawItems(const Frame& f, Shader& s, bool shadowPass, bool plasmaPass) {
-    Material& mat = shadowPass ? shadowMat_ : litMat_;
-    if (!shadowPass) {
-        mat.maps[MATERIAL_MAP_METALNESS].texture = {shadowMap_.depth, kShadowSize, kShadowSize, 1, PIXELFORMAT_UNCOMPRESSED_R32};
-        mat.maps[MATERIAL_MAP_NORMAL].texture = decal_;
-    }
+void Renderer::drawItems(const Frame& f, const Lens& lens, Shader& s, bool shadow, bool plasma, bool fixedOnly) {
+    Material& mat = shadow ? shadowMat_ : litMat_;
+    if (!shadow) mat.maps[MATERIAL_MAP_NORMAL].texture = decal_;
     for (const DrawItem& d : f.items) {
-        if (shadowPass && !d.castsShadow) continue;
-        if (plasmaPass ? d.plasma <= 0.01 : d.shock) continue;
-        if (!shadowPass) {
+        if (shadow && !d.castsShadow) continue;
+        if (fixedOnly && !d.fixed) continue;
+        if (plasma && d.plasma <= 0.01) continue;
+        if (!shadow) {
             set(s, "uSoot", float(d.soot));
             set(s, "uHeat", float(d.heat));
+            set(s, "uFrost", float(d.frost));
             set(s, "uThrottle", float(d.throttle));
             set(s, "uLamp", float(d.lamp));
-            set(s, "uPlasma", plasmaPass ? float(d.plasma) : 0.0f);
-            set(s, "uInflate", plasmaPass && !d.shock ? 0.06f : 0.0f);
-            set(s, "uShock", d.shock ? 1.0f : 0.0f);
+            set(s, "uPlasma", plasma ? float(d.plasma) : 0.0f);
+            set(s, "uInflate", plasma ? 0.06f : 0.0f);
             const int n = std::min<int>(6, int(d.scars.size()));
-            SetShaderValue(s, GetShaderLocation(s, "uScarCount"), &n, SHADER_UNIFORM_INT);
+            set(s, "uScarCount", n);
             if (n) SetShaderValueV(s, GetShaderLocation(s, "uScars"), d.scars.data(), SHADER_UNIFORM_VEC4, n);
         }
-        DrawMesh(*d.mesh, mat, place(d.pos - f.view.pos, d.rot, d.scale));
+        DrawMesh(*d.mesh, mat, place(d.pos - lens.pos, d.rot, d.scale));
     }
 }
 
-void Renderer::draw(const Frame& f, int width, int height) {
+void Renderer::shadowPass(const Frame& f, const Target& map, const Matrix& view, const Matrix& proj, bool fixedOnly) {
+    rlEnableFramebuffer(map.fbo);
+    rlViewport(0, 0, map.w, map.h);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    rlSetMatrixProjection(proj);
+    rlSetMatrixModelview(view);
+    Lens lens;
+    lens.pos = f.view.pos;
+    drawItems(f, lens, shadow_, true, false, fixedOnly);
+}
+
+// Smoke shades itself: walk the puffs from the sunny side to the dark side, adding up how
+// much smoke each patch of sunlight has already been through.
+void Renderer::lightPuffs(Frame& f) {
+    if (f.puffs.empty()) return;
+    const Vec3 e1 = anyPerpendicular(f.sun), e2 = cross(f.sun, e1);
+    std::vector<std::pair<double, int>> order;
+    order.reserve(f.puffs.size());
+    std::vector<double> sizes;
+    for (size_t i = 0; i < f.puffs.size(); ++i) {
+        if (dot(f.puffs[i].streak, f.puffs[i].streak) > 0) continue;
+        order.push_back({-dot(f.puffs[i].pos - f.view.pos, f.sun), int(i)});
+        sizes.push_back(f.puffs[i].size);
+    }
+    if (order.empty()) return;
+    std::sort(order.begin(), order.end());
+    std::nth_element(sizes.begin(), sizes.begin() + long(sizes.size() / 2), sizes.end());
+    const double cell = std::max(0.4, sizes[sizes.size() / 2] * 0.45);
+    constexpr int kGrid = 256;                 // wraps round; far-apart puffs rarely share a cell
+    static std::vector<float> grid;
+    grid.assign(kGrid * kGrid, 0.0f);
+    for (const auto& [depth, i] : order) {
+        Puff& p = f.puffs[size_t(i)];
+        const Vec3 at = p.pos - f.view.pos;
+        const double u = dot(at, e1) / cell, v = dot(at, e2) / cell, r = std::max(0.7, p.size * 0.62 / cell);
+        const int reach = std::min(6, int(std::ceil(r)));
+        const double stride = std::max(1.0, r / reach);
+        double tau = 0, total = 0;
+        for (int y = -reach; y <= reach; ++y) for (int x = -reach; x <= reach; ++x) {
+            const double w = 1 - (x * x + y * y) * stride * stride / (r * r + 0.5);
+            if (w <= 0) continue;
+            float& g = grid[size_t((int(std::floor(v + y * stride)) & (kGrid - 1)) * kGrid + (int(std::floor(u + x * stride)) & (kGrid - 1)))];
+            tau += g * w; total += w;
+            g += float(p.alpha * 0.85 * w * std::min(1.0, p.size * p.size / (cell * cell)));
+        }
+        p.light = float(std::exp(-0.62 * tau / std::max(total, 1e-6)));
+    }
+}
+
+void Renderer::drawPuffs(const Frame& f, const Lens& lens, bool useDepth) {
+    if (f.puffs.empty()) return;
+    std::vector<std::pair<float, int>> order;
+    order.reserve(f.puffs.size());
+    for (size_t i = 0; i < f.puffs.size(); ++i) {
+        const double z = dot(f.puffs[i].pos - lens.pos, lens.fwd);
+        if (z > -f.puffs[i].size) order.push_back({float(z), int(i)});
+    }
+    std::sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first > b.first; });
+    bindScene(smoke_, f, lens);
+    set(smoke_, "uCamRight", lens.right);
+    set(smoke_, "uCamTop", lens.up);
+    set(smoke_, "uUseDepth", useDepth ? 1.0f : 0.0f);
+    BeginShaderMode(smoke_);
+    for (const auto& [z, i] : order) {
+        const Puff& p = f.puffs[size_t(i)];
+        rlCheckRenderBatchLimit(4);
+        const Vec3 c = p.pos - lens.pos;
+        Vec3 x, y;
+        float seed = p.seed;
+        const bool spark = dot(p.streak, p.streak) > 0;
+        if (spark) {
+            y = p.streak;
+            x = normalize(cross(y, c)) * std::max(double(p.size), length(c) * lens.tanHalf * 0.0022);
+            seed = 2000;
+        } else {
+            const float turn = p.seed * 6.2832f;   // also turns slowly, since the seed drifts
+            x = (lens.right * std::cos(turn) + lens.up * std::sin(turn)) * p.size;
+            y = (lens.up * std::cos(turn) - lens.right * std::sin(turn)) * p.size;
+        }
+        rlSetTexture(rlGetTextureIdDefault());
+        rlBegin(RL_QUADS);
+        auto byte = [](double v) { return (unsigned char)(clamp(v, 0, 1) * 255 + 0.5); };
+        rlColor4ub(byte(p.shade), byte(p.light), byte(p.clean), byte(p.alpha));
+        rlNormal3f(p.heat, seed, p.size);
+        const Vec3 v[4] = {c - x - y, c + x - y, c + x + y, c - x + y};
+        const float uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        for (int k = 0; k < 4; ++k) { rlTexCoord2f(uv[k][0], uv[k][1]); rlVertex3f(float(v[k].x), float(v[k].y), float(v[k].z)); }
+        rlEnd();
+    }
+    rlSetTexture(0);
+    rlDrawRenderBatchActive();
+    EndShaderMode();
+    rlSetBlendMode(RL_BLEND_ALPHA_PREMULTIPLY);
+}
+
+void Renderer::drawPlumes(const Frame& f, const Lens& lens, bool useDepth) {
+    for (const PlumeItem& p : f.plumes) {
+        double reach = 0;
+        for (const Vector4& j : p.jets) reach = std::max(reach, std::hypot(double(j.x), double(j.z)));
+        const double wide = reach + p.size * 6 + p.length * (0.10 + 0.75 * p.spread);
+        bindScene(plume_, f, lens);
+        set(plume_, "uBoxMin", Vec3{-wide, -p.length, -wide});
+        set(plume_, "uBoxMax", Vec3{wide, 0.4, wide});
+        set(plume_, "uEye", p.rot.unrotate(lens.pos - p.pos));
+        set(plume_, "uSpread", float(p.spread));
+        set(plume_, "uLength", float(p.length));
+        set(plume_, "uSize", float(p.size));
+        set(plume_, "uReach", float(reach));
+        set(plume_, "uGround", float(p.ground));
+        set(plume_, "uUseDepth", useDepth ? 1.0f : 0.0f);
+        const int n = std::min<int>(9, int(p.jets.size()));
+        set(plume_, "uJetCount", n);
+        SetShaderValueV(plume_, GetShaderLocation(plume_, "uJets"), p.jets.data(), SHADER_UNIFORM_VEC4, n);
+        // Draw only the far side of the box, so it still works with the camera inside it.
+        const bool flipped = dot(cross(lens.right, lens.up), lens.fwd) > 0;
+        rlEnableBackfaceCulling();
+        rlSetCullFace(flipped ? RL_CULL_FACE_BACK : RL_CULL_FACE_FRONT);
+        DrawMesh(cube_, plumeMat_, place(p.pos - lens.pos, p.rot, {1, 1, 1}));
+        rlSetCullFace(RL_CULL_FACE_BACK);
+        rlDisableBackfaceCulling();
+    }
+}
+
+void Renderer::draw(const Frame& input, int width, int height, int slice, int slices) {
+    Frame f = input;
+    const Quality& q = kQualities[quality_];
     rlDrawRenderBatchActive();
     resize(width, height);
     const Matrix oldProj = rlGetMatrixProjection(), oldView = rlGetMatrixModelview();
@@ -191,122 +432,184 @@ void Renderer::draw(const Frame& f, int width, int height) {
     rlDisableBackfaceCulling();
     rlEnableDepthTest();
     rlEnableDepthMask();
+    bindTexture(kDepth, 0);
+    bindTexture(kMirror, 0);
+    bindTexture(kNoise, noise_);
 
-    // Shadows, seen from the sun, around whatever we are looking at
-    const Vec3 centre = f.shadowCentre - f.view.pos;
-    const double r = f.shadowRadius;
-    const Vec3 side = anyPerpendicular(f.sun);
-    const Matrix lightView = MatrixLookAt(f3(centre + f.sun * (r * 3)), f3(centre), f3(side));
-    const Matrix lightProj = MatrixOrtho(-r, r, -r, r, 1.0, r * 6);
-    shadowMatrix_ = MatrixMultiply(lightView, lightProj);
-    rlEnableFramebuffer(shadowMap_.fbo);
-    rlViewport(0, 0, kShadowSize, kShadowSize);
-    rlClearScreenBuffers();
-    rlSetMatrixProjection(lightProj);
-    rlSetMatrixModelview(lightView);
-    drawItems(f, shadow_, true, false);
+    // The camera, and its reflection in the water
+    Lens lens;
+    lens.pos = f.view.pos;
+    lens.fwd = normalize(f.view.forward);
+    lens.right = normalize(cross(lens.fwd, f.view.up));
+    lens.up = cross(lens.right, lens.fwd);
+    lens.tanHalf = std::tan(f.view.fov * kDeg / 2);
+    lens.aspect = double(width) / height;
+    auto finish = [&](Lens& l) {
+        l.proj = openProjection(f.view.fov * kDeg, l.aspect, 0.15);
+        const Vector3 r = f3(l.right), u = f3(l.up), b = f3(-l.fwd);
+        l.view = {r.x, r.y, r.z, 0, u.x, u.y, u.z, 0, b.x, b.y, b.z, 0, 0, 0, 0, 1};
+    };
+    finish(lens);
+    Lens under = lens;
+    for (Vec3* v : {&under.pos, &under.fwd, &under.right, &under.up}) v->y = -v->y;
+    finish(under);
 
-    // Planet and sky
-    const double fov = f.view.fov * kDeg, aspect = double(width) / height, tanHalf = std::tan(fov / 2);
-    const Vec3 fwd = normalize(f.view.forward), right = normalize(cross(fwd, f.view.up)), up = cross(right, fwd);
-    rlEnableFramebuffer(scene_.fbo);
-    rlViewport(0, 0, scene_.w, scene_.h);
+    // Shadows, seen from the sun: a sharp map around the subject and a wide one of the base
+    auto sunView = [&](const Vec3& centre, double r, Matrix& view, Matrix& proj) {
+        const Vec3 c = centre - f.view.pos;
+        view = MatrixLookAt(f3(c + f.sun * (r * 3)), f3(c), f3(anyPerpendicular(f.sun)));
+        proj = MatrixOrtho(-r, r, -r, r, 1.0, r * 6);
+        return MatrixMultiply(view, proj);
+    };
+    Matrix view, proj;
+    shadowMatrix_ = sunView(f.shadowCentre, f.shadowRadius, view, proj);
+    shadowPass(f, shadowMap_, view, proj, false);
+    if (f.nearBase) {
+        wideMatrix_ = sunView({-60, 0, 60}, 760, view, proj);
+        if (length(wideSun_ - f.sun) > 0.0008) {
+            shadowPass(f, shadowWide_, view, proj, true);
+            wideSun_ = f.sun;
+        }
+    }
+    bindTexture(kShadow, shadowMap_.depth);
+    bindTexture(kShadowWide, shadowWide_.depth);
+
+    lightPuffs(f);
+    {   // Smoke shadow: sunlight multiplied down puff by puff
+        smokeMatrix_ = sunView({f.shadowCentre.x, 0, f.shadowCentre.z}, 420, view, proj);
+        rlEnableFramebuffer(smokeMap_.fbo);
+        rlViewport(0, 0, smokeMap_.w, smokeMap_.h);
+        rlClearColor(255, 255, 255, 255);
+        glClear(GL_COLOR_BUFFER_BIT);
+        const double low = length(f.view.pos + Vec3{0, kEarth, 0}) - kEarth;
+        if (!f.puffs.empty() && low < 8000 && f.sun.y > 0.01) {
+            rlDisableDepthTest();
+            rlEnableColorBlend();
+            rlSetBlendFactors(GL_ZERO, GL_ONE_MINUS_SRC_ALPHA, GL_FUNC_ADD);
+            rlSetBlendMode(RL_BLEND_CUSTOM);
+            rlSetMatrixProjection(proj);
+            rlSetMatrixModelview(view);
+            const Vec3 e1 = anyPerpendicular(f.sun), e2 = cross(f.sun, e1);
+            BeginShaderMode(smokeShadow_);
+            for (const Puff& p : f.puffs) {
+                if (p.size < 1.5 || dot(p.streak, p.streak) > 0) continue;
+                rlCheckRenderBatchLimit(4);
+                const Vec3 c = p.pos - f.view.pos, x = e1 * p.size, y = e2 * p.size;
+                rlSetTexture(rlGetTextureIdDefault());
+                rlBegin(RL_QUADS);
+                rlColor4ub(0, 0, 0, (unsigned char)(clamp(p.alpha * 0.45, 0, 1) * 255));
+                const Vec3 v[4] = {c - x - y, c + x - y, c + x + y, c - x + y};
+                const float uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+                for (int k = 0; k < 4; ++k) { rlTexCoord2f(uv[k][0], uv[k][1]); rlVertex3f(float(v[k].x), float(v[k].y), float(v[k].z)); }
+                rlEnd();
+            }
+            rlSetTexture(0);
+            rlDrawRenderBatchActive();
+            EndShaderMode();
+            rlDisableColorBlend();
+            rlEnableDepthTest();
+        }
+        bindTexture(kSmoke, smokeMap_.color);
+    }
+
+    auto startBlend = [] {
+        rlEnableColorBlend();
+        rlSetBlendMode(RL_BLEND_ALPHA_PREMULTIPLY);
+        rlDisableDepthMask();
+        rlDisableDepthTest();
+    };
+    auto stopBlend = [] {
+        rlDrawRenderBatchActive();
+        rlDisableColorBlend();
+        rlEnableDepthMask();
+        rlEnableDepthTest();
+    };
+
+    // What the water sees
+    const bool mirror = q.mirror && f.nearBase && lens.pos.y < 700;
+    if (mirror) {
+        rlEnableFramebuffer(mirror_.fbo);
+        rlViewport(0, 0, mirror_.w, mirror_.h);
+        rlClearColor(0, 0, 0, 0);
+        rlClearScreenBuffers();
+        use(under);
+        bindScene(lit_, f, under);
+        set(lit_, "uWind", f.wind);
+        drawItems(f, under, lit_, false, false);
+        startBlend();
+        drawPuffs(f, under, false);
+        use(under);
+        drawPlumes(f, under, false);
+        stopBlend();
+        bindTexture(kMirror, mirror_.color);
+    }
+
+    // Solid things, then planet and sky behind them. The camera sits at the origin so
+    // floats stay precise anywhere.
+    rlEnableFramebuffer(multiFbo_ ? multiFbo_ : solid_.fbo);
+    rlViewport(0, 0, solid_.w, solid_.h);
     rlClearColor(0, 0, 0, 255);
     rlClearScreenBuffers();
-    bindScene(sky_, f);
-    set(sky_, "uRight", right * (tanHalf * aspect));
-    set(sky_, "uUpv", up * tanHalf);
-    set(sky_, "uPixel", float(2 * tanHalf / scene_.h));
-    rlEnableShader(sky_.id);
-    const int shadowUnit = 1;
-    rlActiveTextureSlot(1);
-    rlEnableTexture(shadowMap_.depth);
-    rlSetUniform(GetShaderLocation(sky_, "uShadowMap"), &shadowUnit, SHADER_UNIFORM_INT, 1);
-    rlLoadDrawQuad();
-    rlActiveTextureSlot(1);
-    rlDisableTexture();
-    rlActiveTextureSlot(0);
-
-    // Solid things. The camera sits at the origin so floats stay precise anywhere.
-    const Matrix proj = openProjection(fov, aspect, 0.15);
-    const Matrix view = MatrixLookAt({0, 0, 0}, f3(fwd), f3(up));
-    rlSetMatrixProjection(proj);
-    rlSetMatrixModelview(view);
-    bindScene(lit_, f);
+    use(lens);
+    bindScene(lit_, f, lens);
     set(lit_, "uWind", f.wind);
-    drawItems(f, lit_, false, false);
-
-    // Glow and smoke: blended, no depth writes
-    rlEnableColorBlend();
-    rlSetBlendMode(RL_BLEND_ALPHA_PREMULTIPLY);
-    rlDisableDepthMask();
-    drawItems(f, lit_, false, true);
-
-    if (!f.puffs.empty()) {
-        std::vector<std::pair<float, int>> order;
-        order.reserve(f.puffs.size());
-        for (size_t i = 0; i < f.puffs.size(); ++i) {
-            const double z = dot(f.puffs[i].pos - f.view.pos, fwd);
-            if (z > -f.puffs[i].size) order.push_back({float(z), int(i)});
-        }
-        std::sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first > b.first; });
-        bindScene(smoke_, f);
-        set(smoke_, "uCamRight", right);
-        set(smoke_, "uCamTop", up);
-        BeginShaderMode(smoke_);
-        rlSetTexture(rlGetTextureIdDefault());
-        for (const auto& [z, i] : order) {
-            const Puff& p = f.puffs[size_t(i)];
-            rlCheckRenderBatchLimit(4);
-            const Vec3 c = p.pos - f.view.pos;
-            const float turn = p.seed * 6.2832f;
-            const Vec3 x = (right * std::cos(turn) + up * std::sin(turn)) * p.size, y = (up * std::cos(turn) - right * std::sin(turn)) * p.size;
-            rlSetTexture(rlGetTextureIdDefault());
-            rlBegin(RL_QUADS);
-            rlColor4ub(p.r, p.g, p.b, (unsigned char)(clamp(p.alpha, 0, 1) * 255));
-            rlNormal3f(p.heat, p.seed, p.size);
-            const Vec3 v[4] = {c - x - y, c + x - y, c + x + y, c - x + y};
-            const float uv[4][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-            for (int k = 0; k < 4; ++k) { rlTexCoord2f(uv[k][0], uv[k][1]); rlVertex3f(float(v[k].x), float(v[k].y), float(v[k].z)); }
-            rlEnd();
-        }
-        rlSetTexture(0);
-        rlDrawRenderBatchActive();
-        EndShaderMode();
-        rlSetBlendMode(RL_BLEND_ALPHA_PREMULTIPLY);
+    drawItems(f, lens, lit_, false, false);
+    bindScene(sky_, f, lens);
+    set(sky_, "uPixel", float(2 * lens.tanHalf / solid_.h));
+    set(sky_, "uScreen", Vector2{float(solid_.w), float(solid_.h)});
+    set(sky_, "uMirrorOn", mirror ? 1.0f : 0.0f);
+    glDepthFunc(GL_LEQUAL);
+    quad(sky_, 0, nullptr, 0, 0);
+    if (multiFbo_) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, multiFbo_);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, solid_.fbo);
+        glBlitFramebuffer(0, 0, solid_.w, solid_.h, 0, 0, solid_.w, solid_.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        glBlitFramebuffer(0, 0, solid_.w, solid_.h, 0, 0, solid_.w, solid_.h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     }
+    rlEnableFramebuffer(openFbo_);
+    bindTexture(kDepth, solid_.depth);
+    Target open = solid_;
+    open.fbo = openFbo_;
 
-    for (const PlumeItem& p : f.plumes) {
-        double reach = 0;
-        for (const Vector4& j : p.jets) reach = std::max(reach, std::hypot(double(j.x), double(j.z)));
-        const double wide = reach + p.size * 4 + p.length * (0.08 + 0.75 * p.spread);
-        bindScene(plume_, f);
-        set(plume_, "uBoxMin", Vec3{-wide, -p.length, -wide});
-        set(plume_, "uBoxMax", Vec3{wide, 0.4, wide});
-        set(plume_, "uEye", p.rot.unrotate(f.view.pos - p.pos));
-        set(plume_, "uSpread", float(p.spread));
-        set(plume_, "uLength", float(p.length));
-        set(plume_, "uSize", float(p.size));
-        set(plume_, "uReach", float(reach));
-        const int n = std::min<int>(9, int(p.jets.size()));
-        SetShaderValue(plume_, GetShaderLocation(plume_, "uJetCount"), &n, SHADER_UNIFORM_INT);
-        SetShaderValueV(plume_, GetShaderLocation(plume_, "uJets"), p.jets.data(), SHADER_UNIFORM_VEC4, n);
-        // Draw only the far side of the box, so it still works with the camera inside it.
-        rlEnableBackfaceCulling();
-        rlSetCullFace(RL_CULL_FACE_FRONT);
-        DrawMesh(cube_, plumeMat_, place(p.pos - f.view.pos, p.rot, {1, 1, 1}));
-        rlSetCullFace(RL_CULL_FACE_BACK);
-        rlDisableBackfaceCulling();
+    // Clouds
+    const double camAlt = length(f.view.pos + Vec3{0, kEarth, 0}) - kEarth;
+    if (camAlt < 34000) {
+        rlDisableDepthTest();
+        bindScene(clouds_, f, lens);
+        set(clouds_, "uSteps", q.cloudSteps);
+        quad(clouds_, 0, &cloud_, 0, 0);
+        startBlend();
+        quad(cloudsMix_, cloud_.color, &open, 0, 0);
     }
-
-    // Bloom, tone map, smooth edges
-    rlDisableColorBlend();
+    startBlend();
+    rlEnableFramebuffer(openFbo_);
+    rlViewport(0, 0, open.w, open.h);
+    use(lens);
+    bindScene(lit_, f, lens);
+    drawItems(f, lens, lit_, false, true);
+    drawPuffs(f, lens, true);
+    use(lens);
+    drawPlumes(f, lens, true);
+    stopBlend();
     rlDisableDepthTest();
+
+    // Bloom
     for (int i = 0; i < 6; ++i) {
-        const Target& in = i ? bloom_[i - 1] : scene_;
+        const Target& in = i ? bloom_[i - 1] : solid_;
         set(down_, "uTexel", Vector2{1.0f / in.w, 1.0f / in.h});
         set(down_, "uThreshold", i ? 0.0f : 2.2f);
         quad(down_, in.color, &bloom_[i], 0, 0);
+    }
+    // Sun shafts, if the sun is in or near the picture
+    const double ahead = dot(f.sun, lens.fwd);
+    const Vector2 sunAt{float(0.5 + 0.5 * dot(f.sun, lens.right) / (std::max(ahead, 0.01) * lens.tanHalf * lens.aspect)),
+                        float(0.5 + 0.5 * dot(f.sun, lens.up) / (std::max(ahead, 0.01) * lens.tanHalf))};
+    const double off = std::max(std::abs(sunAt.x - 0.5), std::abs(sunAt.y - 0.5));
+    const double rayPower = q.rays && ahead > 0.05 ? 1 - smoothstep(0.5, 1.0, off) : 0;
+    if (rayPower > 0) {
+        set(rays_, "uSunAt", sunAt);
+        set(rays_, "uAspect", float(lens.aspect));
+        quad(rays_, bloom_[1].color, &ray_, 0, 0);
     }
     rlEnableColorBlend();
     rlSetBlendMode(RL_BLEND_ADD_COLORS);
@@ -317,24 +620,35 @@ void Renderer::draw(const Frame& f, int width, int height) {
     rlDrawRenderBatchActive();
     rlDisableColorBlend();
 
-    // Above the haze everything is brighter, so stop the lens down.
-    const double camAlt = length(f.view.pos + Vec3{0, 6371000.0, 0}) - 6371000.0;
-    set(final_, "uExposure", float(lerp(0.62, 0.40, smoothstep(3000, 45000, camAlt))));
+    // Film
+    const double sunHeight = dot(f.sun, normalize(f.view.pos + Vec3{0, kEarth, 0}));
+    const double away = length(f.firePos - f.view.pos);
+    const double fire = 1.1 * (f.fireColor.x + f.fireColor.y) / (away * away * 0.25 + 40000) * (1 - smoothstep(-0.02, 0.2, sunHeight));
+    set(final_, "uExposure", float(exposureFor(std::max(0.0, camAlt), sunHeight, fire) * exposureBias));
     set(final_, "uTime", float(std::fmod(f.time, 100.0)));
     set(final_, "uFlash", float(f.flash));
-    rlEnableShader(final_.id);
-    const int bloomUnit = 1;
-    rlActiveTextureSlot(1);
-    rlEnableTexture(bloom_[0].color);
-    rlSetUniform(GetShaderLocation(final_, "uBloom"), &bloomUnit, SHADER_UNIFORM_INT, 1);
-    quad(final_, scene_.color, &ldr_, 0, 0);
-    rlActiveTextureSlot(1);
-    rlDisableTexture();
-    rlActiveTextureSlot(0);
+    set(final_, "uRayPower", float(rayPower * 0.55));
+    set(final_, "uBars", float(bars));
+    set(final_, "uShare", 1.0f / float(slices));
+    bindTexture(kBloom, bloom_[0].color);
+    bindTexture(kRays, ray_.color);
+    const Target* graded = &ldr_;
+    if (slices > 1) {          // average the slices
+        graded = &sum_;
+        rlEnableFramebuffer(sum_.fbo);
+        if (slice == 0) { rlClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT); }
+        rlEnableColorBlend();
+        rlSetBlendMode(RL_BLEND_ADD_COLORS);
+    }
+    quad(final_, solid_.color, graded, 0, 0);
+    rlDisableColorBlend();
     set(fxaa_, "uTexel", Vector2{1.0f / ldr_.w, 1.0f / ldr_.h});
-    quad(fxaa_, ldr_.color, nullptr, width, height);
+    if (slice == slices - 1) quad(fxaa_, graded->color, nullptr, width, height);
+    else rlDisableFramebuffer();
 
     // Hand the state back for 2D drawing
+    for (int unit : {int(kRays), int(kBloom), int(kDepth), int(kMirror), int(kNoise), int(kShadow), int(kShadowWide), int(kSmoke)}) bindTexture(unit, 0);
+    rlViewport(0, 0, width, height);
     rlEnableColorBlend();
     rlSetBlendMode(RL_BLEND_ALPHA);
     rlEnableDepthMask();

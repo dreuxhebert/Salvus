@@ -60,6 +60,7 @@ if(SALVUS_BUILD_APP)
     add_executable(salvus
         app/main.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/hud.cpp ${generated})
     target_include_directories(salvus PRIVATE app)
+    target_include_directories(salvus SYSTEM PRIVATE ${raylib_SOURCE_DIR}/src)  # for the OpenGL loader inside raylib
     target_link_libraries(salvus PRIVATE salvus_core raylib)
     salvus_warnings(salvus)
 endif()

@@ -18,9 +18,13 @@ struct Options {
     bool window = false, hud = true;
     int width = 0, height = 0;
     float scale = 1.0f;
+    bool fixedScale = false;
     std::string record;            // folder for a frame-by-frame recording
     double from = 0, seconds = 0, fps = 60;
     Shot shot = Shot::Auto;
+    Daylight daylight = Daylight::Morning;
+    int quality = 2, blur = 1;
+    bool bars = false;
     double yaw = 0, pitch = 0, zoom = 1;
     bool smart = true;
 };
@@ -32,12 +36,17 @@ void usage() {
         "  --window              start in a window (F11 switches)\n"
         "  --size W H            window or recording size\n"
         "  --scale S             render scale: 2 is sharper, 0.5 is faster\n"
-        "  --camera NAME         auto, tracking, chase, onboard, pad or wide\n"
+        "  --quality NAME        low, medium, high or ultra\n"
+        "  --time NAME           morning, day, sunset or twilight\n"
+        "  --camera NAME         auto, tracking, chase, onboard, pad, wide,\n"
+        "                        lagoon, engines, tower or flyby\n"
+        "  --cinema              widescreen bars, no text\n"
         "  --no-hud              hide all text\n"
         "Recording, frame by frame, smooth on any computer:\n"
         "  --record FOLDER       save numbered PNG frames, then quit\n"
         "  --from T --seconds S  which part of the flight (mission seconds)\n"
         "  --fps N               frames per second (60)\n"
+        "  --blur N              motion blur, N pictures averaged per frame (try 8)\n"
         "  --real-time           do not skip the quiet parts");
 }
 
@@ -49,7 +58,7 @@ bool parse(int argc, char** argv, Options& o) {
         if (a == "--seed" && left) o.seed = std::strtoull(argv[++i], nullptr, 10);
         else if (a == "--window") o.window = true;
         else if (a == "--size" && left > 1) { o.width = int(num()); o.height = int(num()); }
-        else if (a == "--scale" && left) o.scale = float(clamp(num(), 0.25, 3));
+        else if (a == "--scale" && left) { o.scale = float(clamp(num(), 0.25, 3)); o.fixedScale = true; }
         else if (a == "--no-hud") o.hud = false;
         else if (a == "--record" && left) o.record = argv[++i];
         else if (a == "--from" && left) o.from = num();
@@ -59,9 +68,20 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--orbit" && left > 2) { o.yaw = num(); o.pitch = num(); o.zoom = num(); }
         else if (a == "--camera" && left) {
             const std::string n = argv[++i];
-            const char* names[] = {"auto", "tracking", "chase", "onboard", "pad", "wide"};
-            for (int k = 0; k < 6; ++k) if (n == names[k]) o.shot = Shot(k);
+            const char* names[] = {"auto", "tracking", "chase", "onboard", "pad", "wide", "lagoon", "engines", "tower", "flyby"};
+            for (int k = 0; k < int(std::size(names)); ++k) if (n == names[k]) o.shot = Shot(k);
         }
+        else if (a == "--time" && left) {
+            const std::string n = argv[++i];
+            const char* names[] = {"morning", "day", "sunset", "twilight"};
+            for (int k = 0; k < 4; ++k) if (n == names[k]) o.daylight = Daylight(k);
+        }
+        else if (a == "--quality" && left) {
+            const std::string n = argv[++i];
+            for (int k = 0; k < int(std::size(kQualities)); ++k) if (n == kQualities[k].name) o.quality = k;
+        }
+        else if (a == "--blur" && left) o.blur = int(clamp(num(), 1, 32));
+        else if (a == "--cinema") { o.bars = true; o.hud = false; }
         else if (a[0] != '-') o.scenario = a;
         else { usage(); return false; }
     }
@@ -78,7 +98,9 @@ public:
     explicit Game(const Options& o) : opt_(o), seed_(o.seed), smart_(o.smart) {
         scene_.load();
         hud_.load();
-        renderer_.load(o.scale);
+        renderer_.load(o.scale, o.quality);
+        scene_.daylight = o.daylight;
+        bars_ = o.bars;
         renderer_.setDecal(Hud::makeLettering(hud_.bold()));
         director_.shot = o.shot;
         start(o.scenario == "random" ? randomScenario(seed_) : *findScenario(o.scenario));
@@ -165,7 +187,23 @@ public:
         if (IsKeyPressed(KEY_T)) smart_ = !smart_;
         if (IsKeyPressed(KEY_H)) opt_.hud = !opt_.hud;
         if (IsKeyPressed(KEY_TAB)) director_.toggleSubject();
-        for (int k = 0; k < int(Shot::Count); ++k) if (IsKeyPressed(KEY_ONE + k)) director_.shot = Shot(k);
+        for (int k = 0; k < 9; ++k) if (IsKeyPressed(KEY_ONE + k)) director_.shot = Shot(k);
+        if (IsKeyPressed(KEY_ZERO)) director_.shot = Shot::Flyby;
+        if (IsKeyPressed(KEY_V)) director_.shot = director_.shot == Shot::Free ? Shot::Auto : Shot::Free;
+        if (director_.shot == Shot::Free) {
+            auto axis = [](int plus, int minus) { return double(IsKeyDown(plus)) - double(IsKeyDown(minus)); };
+            const double speed = IsKeyDown(KEY_LEFT_SHIFT) ? 120 : IsKeyDown(KEY_LEFT_CONTROL) ? 4 : 25;
+            director_.fly(Vec3{axis(KEY_D, KEY_A), axis(KEY_E, KEY_Q), axis(KEY_W, KEY_S)} * speed, std::min(0.05, double(GetFrameTime())));
+        }
+        if (IsKeyPressed(KEY_L)) {
+            scene_.daylight = Daylight((int(scene_.daylight) + 1) % int(Daylight::Count));
+            say(std::string("Time of day: ") + name(scene_.daylight));
+        }
+        if (IsKeyPressed(KEY_G)) {
+            renderer_.setQuality((renderer_.quality() + 1) % int(std::size(kQualities)));
+            say(std::string("Quality: ") + kQualities[renderer_.quality()].name);
+        }
+        if (IsKeyPressed(KEY_C)) bars_ = !bars_;
         if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
             const Vector2 d = GetMouseDelta();
             director_.orbitBy(d.x * 0.004, d.y * 0.004);
@@ -188,16 +226,33 @@ public:
         }
     }
 
-    void render(double dt) {
+    // One picture, or one slice of it when motion blur is on.
+    void render(double dt, int slice = 0, int slices = 1) {
         const double blend = clamp(owed_ / Sim::kStep, 0, 1);
+        director_.sun = Scene::sunDirection(sim_.time(), scene_.daylight);
         director_.update(sim_, pilot_, blend, dt, scene_.shake());
         Frame f;
         scene_.build(sim_, blend, director_.view(), f);
-        BeginDrawing();
-        renderer_.draw(f, GetRenderWidth(), GetRenderHeight());
+        if (slice == 0) BeginDrawing();
+        const double w = GetRenderWidth(), h = GetRenderHeight();
+        renderer_.bars = bars_ ? std::max(0.0, 0.5 - w / h / 2.39 / 2) : 0;
+        renderer_.draw(f, int(w), int(h), slice, slices);
+        if (slice < slices - 1) return;
         if (opt_.hud && !menu_) hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
         if (menu_) hud_.drawMenu(scenarios(), choice_);
         if (help_) hud_.drawHelp();
+        if (GetTime() < noteUntil_) hud_.note(note_);
+    }
+    void say(const std::string& s) { note_ = s; noteUntil_ = GetTime() + 2; }
+
+    // If this computer cannot keep up, trade sharpness for smoothness.
+    void keepUp() {
+        if (opt_.fixedScale || GetTime() < 4) return;
+        slow_ = lerp(slow_, double(GetFrameTime()), 0.03);
+        if (slow_ < 1 / 38.0 || renderer_.renderScale < 0.55f || GetTime() < nextLook_) return;
+        renderer_.renderScale = std::max(0.5f, renderer_.renderScale * 0.85f);
+        say("Lowered sharpness to stay smooth (" + std::to_string(int(renderer_.renderScale * 100)) + "%). G changes quality");
+        slow_ = 0; nextLook_ = GetTime() + 2.5;
     }
 
     void loop() {
@@ -212,6 +267,7 @@ public:
             if (!paused_ && !menu_) advance(dt * warp());
             render(dt);
             EndDrawing();
+            keepUp();
         }
     }
 
@@ -220,13 +276,17 @@ public:
         const double dt = 1 / opt_.fps;
         while (sim_.time() < opt_.from && !sim_.outcome().finished) advance(Sim::kStep);
         const int frames = std::max(1, int(std::lround(opt_.seconds * opt_.fps)));
+        auto run = [&](double left) {      // small slices keep smoke and warp changes smooth
+            while (left > 1e-9) { const double s = std::min(left, 1.0 / 60); advance(s * warp()); left -= s; }
+        };
         for (int i = 0; i < frames; ++i) {
-            if (i) {
-                // Small slices keep smoke and warp changes smooth at low frame rates.
-                double left = dt;
-                while (left > 1e-9) { const double s = std::min(left, 1.0 / 60); advance(s * warp()); left -= s; }
+            // Shutter open for half of each frame, like a film camera
+            const int n = opt_.blur;
+            for (int k = 0; k < n; ++k) {
+                const double part = n == 1 ? dt : k ? dt * 0.5 / (n - 1) : dt * 0.5;
+                if (i || k) run(part);
+                render(i || k ? part : 0.02, k, n);
             }
-            render(i ? dt : 0.02);
             EndDrawing();
             Image img = LoadImageFromScreen();
             char name[32];
@@ -250,6 +310,9 @@ private:
     Hud hud_;
     uint64_t seed_;
     double owed_ = 0, warp_ = 1;
+    bool bars_ = false;
+    std::string note_;
+    double noteUntil_ = 0, slow_ = 0, nextLook_ = 0;
     bool smart_, paused_ = false, menu_ = false, help_ = false;
     int choice_ = 0;
 };
