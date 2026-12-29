@@ -373,7 +373,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             // With engines out there may be little thrust to spare: hold the nose high
             // enough to keep climbing until the ship can take over.
             const double full = emergency_.lift * b.mass * planet::kG0;
-            const double lift = b.mass * planet::kG0 * (alt < 45000 ? 1.12 : 0.8) / std::max(full, 1.0);
+            const double lift = b.mass * planet::kG0 * (alt < 45000 ? 1.3 : 0.9) / std::max(full, 1.0);
             pitch = std::min(pitch, std::acos(clamp(lift, 0.0, 1.0)));
             Vec3 nose = up * std::cos(pitch) + east * std::sin(pitch);
             if (b.dynamicPressure > 3000) {
