@@ -269,12 +269,13 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
     for (const Module& m : b.modules) stuck = stuck || m.jetStuck();
     if (stuck && length(b.spin) > 0.03) { c.isolateRcs = true; decide(sim, "Shutting off the stuck thruster"); }
 
-    // How long until something blows up?
-    double fuse = 1e9, hull = 1;
+    // A fire on the ship gets the bottle first. If that doesn't do it, nobody waits to see how long it lasts.
+    shipHot_ = sim.gauges().shipBayTemp > kHotBay ? shipHot_ + Sim::kStep : 0;
+    if (shipHot_ > 0) sim.controls.shipPurge = true;
+    double hull = 1;
     for (const Module& m : b.modules) {
         if (m.kind == ModuleKind::Booster) continue;  // handleBooster() reads its gauges instead
         hull = std::min(hull, m.hull);
-        if (m.fire > 0 && m.leak > 0 && m.prop > 0.01 * m.propCapacity) fuse = std::min(fuse, m.hull / (0.028 * std::max(m.fire, 0.3)));
     }
     spinning_ = length(b.spin) > 0.9 ? spinning_ + Sim::kStep : std::max(0.0, spinning_ - Sim::kStep);
 
@@ -282,7 +283,7 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
 
     if (crewAboard && !abandoned_) {
         const bool landing = phase_ == Phase::Landing;
-        if (fuse < 14) abandon("Fire is spreading: getting the crew off");
+        if (shipHot_ > 7) abandon("Fire is spreading: getting the crew off");
         else if (hull < 0.3) abandon("Hull is failing: getting the crew off");
         else if (spinning_ > 2.5) abandon("Tumbling out of control: getting the crew off");
         else if (!boosting && orbit.perigee > 90000 && std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level) < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");

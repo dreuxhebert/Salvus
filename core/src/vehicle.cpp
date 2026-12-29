@@ -172,7 +172,7 @@ Module makeCapsule() {
     m.setTanks(0.4, 1500, 0, 0);
     Engine e;
     e.group = EngineGroup::Abort;
-    e.thrustVac = 95000; e.thrustSea = 87500; e.ispVac = 290;
+    e.thrustVac = 76000; e.thrustSea = 70000; e.ispVac = 290;
     e.minThrottle = 0.2;
     // Four pairs round the base with fixed nozzles. Opposite pairs follow each other.
     for (int i : {0, 2, 1, 3}) for (double d : {-0.14, 0.14}) {

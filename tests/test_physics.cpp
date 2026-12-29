@@ -80,6 +80,24 @@ TEST_CASE("peak air pressure matches real launches") {  // Challenger 34 kPa, Ar
     CHECK(peak < 42000);
 }
 
+TEST_CASE("the booster shuts down where real ones do") {  // Falcon 9: about 80 km up, 157 s in
+    Sim sim(*findScenario("nominal"), 1);
+    Autopilot pilot;
+    double liftoff = 0;
+    while (sim.time() < 250) {
+        pilot.update(sim);
+        sim.step();
+        const Body& b = *sim.stack();
+        if (liftoff == 0 && b.status == BodyStatus::Flying) liftoff = sim.time();
+        if (liftoff > 0 && sim.time() > liftoff + 10 && !sim.gauges().booster[0].running) break;
+    }
+    const double height = planet::altitude(sim.stack()->pos), flown = sim.time() - liftoff;
+    CHECK(height > 65000);
+    CHECK(height < 90000);
+    CHECK(flown > 150);
+    CHECK(flown < 180);
+}
+
 TEST_CASE("one engine lost at 79 seconds still reaches orbit") {  // Falcon 9, October 2012
     Scenario s;
     s.hazards = {{HazardType::EngineFailure, 79, 0.11, ModuleKind::Booster, 0, 0}};
@@ -90,7 +108,7 @@ TEST_CASE("one engine lost at 79 seconds still reaches orbit") {  // Falcon 9, O
     CHECK(orbitOf(sim.stack()->pos, sim.stack()->vel).perigee > 150000);
 }
 
-TEST_CASE("the capsule's escape is close to a real one") {  // Crew Dragon, January 2020: 536 to 675 m/s
+TEST_CASE("the capsule's escape is close to a real one") {  // Crew Dragon, January 2020: 536 to 675 m/s in 7 s, 3.3 g
     Sim sim(*findScenario("nominal"), 1);
     Autopilot pilot;
     while (airspeed(*sim.stack()) < 536) { pilot.update(sim); sim.step(); }
@@ -101,9 +119,10 @@ TEST_CASE("the capsule's escape is close to a real one") {  // Crew Dragon, Janu
     sim.command[kCapsule].useAbort = true;
     sim.command[kCapsule].thrust = 1e9;
     sim.command[kCapsule].nose = nose;
-    double top = 0;
-    for (int i = 0; i < 350; ++i) { sim.step(); REQUIRE(sim.capsule()); top = std::max(top, airspeed(*sim.capsule())); }
-    CHECK(top == doctest::Approx(675).epsilon(0.2));
+    double top = 0, push = 0;
+    for (int i = 0; i < 360; ++i) { sim.step(); REQUIRE(sim.capsule()); top = std::max(top, airspeed(*sim.capsule())); push = std::max(push, sim.capsule()->gLoad); }
+    CHECK(top == doctest::Approx(675).epsilon(0.05));
+    CHECK(push == doctest::Approx(3.3).epsilon(0.2));
     CHECK(count(sim, "collided") == 0);
     CHECK(sim.outcome().crewHealth == 1.0);
     REQUIRE(sim.stack());

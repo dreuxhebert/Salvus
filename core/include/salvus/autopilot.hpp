@@ -79,6 +79,7 @@ private:
     std::string decision_ = "All systems go";
     double decisionTime_ = 0, phaseStart_ = 0, capsuleStart_ = 0;
     double spinning_ = 0;              // seconds out of control
+    double shipHot_ = 0;               // seconds the ship's engine bay has read too hot
     double nextPredict_ = 0;
     double lastMiss_ = 0;
     Impact impact_;
