@@ -8,10 +8,12 @@
 
 namespace salvus {
 
+enum class Ear { Outside, Hull, Cabin };   // where a view listens from: open air, bolted to the hull, inside with the crew
 struct View {
     Vec3 pos;                  // ground frame, double precision
     Vec3 forward{0, 0, -1}, up{0, 1, 0};
     double fov = 45;           // vertical, degrees
+    Ear ear = Ear::Outside;
 };
 
 struct DrawItem {

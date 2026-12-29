@@ -41,6 +41,7 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 | 7 8 9 0 | Camera: lagoon, engines, tower, fly-by |
 | V | Free camera: WASD to move, Q and E for down and up, Shift for fast, Ctrl for slow, drag to look |
 | Mouse drag, wheel | Move the chase camera, zoom |
+| B, - and = | Sound on or off, quieter, louder |
 | L | Time of day: morning, day, sunset, twilight |
 | G | Graphics quality: low, medium, high, ultra |
 | C | Widescreen cinema bars |
@@ -56,11 +57,11 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 
 For a live capture, press H to hide the text and record the screen with OBS or similar.
 
-For a perfectly smooth clip on any machine, let Salvus render every frame to disk and join them with ffmpeg. The size can be larger than your monitor, so 4K works too:
+For a perfectly smooth clip on any machine, let Salvus render every frame to disk, with the matching sound in `sound.wav`, and join them with ffmpeg. The size can be larger than your monitor, so 4K works too:
 
 ```
 salvus meteor-ascent --from 62 --seconds 7 --size 1920 1080 --fps 60 --record frames
-ffmpeg -framerate 60 -i frames/frame_%05d.png -c:v libx264 -crf 18 -pix_fmt yuv420p clip.mp4
+ffmpeg -framerate 60 -i frames/frame_%05d.png -i frames/sound.wav -c:v libx264 -crf 18 -pix_fmt yuv420p -c:a aac -b:a 256k clip.mp4
 ```
 
 Add any of these to change the look:
@@ -76,6 +77,17 @@ Add any of these to change the look:
 `--press 2:down,3:enter` presses keys at set times, so the menus can be recorded too. `salvus --help` lists the rest.
 
 ![The booster explodes](docs/explosion.jpg)
+
+## Sound
+
+Every sound is made by the program while it runs, from noise and tones. There are no recordings, so there is nothing to license when you post a clip.
+
+- Outside, sound takes time to arrive. From the far camera the engines light in silence and the roar rolls in afterwards. Over 3 seconds the wait is shortened.
+- Distance and thin air take away loudness and high notes. In space, outside views are silent. Cameras on the hull and in the cabin still hear the engines through the structure.
+- An emergency sets off the cabin alarms: two tones in turn for trouble, a slow siren for fire, a harsh klaxon when the air is leaking. Views near the ship pick them up faintly, as over the radio.
+- When a flight is lost, the siren at the base starts, and rescue crews with sirens head for whatever came down.
+
+`app/synth.cpp` makes the sounds and `app/soundscape.cpp` decides what can be heard from where.
 
 ## Simulation without graphics
 

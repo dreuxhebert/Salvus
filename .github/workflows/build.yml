@@ -30,6 +30,7 @@ jobs:
         run: |
           xvfb-run -a build/bin/salvus nominal --from 10 --size 640 360 --record frames
           test -s frames/frame_00000.png
+          test -s frames/sound.wav
           xvfb-run -a build/bin/salvus --size 640 360 --quality low --seconds 5 --fps 2 --press 1:down,1.5:enter,2:right,2.5:enter --record menu
           test -s menu/frame_00009.png
       - uses: actions/upload-artifact@v4

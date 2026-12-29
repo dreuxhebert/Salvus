@@ -338,7 +338,7 @@ void Hud::drawHelp() {
         {", and .", "Slow down, speed up time"}, {"F", "Fast forward, in slow moments"}, {"T", "Skip the quiet parts automatically"},
         {"1 to 6", "Camera: auto, tracking, chase, onboard, pad, wide"}, {"7 8 9 0", "Camera: lagoon, engines, tower, fly-by"},
         {"V", "Free camera: W A S D, Q E, Shift, drag to look"}, {"Mouse drag, wheel", "Move the chase camera, zoom"},
-        {"L", "Time of day"}, {"G", "Graphics quality"}, {"C", "Cinema bars"},
+        {"B, - and =", "Sound on or off, quieter, louder"}, {"L", "Time of day"}, {"G", "Graphics quality"}, {"C", "Cinema bars"},
         {"Tab", "Switch between ship and capsule"}, {"X", "Throw a meteoroid at it"}, {"Z", "Break something at random"},
         {"H", "Hide all text, for recording"}, {"P", "Save a screenshot"}, {"F11", "Borderless full screen or window"}};
     const float pw = 760 * u, ph = 76 * u + float(std::size(rows)) * 38 * u, x = w / 2 - pw / 2;

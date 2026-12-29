@@ -1,4 +1,5 @@
 // Window, input and the main loop.
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -12,6 +13,7 @@
 #include "menu.hpp"
 #include "salvus/autopilot.hpp"
 #include "scene.hpp"
+#include "speaker.hpp"
 
 using namespace salvus;
 
@@ -34,6 +36,7 @@ struct Options {
     bool smart = true;
     Plan plan = Plan::Judge;
     bool fixedSeed = false;
+    bool sound = true;
     std::vector<std::pair<double, int>> presses;   // keys to press by itself: when, which
 };
 
@@ -52,8 +55,9 @@ void usage() {
         "                        lagoon, engines, tower or flyby\n"
         "  --cinema              widescreen bars, no text\n"
         "  --no-hud              hide all text\n"
+        "  --mute                start without sound (B switches)\n"
         "Recording, frame by frame, smooth on any computer:\n"
-        "  --record FOLDER       save numbered PNG frames, then quit\n"
+        "  --record FOLDER       save numbered PNG frames and sound.wav, then quit\n"
         "  --from T --seconds S  which part of the flight (mission seconds)\n"
         "  --fps N               frames per second (60)\n"
         "  --blur N              motion blur, N pictures averaged per frame (try 8)\n"
@@ -90,6 +94,7 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--size" && left > 1) { o.width = int(num()); o.height = int(num()); }
         else if (a == "--scale" && left) { o.scale = float(clamp(num(), 0.25, 3)); o.fixedScale = true; }
         else if (a == "--no-hud") o.hud = false;
+        else if (a == "--mute") o.sound = false;
         else if (a == "--record" && left) o.record = argv[++i];
         else if (a == "--from" && left) o.from = num();
         else if (a == "--seconds" && left) o.seconds = num();
@@ -139,6 +144,9 @@ public:
         menu_.load(logo_);
         renderer_.setDecal(logo_);
         director_.shot = o.shot;
+        sound_ = o.sound;
+        if (o.record.empty()) speaker_.open(); else speaker_.startFile();
+        setVolume();
         if (o.scenario.empty()) goHome();
         else start(o.scenario == "random" ? randomScenario(seed_) : *findScenario(o.scenario));
         director_.orbitBy(-o.yaw, o.pitch);
@@ -153,6 +161,7 @@ public:
         const Shot keep = director_.shot;
         director_.reset();
         director_.shot = keep;
+        speaker_.with([](Soundscape& s) { s.reset(); });
         owed_ = 0;
         paused_ = fast_ = false;
         atHome_ = false;
@@ -297,6 +306,13 @@ public:
     }
     void readKeys() {
         if (hit(KEY_F11)) ToggleBorderlessWindowed();
+        if (hit(KEY_B)) { sound_ = !sound_; setVolume(); say(sound_ ? "Sound on" : "Sound off"); }
+        if (hit(KEY_MINUS) || hit(KEY_EQUAL)) {
+            loud_ = clamp(loud_ + (hit(KEY_EQUAL) ? 0.1 : -0.1), 0, 1);
+            sound_ = true;
+            setVolume();
+            say("Volume " + std::to_string(int(std::lround(loud_ * 100))) + "%");
+        }
         if (next_) return;                      // on the way somewhere else
         if (hit(KEY_L)) {
             scene_.daylight = Daylight((int(scene_.daylight) + 1) % int(Daylight::Count));
@@ -357,6 +373,17 @@ public:
         }
     }
 
+    void setVolume() { speaker_.with([this](Soundscape& s) { s.setVolume(sound_ ? float(loud_ * loud_ * (3 - 2 * loud_)) : 0.0f); }); }
+    // What the camera at `v` hears
+    void listen(const View& v, double dt) {
+        const Listener ear{v.pos, v.forward, v.up, v.ear == Ear::Hull, v.ear == Ear::Cabin};
+        speaker_.with([&](Soundscape& s) {
+            if (atHome_) s.waiting(ear, dt);
+            else if (paused_ || menu_.isOpen() || next_) s.setPaused(true);
+            else s.update(sim_, pilot_, ear, warp(), dt);
+        });
+    }
+
     // One picture, or one slice of it when motion blur is on.
     void render(double dt, int slice = 0, int slices = 1) {
         const double blend = clamp(owed_ / Sim::kStep, 0, 1);
@@ -367,9 +394,11 @@ public:
             if (next_) v.fov -= 7 * smoothstep(0, kBlackAt, leaving_);     // lean in on the way out
             scene_.build(sim_, 1, v, f);
             home_.build(f);
+            listen(v, dt);
         } else {
             director_.update(sim_, pilot_, blend, menu_.isOpen() ? 0 : dt, scene_.shake());
             scene_.build(sim_, blend, director_.view(), f);
+            listen(director_.view(), dt);
         }
         if (slice == 0) BeginDrawing();
         const double w = canvas_.id ? canvas_.texture.width : GetRenderWidth(), h = canvas_.id ? canvas_.texture.height : GetRenderHeight();
@@ -437,6 +466,7 @@ public:
                 const double part = n == 1 ? dt : k ? dt * 0.5 / (n - 1) : dt * 0.5;
                 if (i || k) run(part);
                 render(i || k ? part : 0.02, k, n);
+                speaker_.capture(part);
             }
             EndDrawing();
             Image img = LoadImageFromTexture(canvas_.texture);
@@ -449,6 +479,7 @@ public:
             if (i % 60 == 0) { std::printf("frame %d of %d, T=%.1f\n", i, frames, sim_.time()); std::fflush(stdout); }
         }
         UnloadRenderTexture(canvas_);
+        if (opt_.sound && !speaker_.save((std::filesystem::path(opt_.record) / "sound.wav").string())) std::puts("Could not save the sound.");
     }
 
     bool quit = false;
@@ -462,6 +493,9 @@ private:
     Renderer renderer_;
     Director director_;
     Hud hud_;
+    Speaker speaker_;
+    bool sound_ = true;
+    double loud_ = 0.8;            // volume, 0..1
     Texture2D logo_{};
     RenderTexture2D canvas_{};     // only while recording
     uint64_t seed_;
