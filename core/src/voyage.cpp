@@ -59,7 +59,7 @@ const std::vector<Destination>& destinations() {
     static const std::vector<Destination> list = {
         {World::Moon, "moon", "The Moon", "Three days out. Brake into orbit, come down on a grey plain between craters, and send out the rover.", 100000, from, 3, 4.2},
         {World::Mars, "mars", "Mars", "Seven months out. Dive belly first through thin air, turn, and land between red table mountains.", 250000, from, 150, 330},
-        {World::Venus, "venus", "Venus", "Fly past the brightest planet. Its air would crush any ship that tried to land.", 1500000, from, 90, 200},
+        {World::Venus, "venus", "Venus", "Fly past the brightest planet. Its air would crush any ship that tried to land.", 5000000, from, 90, 200},
         {World::Mercury, "mercury", "Mercury", "Fly past the smallest planet, burnt and full of craters.", 700000, from, 70, 170},
         {World::Jupiter, "jupiter", "Jupiter", "Two years or more to the largest planet of all.", 140000000, from, 650, 1200},
         {World::Saturn, "saturn", "Saturn", "Years in the dark, then the rings.", 110000000, from, 1500, 2900},
@@ -591,6 +591,7 @@ void Voyage::pilot(double h) {
             belly = leg_ == Leg::Entry && centre_ == World::Mars ? normalize(surfaceVelocity()) : -sun();
             break;
         case Leg::Past:
+            if (centre_ == to_->world && centre_ != World::Sun) belly = -up;     // heat shield to the planet
             break;
         default: return;
     }

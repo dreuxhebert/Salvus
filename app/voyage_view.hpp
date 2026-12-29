@@ -49,6 +49,7 @@ private:
     Vec3 camera_;
     bool jump_ = true;
     Eye last_ = Eye::Count;
+    World subject_ = World::Count;
     std::vector<Grain> grains_;
     Vec3 lastTrack_;
     Rng rng_{5};

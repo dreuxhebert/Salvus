@@ -120,6 +120,7 @@ vec3 globe(int kind, vec3 n, vec3 v, vec3 up, vec3 sun, float foot, mat3 axes) {
             q = normalize(n + vec3(s1 * 0.012, s2 * 0.006, -s1 * 0.012) * e * (kind == 6 ? 1.0 : 0.4));
             c = mapOf(kind, q, foot) * (1.0 + s2 * 0.35 * e * (kind == 6 ? 1.0 : 0.3));
         } else c = mapOf(kind, q, foot);
+        if (kind == 9) c = mix(c, vec3(0.16, 0.34, 0.62), 0.45);
         if (kind == 8) c = mix(c, vec3(0.50, 0.74, 0.78), 0.4);
     } else c = mapOf(kind, n, foot);
     if (kind == 5) c = mix(vec3(dot(c, vec3(0.33))), c, 0.72) * vec3(1.0, 1.05, 1.1);

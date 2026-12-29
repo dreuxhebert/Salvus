@@ -356,16 +356,26 @@ void VoyageView::place(double dt) {
         if (deep && turned_ > 6) {                  // keep the world in the picture behind the ship
             pitch = 0.42;
             // Lines the camera, the ship and the destination up while cruising in the last stretch
+            // Line the camera, the ship and the biggest thing in the sky up: home, then the Sun, then the destination
             const World goal = v.destination().world;
-            if ((v.leg() == Leg::Cruise || v.leg() == Leg::Past || v.leg() == Leg::Correct) && w == goal) {
-                const Vec3 to = -up;
-                const Vec3 side = normalize(cross(to, sun), anyPerpendicular(to));
-                const Vec3 back = normalize(-to + side * 0.42 + cross(side, to) * 0.18);
-                const Vec3 at = ship + back * far;
-                camera_ = lerp(camera_, at - ship, ease);
+            if (v.leg() == Leg::Cruise || v.leg() == Leg::Past || v.leg() == Leg::Correct || v.leg() == Leg::Arrive) {
+                const Vec3 here = worldPosition(w, v.time()) + s.pos;
+                auto look = [&](World o) { return worldPosition(o, v.time()) - here; };
+                auto big = [&](World o) { return info(o).radius / length(look(o)); };
+                World star = big(goal) > big(World::Earth) ? goal : World::Earth;
+                if (big(star) < 0.004) star = World::Sun;
+                if (star != subject_) { subject_ = star; jump_ = true; }
+                const Vec3 to = normalize(q.unrotate(look(star))), north = normalize(reject(q.unrotate(pole(star)), to), anyPerpendicular(to)), right = cross(to, north);
+                const double size = std::asin(std::min(1.0, big(star))), hand = dot(sun, right) > 0 ? 1 : -1;
+                const Vec3 back = normalize(-to + right * (hand * 0.50) + north * 0.14);
+                const Vec3 at = back * far;
+                const double e2 = jump_ ? 1 : ease;
+                camera_ = normalize(lerp(camera_, at, e2), at) * far;
                 view_.pos = ship + camera_;
-                view_.forward = normalize(normalize(-camera_) * 0.55 + to * 0.45);
-                view_.up = cross(side, to);
+                // The bigger it is, the more it may fill the picture
+                const double k = lerp(0.50, 0.30, smoothstep(0.1, 0.9, size));
+                view_.forward = normalize(normalize(-camera_) * (1 - k) + to * k);
+                view_.up = north;
                 return;
             }
         }
@@ -501,7 +511,11 @@ void VoyageView::build(Scene& scene, double dt, Frame& f) {
     }
     if (brightest < 0.01 && w != World::Sun && dot(f.sun, normalize(ship + Vec3{0, info(w).radius, 0})) < -0.05 && v.altitude() < info(w).radius) {
         f.firePos = view_.pos;                      // on the night side the crew lights the hull
-        f.fireColor = Vec3{1.0, 0.95, 0.86} * (0.45 * std::pow(length(view_.pos - ship), 2));
+        f.fireColor = Vec3{1.0, 0.95, 0.86} * (0.6 * std::pow(length(view_.pos - ship), 2));
+    }
+    else if (brightest < 0.01 && v.leg() >= Leg::Cruise && v.leg() != Leg::Down && !(w == World::Earth && v.altitude() < 9e7)) {
+        f.firePos = view_.pos;                      // a little light from our side, as a film crew would add
+        f.fireColor = Vec3{0.80, 0.88, 1.0} * ((v.leg() == Leg::Past || v.leg() == Leg::Cruise ? 0.9 : 0.3) * std::pow(length(view_.pos - ship), 2));
     }
     shake_ = 0;
     if (v.hasSite() && v.altitude() < 30000 && std::hypot(view_.pos.x, view_.pos.z) < 60000) {
@@ -536,7 +550,7 @@ void VoyageView::build(Scene& scene, double dt, Frame& f) {
     if (w == World::Mars) {
         p.betaR = {2e-7, 3e-7, 6e-7};
         p.betaO = {0.2e-5, 0.7e-5, 1.5e-5};
-        p.betaM = 2.6e-5;
+        p.betaM = lerp(2.4e-5, 0.8e-5, smoothstep(8000, 90000, length(view_.pos + Vec3{0, p.radius, 0}) - p.radius));   // clearer seen from above
         p.airHeight = 10500; p.airTop = 95000;
         p.dustTint = {1.0, 0.70, 0.44};
         p.ambient = Vec3{0.62, 0.42, 0.27};

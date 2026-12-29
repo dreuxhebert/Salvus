@@ -187,7 +187,7 @@ vec3 airLight(vec3 dir, float tmax, int steps, out vec3 T) {
 vec3 skyAmbient(float h, vec3 up) {
     float c = dot(up, uSun);
 #ifdef WORLD
-    return uAmbient * smoothstep(-0.15, 0.45, c) * (BETA_M > 0.0 ? exp(-max(h, 0.0) / uAirH) : 1.0) + vec3(0.004, 0.0045, 0.006);
+    return uAmbient * smoothstep(-0.15, 0.45, c) * (BETA_M > 0.0 ? exp(-max(h, 0.0) / uAirH) : 1.0) + vec3(0.012, 0.014, 0.019);
 #endif
     float day = smoothstep(-0.20, 0.35, c);
     vec3 low = mix(vec3(0.25, 0.28, 0.43), vec3(0.18, 0.30, 0.62), smoothstep(0.0, 0.45, c));
