@@ -182,13 +182,16 @@ std::array<double, 4> crewStrain(const Vec3& felt, double spin);
 
 // ---- Orbit helpers ------------------------------------------------------------
 
+constexpr double kFastEntry = 1500;        // m/s, above this lift bends the path more than drag shortens it
+
 struct Orbit { double perigee, apogee; };  // altitudes, m (apogee is huge if escaping)
 Orbit orbitOf(const Vec3& pos, const Vec3& vel);
 
 // Coast a point mass to the ground with drag. Returns the landing spot in the ground
-// frame. `dragArea` is Cd * A.
+// frame. `dragArea` is Cd * A. `lift` is upward lift as a share of drag, held until the
+// fall is no longer fast (1500 m/s).
 struct Impact { Vec3 pos; double time = 0; bool valid = false; };
-Impact predictImpact(Vec3 pos, Vec3 vel, double t, double mass, double dragArea);
+Impact predictImpact(Vec3 pos, Vec3 vel, double t, double mass, double dragArea, double lift = 0);
 
 // ---- Scenarios ------------------------------------------------------------------
 

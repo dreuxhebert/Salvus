@@ -71,6 +71,7 @@ private:
     void abandon(const Sim& sim, const Body& b, Command& c, const std::string& why);
     void land(const Sim& sim, const Body& b, Command& c);
     void glide(const Sim& sim, const Body& b, Command& c);
+    void aimEntry(const Body& b, double t);
     void decide(const Sim& sim, const std::string& text);
     void enter(const Sim& sim, Phase p) { phase_ = p; phaseStart_ = nextPredict_ = sim.time(); }
 
@@ -87,6 +88,8 @@ private:
     Vec3 approach_;                 // which way the nose points for the flip, chosen on the way down
     Vec3 escapeDir_{0, 1, 0};
     double steer_ = 0;                 // nose tilt during the glide, rad
+    double entryLift_ = 0.28;          // upward lift, as a share of drag, that should reach the base from orbit
+    bool fromOrbit_ = false;           // coming down from orbit, so fast that lift does the steering
     bool abandoned_ = false;           // capsule told to leave
     bool urgent_ = false;              // come down now, never mind where
     double holdPitch_ = 0;
