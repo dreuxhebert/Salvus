@@ -21,7 +21,7 @@ public:
         bool moved = false, clicked = false;
     };
 
-    void load(Texture2D logo) { logo_ = logo; }
+    void load(Texture2D logo);
     // The page to show first. Mission select and controls lead back to it.
     void open(Page root) { root_ = root; go(root); }
     // Mission select straight from a flight; Esc goes back to flying.
@@ -51,6 +51,7 @@ private:
     int selected_ = 0, mission_ = 0, world_ = 0;
     bool onFliers_ = false;           // the arrow keys are on the row that says who flies
     Texture2D logo_{};
+    Texture2D globes_{};           // one picture for each destination, side by side
 };
 
 }  // namespace salvus

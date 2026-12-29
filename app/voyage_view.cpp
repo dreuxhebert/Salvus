@@ -515,7 +515,7 @@ void VoyageView::build(Scene& scene, double dt, Frame& f) {
     }
     else if (brightest < 0.01 && v.leg() >= Leg::Cruise && v.leg() != Leg::Down && !(w == World::Earth && v.altitude() < 9e7)) {
         f.firePos = view_.pos;                      // a little light from our side, as a film crew would add
-        f.fireColor = Vec3{0.80, 0.88, 1.0} * ((v.leg() == Leg::Past || v.leg() == Leg::Cruise ? 0.9 : 0.3) * std::pow(length(view_.pos - ship), 2));
+        f.fireColor = Vec3{0.80, 0.88, 1.0} * (1.6 * std::pow(length(view_.pos - ship), 2));
     }
     shake_ = 0;
     if (v.hasSite() && v.altitude() < 30000 && std::hypot(view_.pos.x, view_.pos.z) < 60000) {

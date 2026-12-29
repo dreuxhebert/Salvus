@@ -1,4 +1,5 @@
 #include "menu.hpp"
+#include "assets.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -205,8 +206,52 @@ void Menu::drawMissions(Hud& hud, float alpha) const {
     hud.text(root_ == Page::None ? "Enter to launch, Esc to go back to the flight" : "Enter to launch, down to pick who flies, Esc to go back", left, h - 82 * u, 24, Fade(kDim, 0.85f * alpha));
 }
 
+// A small picture of every world for its card, made from the same maps the flight uses
+void Menu::load(Texture2D logo) {
+    logo_ = logo;
+    using namespace assets;
+    const std::pair<World, const Blob*> maps[] = {{World::Sun, &sun_jpg}, {World::Mercury, &mercury_jpg}, {World::Moon, &moon_jpg}, {World::Mars, &mars_jpg},
+        {World::Jupiter, &jupiter_jpg}, {World::Saturn, &saturn_jpg}, {World::Uranus, &uranus_jpg}, {World::Neptune, &neptune_jpg}};
+    constexpr int cell = 240;
+    constexpr double ball = cell / 3.0;             // room at the sides for Saturn's rings
+    Image all = GenImageColor(cell * int(destinations().size()), cell, BLANK);
+    int column = -1;
+    for (const Destination& d : destinations()) {
+        ++column;
+        Image map{};
+        for (const auto& [world, blob] : maps) if (world == d.world) map = LoadImageFromMemory(".jpg", blob->data, blob->size);
+        const Vec3 sun = normalize(Vec3{-0.7, 0.35, 0.6});
+        const bool rings = d.world == World::Saturn, star = d.world == World::Sun;
+        const double tilt = rings ? 0.35 : d.world == World::Uranus ? 1.5 : 0.2;
+        for (int y = 0; y < cell; ++y) for (int x = 0; x < cell; ++x) {
+            double c[3] = {}, a = 0;
+            constexpr int n = 3;                    // samples each way, for smooth edges
+            for (int k = 0; k < n * n; ++k) {
+                const double px = (x + (k % n + 0.5) / n - cell / 2.0) / ball, py = (cell / 2.0 - y - (k / n + 0.5) / n) / ball, rr = px * px + py * py;
+                double ring = 0;
+                if (rings) {
+                    const double qx = px * 0.97 + py * 0.24, qy = py * 0.97 - px * 0.24, far = std::hypot(qx, qy / 0.28) * 0.72;
+                    ring = far > 0.8 && far < 1.06 && !(far > 0.95 && far < 0.97) && (rr > 1 || qy < 0) ? 0.55 + 0.35 * std::sin(far * 60) * std::sin(far * 23) : 0;
+                }
+                if (ring > 0) { c[0] += 214 * ring; c[1] += 192 * ring; c[2] += 150 * ring; a += 1; continue; }
+                if (rr >= 1) continue;
+                const Vec3 out{px, py, std::sqrt(1 - rr)};
+                const Vec3 g = axisAngle({0, 0, 1}, tilt).rotate(out);
+                Color m{226, 196, 140, 255};
+                if (map.data) m = GetImageColor(map, int((0.5 + std::atan2(g.x, g.z) / (2 * kPi)) * (map.width - 1)), int((0.5 - std::asin(clamp(g.y, -1.0, 1.0)) / kPi) * (map.height - 1)));
+                const double light = star ? 0.75 + 0.4 * out.z : 0.05 + 1.25 * std::max(0.0, dot(out, sun));
+                c[0] += m.r * light; c[1] += m.g * light; c[2] += m.b * light; a += 1;
+            }
+            if (a > 0) ImageDrawPixel(&all, column * cell + x, y, {(unsigned char)std::min(255.0, c[0] / a), (unsigned char)std::min(255.0, c[1] / a), (unsigned char)std::min(255.0, c[2] / a), (unsigned char)(255 * a / 9)});
+        }
+        if (map.data) UnloadImage(map);
+    }
+    globes_ = LoadTextureFromImage(all);
+    SetTextureFilter(globes_, TEXTURE_FILTER_BILINEAR);
+    UnloadImage(all);
+}
+
 void Menu::drawWorlds(Hud& hud, float alpha) const {
-    static const Color tint[] = {{190, 188, 184, 255}, {214, 104, 62, 255}, {236, 210, 156, 255}, {158, 150, 142, 255}, {216, 172, 130, 255}, {226, 204, 150, 255}, {160, 222, 228, 255}, {74, 110, 236, 255}, {255, 190, 84, 255}};
     const float w = float(hud.width), h = float(hud.height), u = h / 1080, left = area(0, hud).x;
     DrawRectangle(0, 0, int(w), int(h), Fade(Color{4, 6, 10, 255}, 0.58f * alpha));
     hud.text("EXPLORE THE PLANETS", left, 100 * u, 84, Fade(kText, alpha), true);
@@ -217,9 +262,8 @@ void Menu::drawWorlds(Hud& hud, float alpha) const {
         DrawRectangleRec(r, on ? Fade(WHITE, 0.96f * alpha) : Fade(Color{10, 13, 18, 255}, 0.74f * alpha));
         DrawRectangleLinesEx(r, 1.5f * u, Fade(WHITE, (on ? 1.0f : 0.20f) * alpha));
         const float big = 54 * u, cx = r.x + 78 * u, cy = r.y + r.height / 2;
-        DrawCircleV({cx, cy}, big, Fade(tint[i], alpha));
-        for (int k = 1; k < 14; ++k) DrawCircleSector({cx, cy}, big, 20 - k * 6.0f, 20 + k * 6.0f, 24, Fade(BLACK, 0.075f * alpha));     // its night side
-        if (d.world == World::Saturn) DrawEllipseLines(int(cx), int(cy), 84 * u, 20 * u, Fade(tint[i], alpha));
+        const float cell = float(globes_.height);
+        DrawTexturePro(globes_, {cell * float(i), 0, cell, cell}, {cx - 1.5f * big, cy - 1.5f * big, 3 * big, 3 * big}, {}, 0, Fade(WHITE, alpha));
         const float x = r.x + 176 * u;
         hud.text(d.landable() ? "LAND THERE" : "FLY PAST", r.x + r.width - 22 * u, r.y + 18 * u, 21, Fade(on ? kInkDim : kDim, alpha), false, 1);
         hud.text(d.title, x, r.y + 14 * u, 40, Fade(on ? kInk : kText, alpha), true);

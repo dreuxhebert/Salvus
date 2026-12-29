@@ -449,7 +449,8 @@ void Voyage::coast(double h) {
     for (Module& m : ship_.modules) for (Jet& j : m.jets) j.firing = false;
     // Nose along the path, dark tiles away from the Sun
     const Vec3 nose = normalize(ship_.vel);
-    ship_.rot = leg_ == Leg::Waiting ? lookAlong(nose, normalize(ship_.pos)) : lookAlong(nose, -sun());
+    const bool passing = centre_ == to_->world && centre_ != World::Sun && !to_->landable();     // heat shield to the planet
+    ship_.rot = leg_ == Leg::Waiting ? lookAlong(nose, normalize(ship_.pos)) : lookAlong(nose, passing ? -normalize(ship_.pos) : -sun());
     if (t_ >= burnAt_ || leg_ == Leg::Waiting) pilot(0);
 }
 
@@ -525,6 +526,7 @@ void Voyage::pilot(double h) {
             break;
         }
         case Leg::Cruise:
+            if (centre_ == to_->world && centre_ != World::Sun && !to_->landable()) belly = -up;    // heat shield to the planet
             if (to_->world == World::Sun) {
                 if (centre_ == World::Sun && burnAt_ > 1e17) {
                     arrive_ = t_ + timeToLowest(b.pos, b.vel, mu);
@@ -689,8 +691,8 @@ void Voyage::settle() {
         const Vec3 p = turned(at, n, a + sweep);
         const double high = std::asin(dot(p, s)) / kDeg;
         double score = -std::abs(high - (air ? 24 : 15));
-        // Come in with the Sun behind or beside the camera rather than ahead
-        score += 3 * dot(cross(n, p), s);
+        // Come in over the day side, to an evening landing, so that the way down can be seen
+        score -= 12 * dot(cross(n, p), s);
         if (score > best) { best = score; when = a / rate; }
     }
     burnAt_ = t_ + when;
