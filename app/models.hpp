@@ -54,6 +54,7 @@ private:
 
 struct Models {
     Mesh booster, ship, capsule, capsuleShield;
+    Mesh flaps[4];           // order as in Controls::flaps, hinge at x = z = 0
     Mesh shipLeg;            // hinge at the origin, folded up along +Y
     Mesh boosterBell, shipBell, landingBell;
     Mesh canopy, lines;      // unit parachute: rim radius 1 at y = 0, lines meet at y = -3
