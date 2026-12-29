@@ -20,11 +20,13 @@ public:
     void text(const std::string& s, float x, float y, float size, Color c, bool bold = false, float align = 0);
     // Wraps at `width`, returns the height used. A clear colour only measures.
     float paragraph(const std::string& s, float x, float y, float size, float width, Color c, bool bold = false, float align = 0);
+    // The rocket as a small diagram, `h` tall. Also used on the displays in the cabin.
+    void vehicle(const Body& b, float x, float y, float h);
+    bool inside = false;      // in the cabin the crew says what is going on, so leave the panels out
 
 private:
     void emergency(const Sim& sim, const Emergency& e, float x, float y);
     void ending(const Sim& sim, const Autopilot& pilot);
-    void vehicle(const Body& b, float x, float y, float u);
     Font medium_{}, bold_{};
     double finishedAt_ = -1;
     float u_ = 1;             // one "pixel" at 1080p

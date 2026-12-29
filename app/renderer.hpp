@@ -8,10 +8,12 @@
 
 namespace salvus {
 
+enum class Ear { Outside, Hull, Cabin };   // where a view listens from: open air, bolted to the hull, inside with the crew
 struct View {
     Vec3 pos;                  // ground frame, double precision
     Vec3 forward{0, 0, -1}, up{0, 1, 0};
     double fov = 45;           // vertical, degrees
+    Ear ear = Ear::Outside;
 };
 
 struct DrawItem {
@@ -42,6 +44,26 @@ struct Puff {
     float light = 1;           // filled in by the renderer
 };
 
+// The room the camera is in, if it is inside the capsule. Its parts are placed in the room's own axes.
+struct Interior {
+    struct Item {
+        const Mesh* mesh = nullptr;
+        Vec3 pos;
+        Quat rot;
+        float glow = 0;            // for buttons and printed labels
+        bool castsShadow = true;
+        Vec3 face;                 // jaw open, brows up, brows together
+        float stretch = 1;         // along its own y
+    };
+    bool on = false;
+    Vec3 pos;                      // of the room, ground frame
+    Quat rot;                      // room -> ground
+    std::vector<Item> items, glass;
+    unsigned int screens = 0;      // texture with what the displays show
+    Vec3 screenAt, screenLight[3];
+    double alarm = 0, lamps = 1, plasma = 0;
+};
+
 struct Frame {
     View view;
     Vec3 sun{0, 1, 0};         // ground frame
@@ -56,6 +78,7 @@ struct Frame {
     std::vector<DrawItem> items;
     std::vector<PlumeItem> plumes;
     std::vector<Puff> puffs;   // any order; sorted here
+    Interior inside;
 };
 
 struct Quality {
@@ -94,6 +117,7 @@ private:
     void use(const Lens& lens);
     void shadowPass(const Frame& f, const Target& map, const Matrix& view, const Matrix& proj, bool fixedOnly);
     void drawItems(const Frame& f, const Lens& lens, Shader& s, bool shadow, bool plasma, bool fixedOnly = false);
+    void drawInside(const Frame& f, const Lens& lens, bool shadow, bool glass);
     void lightPuffs(Frame& f);
     void drawPuffs(const Frame& f, const Lens& lens, bool useDepth);
     void drawPlumes(const Frame& f, const Lens& lens, bool useDepth);
@@ -104,16 +128,18 @@ private:
     void set(Shader& s, const char* name, Vector2 v);
     void set(Shader& s, const char* name, const Matrix& v);
 
-    Shader sky_{}, clouds_{}, cloudsMix_{}, lit_{}, shadow_{}, plume_{}, smoke_{}, smokeShadow_{}, rays_{}, down_{}, up_{}, final_{}, fxaa_{};
-    Material litMat_{}, shadowMat_{}, plumeMat_{};
+    Shader sky_{}, clouds_{}, cloudsMix_{}, lit_{}, shadow_{}, plume_{}, smoke_{}, smokeShadow_{}, rays_{}, down_{}, up_{}, final_{}, fxaa_{}, cabin_{}, ao_{};
+    Material litMat_{}, shadowMat_{}, plumeMat_{}, cabinMat_{};
     Mesh cube_{};
     Texture2D decal_{};
     unsigned int noise_ = 0;
     Target solid_;             // half-float colour and depth
     unsigned int openFbo_ = 0; // the same colour without depth, for see-through things
     unsigned int multiFbo_ = 0, multiColor_ = 0, multiDepth_ = 0;
+    Target keyMap_;            // shadows of the cabin's own lamps
     Target shadowMap_, shadowWide_, smokeMap_, mirror_, cloud_, ray_, ldr_, sum_, bloom_[6];
-    Matrix shadowMatrix_{}, wideMatrix_{}, smokeMatrix_{};
+    Matrix shadowMatrix_{}, wideMatrix_{}, smokeMatrix_{}, keyMatrix_{};
+    double exposure_ = 1;
     Vec3 wideSun_;             // sun direction when the wide map was last drawn
     int width_ = 0, height_ = 0, quality_ = 2, samples_ = 0;
     float builtScale_ = 0;

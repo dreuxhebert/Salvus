@@ -25,6 +25,7 @@ public:
     static Vec3 sunDirection(double time, Daylight d);   // ground frame
     Daylight daylight = Daylight::Morning;
     double shake() const { return shake_; }
+    bool insideCapsule = false;       // the camera is in there: leave the hull out
 
 private:
     struct Scar { Vector4 v; };

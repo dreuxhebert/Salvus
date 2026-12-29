@@ -16,6 +16,7 @@ const char* name(Shot s) {
         case Shot::Flyby: return "Fly-by";
         case Shot::Free: return "Free camera";
         case Shot::Blast: return "Long lens";
+        case Shot::Cabin: return "Cabin";
         case Shot::Count: break;
     }
     return "";

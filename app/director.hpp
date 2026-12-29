@@ -5,7 +5,7 @@
 
 namespace salvus {
 
-enum class Shot { Auto, Tracking, Chase, Onboard, Pad, Wide, Lagoon, Ignition, Tower, Flyby, Free, Blast, Count };
+enum class Shot { Auto, Tracking, Chase, Onboard, Pad, Wide, Lagoon, Ignition, Tower, Flyby, Free, Blast, Cabin, Count };
 const char* name(Shot s);
 
 class Director {

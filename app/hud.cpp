@@ -280,7 +280,7 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
         text(e.text, pad + 16 * u, y, 28, Fade(kText, a), bad);
         y += 36 * u;
     }
-    if (t - pilot.decisionTime() < 12 && pilot.decisionTime() > 0) {
+    if (!inside && t - pilot.decisionTime() < 12 && pilot.decisionTime() > 0) {
         const float a = float(clamp((12 - (t - pilot.decisionTime())) / 2, 0, 1)), wide = 780 * u, by = 122 * u;
         const float tall = paragraph(pilot.decision(), 0, 0, 32, wide, BLANK, true);
         DrawRectangleRounded({w / 2 - wide / 2 - 26 * u, by, wide + 52 * u, tall + 24 * u}, 0.12f, 8, Fade(Color{12, 16, 24, 255}, 0.76f * a));
@@ -288,7 +288,7 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
         paragraph(pilot.decision(), w / 2, by + 12 * u, 32, wide, Fade(kText, a), true, 0.5f);
     }
     const Emergency& e = pilot.emergency();
-    if (e.active || (e.end >= 0 && t - e.end < 7)) emergency(sim, e, w - pad - 470 * u, 118 * u);
+    if (!inside && (e.active || (e.end >= 0 && t - e.end < 7))) emergency(sim, e, w - pad - 470 * u, 118 * u);
 
     text(paused ? "Paused" : warp < 0.99 ? "Slow motion" : warp != 1 ? print("%.0fx time", warp) : "", w - pad, 34 * u, 28, kAccent, true, 1);
     text(std::string(name(director.current())) + (director.shot == Shot::Auto ? "  (auto)" : ""), w - pad, 66 * u, 22, kDim, false, 1);

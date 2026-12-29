@@ -105,8 +105,9 @@ void Scene::addBody(const Sim& sim, const Body& b, double blend, Frame& f) {
         d.frost = m.propCapacity > 0 ? smoothstep(0.02, 0.25, m.prop / m.propCapacity) * (1 - smoothstep(60, 300, sim.time())) : 0;
         d.plasma = std::pow(glow, 1.3) * 1.5;
         if (auto s = scars_.find({int(m.kind), 0}); s != scars_.end()) d.scars = s->second;
-        f.items.push_back(d);
-        if (m.kind == ModuleKind::Capsule) {
+        const bool around = insideCapsule && m.kind == ModuleKind::Capsule;
+        if (!around) f.items.push_back(d);
+        if (m.kind == ModuleKind::Capsule && !around) {
             DrawItem shield = d;
             shield.mesh = &models_.capsuleShield;
             f.items.push_back(shield);
