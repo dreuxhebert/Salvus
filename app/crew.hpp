@@ -55,7 +55,7 @@ public:
 
 private:
     Mesh head_[kPeople], eye_[kPeople], lid_[kPeople];
-    Mesh helmet_, visor_, torso_, upperArm_, foreArm_, thigh_, shin_;
+    Mesh helmet_, trim_, visor_, torso_, harness_, upperArm_, foreArm_, thigh_, shin_;
     Mesh relaxed_[2], point_[2];
 };
 

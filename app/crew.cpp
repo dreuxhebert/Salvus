@@ -41,12 +41,12 @@ Color mix(Color a, Color b, double t) {
 
 // ---- Who they are ----------------------------------------------------------------------
 
-struct Face { Color skin, lips, brows, eyes; double wide, jaw, nose, age; };
+struct Face { Color skin, lips, brows, eyes; double wide, jaw, nose, age, stubble; };
 const Face kFaces[CrewModels::kPeople] = {
-    {{142, 92, 66, 255}, {128, 66, 56, 255}, {28, 20, 16, 255}, {74, 46, 26, 255}, 1.00, 1.05, 1.05, 0.5},    // commander
-    {{226, 178, 150, 255}, {190, 104, 96, 255}, {94, 62, 40, 255}, {70, 112, 142, 255}, 0.96, 0.92, 0.92, 0.1},  // pilot
-    {{208, 158, 118, 255}, {172, 98, 84, 255}, {24, 20, 20, 255}, {52, 34, 24, 255}, 1.04, 0.97, 0.95, 0.3},   // engineer
-    {{94, 62, 46, 255}, {96, 50, 46, 255}, {16, 12, 12, 255}, {48, 30, 20, 255}, 0.98, 0.95, 1.10, 0.2}};       // specialist
+    {{152, 114, 95, 255}, {132, 84, 74, 255}, {26, 20, 17, 255}, {74, 46, 26, 255}, 1.04, 1.24, 1.16, 0.7, 0.50},     // commander
+    {{226, 182, 158, 255}, {186, 112, 104, 255}, {104, 72, 48, 255}, {70, 112, 142, 255}, 0.96, 0.92, 0.92, 0.1, 0},  // pilot
+    {{206, 164, 132, 255}, {168, 114, 100, 255}, {24, 20, 20, 255}, {52, 34, 24, 255}, 1.05, 1.17, 1.08, 0.4, 0.28},  // engineer
+    {{104, 74, 58, 255}, {102, 60, 56, 255}, {16, 12, 12, 255}, {48, 30, 20, 255}, 0.98, 0.95, 1.10, 0.2, 0}};        // specialist
 
 constexpr double kEyeX = 0.0315, kEyeY = 0.006, kEyeZ = -0.0705, kEyeR = 0.0125;
 
@@ -78,15 +78,15 @@ double headShape(Vec3 p, const Face& f) {
     d = melt(d, egg(q, {0.074 * f.wide, -0.006, 0.006}, {0.016, 0.034, 0.030}), 0.006);
     return d;
 }
-bool inCap(Vec3 p, const Face& f) {
-    return std::hypot(p.x / 0.92, (p.y + 0.012) / 1.18) - 0.0605 * (0.5 + 0.5 * f.wide) > 0.0005 || p.z > -0.012;
-}
+double capEdge(Vec3 p, const Face& f) { return std::max(std::hypot(p.x / 0.92, (p.y + 0.012) / 1.18) - 0.0605 * (0.5 + 0.5 * f.wide), p.z + 0.012); }   // > 0 under the cap
 Paint headLook(Vec3 p, const Face& f) {
-    if (inCap(p, f)) return p.y < -0.105 ? paint(38, 42, 50, kCloth, 0.9f) : paint(34, 36, 41, kCloth, 0.85f);
+    const Color cap{34, 36, 41, 255};
+    if (p.z > -0.004 || p.y < -0.115) return paint(cap.r, cap.g, cap.b, kCloth, 0.85f);
     const double x = std::abs(p.x);
     Color c = f.skin;
     const Color red{(unsigned char)std::min(255, f.skin.r + 14), (unsigned char)(f.skin.g * 0.80), (unsigned char)(f.skin.b * 0.78), 255};
-    c = mix(c, red, 0.55 * smoothstep(0.030, 0.008, length(Vec3{x - 0.040, p.y + 0.022, 0})) + 0.4 * smoothstep(0.018, 0.006, length(Vec3{x, p.y + 0.026, p.z + 0.100})));
+    c = mix(c, red, 0.28 * smoothstep(0.034, 0.006, length(Vec3{x - 0.040, p.y + 0.022, 0})) + 0.25 * smoothstep(0.018, 0.006, length(Vec3{x, p.y + 0.026, p.z + 0.100})));
+    c = mix(c, f.brows, f.stubble * smoothstep(-0.030, -0.052, p.y - 0.25 * std::max(0.0, x - 0.02)) * (0.75 + 0.25 * std::sin(p.x * 9000) * std::sin(p.y * 8000)));
     // Lips, and the dark line between them that opens when they speak
     const double lip = length(Vec3{x / 0.0235, (p.y + 0.0572) / (0.0098 * (1 - 0.55 * std::pow(clamp(x / 0.0235, 0, 1), 2))), 0});
     if (p.z < -0.070) {
@@ -95,20 +95,20 @@ Paint headLook(Vec3 p, const Face& f) {
     }
     // Brows
     const double arch = 0.0268 + 0.0045 * std::sin(clamp((x - 0.012) / 0.036, 0, 1) * 2.4);
-    c = mix(c, f.brows, 0.88 * smoothstep(0.0048, 0.0022, std::abs(p.y - arch)) * smoothstep(0.010, 0.015, x) * smoothstep(0.050, 0.043, x));
+    c = mix(c, f.brows, 0.88 * smoothstep(f.stubble > 0 ? 0.0058 : 0.0044, 0.0022, std::abs(p.y - arch)) * smoothstep(0.010, 0.015, x) * smoothstep(0.050, 0.043, x));
     // Lashes along the opening of the eye
     const double eye = length(Vec3{(x - kEyeX) / 0.0138, (p.y - kEyeY) / 0.0068, 0});
     if (p.z < -0.066) c = mix(c, {34, 22, 18, 255}, 0.8 * smoothstep(0.24, 0.05, std::abs(eye - 1.0)) * (p.y > kEyeY ? 1.0 : 0.35));
     // Nostrils
     if (length(Vec3{x - 0.0058, p.y + 0.0340, 0}) < 0.0030 && p.z < -0.088) c = mix(c, {30, 14, 12, 255}, 0.8);
-    Paint k = paint(c.r, c.g, c.b, kSkin, 0.46f);
-    return k;
+    c = mix(c, cap, smoothstep(-0.0015, 0.0015, capEdge(p, f)));      // blended, so the edge is clean
+    return paint(c.r, c.g, c.b, kSkin, 0.46f);
 }
 
 // ---- The suit --------------------------------------------------------------------------
 
-const Paint kSuit = paint(56, 68, 88, kCloth, 0.82f), kYoke = paint(206, 209, 212, kCloth, 0.80f), kGlove = paint(40, 43, 49, kCloth, 0.75f);
-const Paint kStrap = paint(150, 154, 160, kWebbing, 0.8f), kMetal = paint(150, 154, 160, kPart, 0.30f, 0.9f), kShell = paint(222, 224, 226, kPart, 0.26f);
+const Paint kSuit = paint(62, 76, 100, kCloth, 0.82f), kYoke = paint(206, 209, 212, kCloth, 0.80f), kGlove = paint(40, 43, 49, kCloth, 0.75f);
+const Paint kStrap = paint(118, 123, 131, kCloth, 0.8f), kMetal = paint(150, 154, 160, kPart, 0.30f, 0.9f), kShell = paint(222, 224, 226, kPart, 0.26f);
 const Paint kBuckle = paint(70, 73, 78, kPart, 0.35f, 0.8f);
 
 double torsoShape(Vec3 p) {
@@ -122,14 +122,27 @@ double torsoShape(Vec3 p) {
     d = std::min(d, hoop(p, {0, 0.532, -0.004}, 0.098, 0.0125));                                       // neck ring
     return d;
 }
-double strapAt(Vec3 p) {     // distance in the flat to the nearest belt of the harness
-    const double x = std::abs(p.x);
-    double d = 1;
-    if (p.y > 0.10) d = std::abs(x - lerp(0.030, 0.098, smoothstep(0.10, 0.46, p.y)));                 // over the shoulders
-    if (p.z < 0.02) d = std::min(d, std::abs(p.y - 0.085 - 0.10 * x * x) );                            // round the lap
-    return d - 0.0215;
+// Where a ray from inside leaves a shape, and which way is out there
+template <class F> Vec3 onto(const F& f, Vec3 from, Vec3 way) {
+    double lo = 0, hi = 0.35;
+    for (int i = 0; i < 30; ++i) { const double m = (lo + hi) / 2; (f(from + way * m) < 0 ? lo : hi) = m; }
+    return from + way * lo;
 }
-bool strapped(Vec3 p) { return p.z < 0.10 && p.y < 0.50 && p.y > 0.05 && strapAt(p) < 0; }
+template <class F> Vec3 slopeOf(const F& f, Vec3 p) {
+    const double e = 0.002;
+    return normalize(Vec3{f(p + Vec3{e, 0, 0}) - f(p - Vec3{e, 0, 0}), f(p + Vec3{0, e, 0}) - f(p - Vec3{0, e, 0}), f(p + Vec3{0, 0, e}) - f(p - Vec3{0, 0, e})});
+}
+// A flat strap along points on a surface
+void band(MeshBuilder& b, const std::vector<Vec3>& at, const std::vector<Vec3>& out, double half, double thick, const Paint& p) {
+    auto side = [&](size_t i) { return normalize(cross(at[std::min(i + 1, at.size() - 1)] - at[i ? i - 1 : 0], out[i])) * half; };
+    for (size_t i = 0; i + 1 < at.size(); ++i) {
+        const Vec3 s0 = side(i), s1 = side(i + 1), a = at[i] + out[i] * thick, c = at[i + 1] + out[i + 1] * thick, in0 = out[i] * (-0.012), in1 = out[i + 1] * (-0.012);
+        const Vec3 q[4] = {a - s0, a + s0, c + s1, c - s1}, n[4] = {out[i], out[i], out[i + 1], out[i + 1]};
+        for (int k : {0, 1, 2, 0, 2, 3}) b.vertexAt(q[k], n[k], q[k].x, q[k].y, p);
+        b.quad(a - s0, c - s1, c - s1 + in1, a - s0 + in0, p);
+        b.quad(a + s0, c + s1, c + s1 + in1, a + s0 + in0, p);
+    }
+}
 
 double gloveShape(Vec3 p, bool pointing) {      // right hand, fingers along -y, palm facing +z, thumb on -x
     double d = block(p, {0, -0.048, 0}, {0.041, 0.047, 0.016}, 0.014);
@@ -254,26 +267,62 @@ void CrewModels::load() {
         [&](Vec3 p) {
             const double o = outer(p);
             double d = std::max({o, -(o + 0.013), -opening(p)});
-            const double lip = std::max(std::abs(o + 0.002) - 0.007, std::abs(opening(p)) - 0.007);           // dark rim of the opening
-            d = std::min(d, lip);
             d = std::min(d, hoop(p, {0, -0.158, 0.002}, 0.106, 0.010));
-            d = std::min(d, std::max(std::abs(o) - 0.004, std::abs(p.x) - 0.018) + (p.z < 0.0 && p.y < 0.09 ? 1 : 0));  // stripe over the top
             return std::max(d, -(p.y + 0.170));
         },
         [&](Vec3 p) {
-            if (std::abs(opening(p)) < 0.0095 && p.z < 0.02) return paint(30, 32, 36, kPart, 0.35f);
             if (p.y < -0.144) return kMetal;
             if (outer(p) < -0.006) return paint(44, 47, 53, kCloth, 0.9f);
-            if (std::abs(p.x) < 0.0165 && (p.z > 0 || p.y > 0.09)) return paint(28, 30, 34, kPart, 0.3f);
             return kShell;
         });
-    visor_ = sculpt({-0.17, -0.13, -0.185}, {0.17, 0.13, 0.02}, 0.0050,
-        [&](Vec3 p) { return std::max(std::abs(outer(p) - 0.0010) - 0.0026, opening(p) - 0.002); }, [](Vec3) { return paint(255, 255, 255, kVisor, 0.02f); });
+    {   // A dark rim round the opening, and a stripe over the top
+        MeshBuilder b;
+        const Paint dark = paint(30, 32, 36, kPart, 0.3f);
+        std::vector<Vec3> rim, stripe, out;
+        for (int i = 0; i <= 96; ++i) {
+            const double e = 2 * kPi * i / 96;
+            rim.push_back(onto(outer, {(std::cos(e) > 0 ? 1 : -1) * 0.048 + 0.070 * std::cos(e), (std::sin(e) > 0 ? 1 : -1) * 0.024 - 0.002 + 0.070 * std::sin(e), 0.0}, {0, 0, -1}));
+        }
+        b.pipe(rim, 0.0085, dark, 12);
+        for (int i = 0; i <= 48; ++i) {
+            const double e = lerp(0.62, 3.75, i / 48.0);
+            const Vec3 d{0, std::sin(e), -std::cos(e)};
+            stripe.push_back(onto(outer, {0, 0, 0}, d));
+            out.push_back(slopeOf(outer, stripe.back()));
+        }
+        band(b, stripe, out, 0.017, 0.0022, dark);
+        trim_ = b.upload();
+        // The harness: over both shoulders, and round the lap
+        std::vector<Vec3> path, away;
+        auto lay = [&](Vec3 from, Vec3 way) { path.push_back(onto(torsoShape, from, way)); away.push_back(slopeOf(torsoShape, path.back())); };
+        for (double s : {-1.0, 1.0}) {
+            path.clear(); away.clear();
+            for (int i = 0; i <= 30; ++i) { const double y = lerp(0.095, 0.40, i / 30.0); lay({s * lerp(0.026, 0.100, smoothstep(0.09, 0.44, y)), y, 0}, {0, 0, -1}); }
+            for (int i = 1; i <= 24; ++i) { const double e = kPi * 0.95 * i / 24; lay({s * 0.103, 0.40, 0.005}, {0, std::sin(e), -std::cos(e)}); }
+            band(b, path, away, 0.0215, 0.0045, kStrap);
+        }
+        path.clear(); away.clear();
+        for (int i = 0; i <= 40; ++i) { const double e = lerp(-1.75, 1.75, i / 40.0); lay({0, 0.080 + 0.020 * e * e, 0}, {std::sin(e), 0, -std::cos(e)}); }
+        band(b, path, away, 0.0215, 0.0045, kStrap);
+        harness_ = b.upload();
+    }
+    {   // The visor is a single clear skin stretched over the opening
+        MeshBuilder b;
+        constexpr int kAcross = 40, kUp = 32;
+        auto at = [&](int i, int j) {
+            // A square grid pressed into the rounded shape of the opening
+            const double u = 2.0 * i / kAcross - 1, v = 2.0 * j / kUp - 1, e = std::pow(std::pow(std::abs(u), 5) + std::pow(std::abs(v), 5), 0.2), m = std::max(std::abs(u), std::abs(v));
+            const double k = e > 1e-6 ? m / e : 1;
+            return onto(outer, {u * k * 0.117, -0.002 + v * k * 0.093, 0}, {0, 0, -1});
+        };
+        for (int i = 0; i < kAcross; ++i) for (int j = 0; j < kUp; ++j)
+            for (const Vec3& p : {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)}) b.vertexAt(p, slopeOf(outer, p), 0, 0, paint(255, 255, 255, kVisor, 0.02f));
+        visor_ = b.upload();
+    }
 
     torso_ = sculpt({-0.29, -0.14, -0.16}, {0.29, 0.56, 0.16}, 0.0068,
         [](Vec3 p) {
             double d = torsoShape(p);
-            if (d < 0.02 && p.z < 0.10 && p.y < 0.50 && p.y > 0.03) d -= 0.0065 * smoothstep(0.004, -0.004, strapAt(p));
             d = melt(d, block(p, {0, 0.092, -0.128}, {0.036, 0.036, 0.016}, 0.012), 0.004);                 // buckle
             d = melt(d, block(p, {0.0, 0.245, -0.128}, {0.030, 0.024, 0.012}, 0.008), 0.006);               // chest connector
             return d;
@@ -282,9 +331,9 @@ void CrewModels::load() {
             if (block(p, {0, 0.092, -0.128}, {0.036, 0.036, 0.016}, 0.012) < 0.005) return kBuckle;
             if (block(p, {0, 0.245, -0.128}, {0.030, 0.024, 0.012}, 0.008) < 0.005) return kMetal;
             if (p.y > 0.517) return kMetal;
-            if (strapped(p)) return kStrap;
-            if (p.y > 0.385 - 0.12 * std::abs(p.x)) return kYoke;
-            return kSuit;
+            Paint cloth = kSuit;
+            cloth.color = mix(kSuit.color, kYoke.color, smoothstep(-0.007, 0.007, p.y - 0.385 + 0.12 * std::abs(p.x)));
+            return cloth;
         });
     upperArm_ = sculpt({-0.09, -0.36, -0.09}, {0.09, 0.08, 0.09}, 0.0065,
         [](Vec3 p) {
@@ -379,7 +428,7 @@ void Person::update(double dt, const Vec3& weight) {
         // Hands without weight on them drift up, heavy ones move slower
         const double load = length(weight), free = (1 - smoothstep(0.05, 0.4, load)) * (hand[i].pointing ? 0 : 1);
         const double s = i ? 1 : -1;
-        const Vec3 drift = Vec3{s * 0.035, 0.12 + 0.018 * std::sin(clock * 0.9 + i * 2 + seat.x * 3), -0.03 + 0.015 * std::sin(clock * 0.7 + i)} * (hand[i].at.y < seat.y + 0.12 ? free : 0);
+        const Vec3 drift = Vec3{s * 0.035, 0.12 + 0.018 * std::sin(clock * 0.9 + i * 2 + seat.x * 3), -0.03 + 0.015 * std::sin(clock * 0.7 + i)} * (hand[i].at.y < seat.y + 0.20 && std::abs(hand[i].at.x - seat.x) < 0.2 ? free : 0);
         const Vec3 to = limp > 0.5 ? seat + Vec3{s * 0.24, 0.02, -0.16} + drift : hand[i].at + drift;
         const double stiff = (hand[i].pointing ? 9.0 : 6.5) / (1 + 0.10 * std::max(0.0, load - 1));
         double* at[3] = {&handAt[i].x, &handAt[i].y, &handAt[i].z};
@@ -408,6 +457,7 @@ void CrewModels::add(const Person& p, int who, double rattle, Interior& room) co
     const Quat body = torsoTurn(p) * axisAngle({1, 0, 0}, 0.008 * breath);
     const Vec3 hips = p.seat + shiver(0);
     item(torso_, hips, body);
+    item(harness_, hips, body);
 
     // Head, turning with the helmet. A jolt tips it.
     const Quat turn = body * axisAngle({0, 0, 1}, -p.roll - p.sway.x * 3.0) * axisAngle({0, 1, 0}, p.yaw) * axisAngle({1, 0, 0}, p.pitch + p.sway.z * 2.2 + p.sway.y * 1.2);
@@ -419,10 +469,11 @@ void CrewModels::add(const Person& p, int who, double rattle, Interior& room) co
         const Vec3 at = head + turn.rotate({s * kEyeX, kEyeY, kEyeZ});
         item(eye_[who], at, turn * axisAngle({0, 1, 0}, p.eyeYaw) * axisAngle({1, 0, 0}, p.eyePitch)).castsShadow = false;
         // Wide open when worried, nearly shut in a blink
-        const double lift = lerp(0.36 + 0.10 * p.worry + p.eyePitch * 0.5, -0.30, p.blink);
+        const double lift = lerp(0.24 + 0.12 * p.worry + p.eyePitch * 0.5, -0.30, p.blink);
         item(lid_[who], at, turn * axisAngle({1, 0, 0}, lift)).castsShadow = false;
     }
     item(helmet_, head, turn);
+    item(trim_, head, turn);
     room.glass.push_back({&visor_, head, turn, 0, false, {}});
 
     constexpr double kUpper = 0.285, kFore = 0.250;

@@ -151,7 +151,7 @@ void Cabin::loadRoom() {
     {
         std::vector<Vec3> rim;
         for (int i = 0; i <= 64; ++i) rim.push_back(wall(2 * kPi * i / 64, kBack));
-        for (int i = 0; i < 64; ++i) b.triangle({0, 0, kBack}, rim[size_t(i)], rim[size_t(i + 1)], kDark);
+        for (int i = 0; i < 64; ++i) { const Vec3 q[3] = {{0, 0, kBack}, rim[size_t(i)], rim[size_t(i + 1)]}; for (const Vec3& v : q) b.vertexAt(v, {0, 0, -1}, v.x, v.y, kWall); };
         for (int i = -2; i <= 2; ++i) softBox(b, {i * 0.68, 0.05, kBack - 0.02}, {0.018, 1.55 - 0.18 * std::abs(i), 0.018}, 0.008, kRib);
         for (double y : {-0.62, 1.02}) softBox(b, {0, y, kBack - 0.02}, {1.52, 0.018, 0.016}, 0.008, kRib);
         for (int i = 0; i < 8; ++i) {
@@ -207,7 +207,7 @@ void Cabin::loadRoom() {
         b.pipe({at + Vec3{-0.23, -0.06, 0.05}, at + Vec3{-0.245, 0.02, -0.12}, at + Vec3{-0.20, 0.07, -0.19}, at + Vec3{-0.13, 0.075, -0.17}, at + Vec3{-0.11, 0.05, -0.13}}, 0.014, kBlackPart, 10);
         b.pipe({at + Vec3{-0.23, -0.09, 0.03}, at + Vec3{-0.255, -0.01, -0.15}, at + Vec3{-0.21, 0.06, -0.225}, at + Vec3{-0.14, 0.08, -0.205}, at + Vec3{-0.12, 0.05, -0.16}}, 0.011, kAlloy, 10);
         const int who = int(&at - kSeats);
-        label(text, 5 + who, at + Vec3{0, 0.815, 0.176}, {1, 0, 0}, {0, 1, 0}, 0.034, {150, 156, 164, 255});
+        label(text, 5 + who, at + Vec3{0, 0.823, 0.178}, {-1, 0, 0}, {0, 1, 0}, 0.034, {150, 156, 164, 255});
         if (who <= Pilot) {   // side stick
             b.tube(at + Vec3{0.292, 0.065, -0.30}, at + Vec3{0.292, 0.150, -0.305}, 0.017, kBlackPart, 14);
             b.tube(at + Vec3{0.292, 0.060, -0.30}, at + Vec3{0.292, 0.080, -0.30}, 0.030, kDark, 16);
@@ -244,7 +244,7 @@ void Cabin::loadRoom() {
     softBox(b, {0, 0.155, -0.730}, {0.050, 0.030, 0.010}, 0.006, kBlackPart);
     label(text, 4, {0, 0.217, -0.752}, {1, 0, 0}, {0, 1, 0}, 0.021, {255, 206, 70, 255});
     // The name, between the windows over the console and on the back wall
-    label(text, kLogoCell, Vec3{0, 1.20, kBack - 0.045}, {1, 0, 0}, {0, 1, 0}, 0.135, {225, 228, 232, 255}, 2);
+    label(text, kLogoCell, Vec3{0, 1.20, kBack - 0.045}, {-1, 0, 0}, {0, 1, 0}, 0.135, {225, 228, 232, 255}, 2);
     room_ = b.upload();
     panes_ = pane.upload();
     labels_ = text.upload();
@@ -317,10 +317,10 @@ void Cabin::reset() {
 // Lines wait their turn. A heavy one pushes aside everything that is not as important.
 void Cabin::say(Speaker who, const std::string& text, int weight) {
     if (weight > 1) while (lines_.size() > 1 || (!lines_.empty() && lines_.front().start < 0)) lines_.pop_back();
-    if (weight > 1 && !lines_.empty() && lines_.front().start >= 0) lines_.front().end = std::min(lines_.front().end, clock_ + 0.35);
+    if (weight > 1 && !lines_.empty() && lines_.front().start >= 0) lines_.front().end = std::min(lines_.front().end, clock_ + 0.1);
     if (weight < 1 && !lines_.empty()) return;             // small talk only when it is quiet
     if (lines_.size() > 4) return;
-    lines_.push_back({who, text, -1, 1.1 + 0.052 * double(text.size())});     // `end` is a length until it starts
+    lines_.push_back({who, text, -1, 1.1 + 0.046 * double(text.size())});     // `end` is a length until it starts
 }
 
 const Cabin::Line* Cabin::speaking() const {
@@ -380,8 +380,9 @@ void Cabin::listen(const Sim& sim, const Autopilot& pilot) {
 
     if (pilot.decisionTime() > 0 && pilot.decisionTime() != known_.decision) {
         known_.decision = pilot.decisionTime();
-        say(ai ? Salvus : Commander, pilot.decision(), 2);
-        if (ai && (e.active || pilot.capsulePhase() == CapsulePhase::Escape)) say(Commander, "Copy, Salvus.");
+        const bool fresh = t - known_.decision < 5;
+        if (fresh) say(ai ? Salvus : Commander, pilot.decision(), 2);
+        if (fresh && ai && (e.active || pilot.capsulePhase() == CapsulePhase::Escape)) say(Commander, "Copy, Salvus.");
     }
     if (const CapsulePhase c = pilot.capsulePhase(); c != known_.capsule) {
         known_.capsule = c;
@@ -457,7 +458,7 @@ void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
     };
     auto since = [&](Control c) { return clock_ - pressedAt_[c]; };
     if (!ai && crew_[Commander].limp < 1) {
-        if (boosting && flying && planet::altitude(home.pos) > 5) reach(Commander, 1, Escape, 0.01);      // guarding the way out
+        if (boosting && home.status == BodyStatus::Flying) reach(Commander, 1, Escape, 0.01);      // guarding the way out
         if (e.active && e.fire && !e.purged) reach(Commander, 0, FireBottle, 0.03);
         if (e.active && e.choice == Plan::HoldThenSplit && e.air < 6 * Autopilot::kThinAir) reach(Commander, 0, SplitStage, 0.035);
         if (since(FireBottle) < 0.9) reach(Commander, 0, FireBottle, since(FireBottle) < 0.45 ? -0.004 : 0.03);
@@ -486,7 +487,7 @@ void Cabin::update(const Sim& sim, const Autopilot& pilot, double dt) {
     clock_ += dt;
     const Body& home = *sim.crewBody();
     // What they feel, turned into the room's axes, pushes the other way
-    const Vec3 felt = home.atRest() ? home.rot.unrotate(normalize(home.pos)) : home.felt;
+    const Vec3 felt = !home.active() || home.status == BodyStatus::Clamped ? home.rot.unrotate(normalize(home.pos)) : home.felt;
     weight_ += (kRoomToBody.unrotate(-felt) - weight_) * (1 - std::exp(-dt * 14));
     double burning = 0;
     for (const Module& m : home.modules) for (const Engine& e : m.engines) burning += e.throttle * e.thrustVac;
@@ -536,11 +537,12 @@ void Cabin::update(const Sim& sim, const Autopilot& pilot, double dt) {
 namespace {
 struct Angle { const char* name; Vec3 from, to; double fov; };
 const Angle kAngles[] = {
-    {"Cabin: the crew", {0.0, 0.92, -1.50}, {0.0, 0.36, 0.0}, 56},
-    {"Cabin: over their shoulders", {0.0, 1.02, 0.30}, {0.0, 0.34, -0.80}, 66},
+    {"Cabin: the crew", {0.0, 1.08, -1.05}, {0.0, 0.41, 0.0}, 64},
+    {"Cabin: over their shoulders", {0.0, 1.05, 0.10}, {0.0, 0.37, -0.78}, 62},
     {"Cabin: commander", {-0.02, 0.76, -0.74}, {-0.36, 0.53, 0.0}, 46},
     {"Cabin: pilot", {0.05, 0.76, -0.74}, {0.37, 0.53, 0.0}, 46},
     {"Cabin: from the hatch", {-1.36, 0.80, -0.92}, {0.18, 0.36, -0.14}, 58},
+    {"Cabin: the controls", {-0.62, 0.62, -0.40}, {0.02, 0.19, -0.74}, 54},
     {"Cabin: window", {0.24, 0.80, -0.42}, {0.76, 1.46, -1.22}, 60}};
 }  // namespace
 
@@ -659,7 +661,7 @@ void Cabin::drawScreens(Hud& hud, const Sim& sim, const Autopilot& pilot) {
         for (int i = 0; i < 24; ++i) { const float a = i * 15 * float(kDeg), k = i % 6 ? 14.0f : 30.0f; DrawLineEx({c.x + (r - k) * std::cos(a), c.y + (r - k) * std::sin(a)}, {c.x + r * std::cos(a), c.y + r * std::sin(a)}, 4, Fade(WHITE, 0.6f)); }
         DrawLineEx({c.x - 90, c.y}, {c.x - 26, c.y}, 9, kWarm); DrawLineEx({c.x + 26, c.y}, {c.x + 90, c.y}, 9, kWarm);
         DrawCircleV(c, 8, kWarm);
-        hud.text(print("Nose %.0f degrees up", pitch / kDeg), c.x, 594, 32, kDim, false, 0.5f);
+        hud.text(std::abs(pitch) < 0.5 * kDeg ? "Nose level" : print(pitch > 0 ? "Nose %.0f degrees up" : "Nose %.0f degrees down", std::abs(pitch) / kDeg), c.x, 594, 32, kDim, false, 0.5f);
     }
     {   // Centre: who decides, and what
         const float x = float(kCellW) + 12;
@@ -757,7 +759,7 @@ void Cabin::drawTalk(Hud& hud) const {
     if (!l) return;
     const float a = float(clamp(std::min((clock_ - l->start) / 0.12, (l->end - clock_) / 0.25), 0, 1));
     const Color who = l->who == Salvus ? kAi : l->who == Commander ? Color{255, 206, 96, 255} : Color{150, 226, 184, 255};
-    const float wide = 980 * u, tall = hud.paragraph(l->text, 0, 0, 36, wide, BLANK, true), y = float(hud.height) - 236 * u - tall;
+    const float wide = 1120 * u, tall = hud.paragraph(l->text, 0, 0, 36, wide, BLANK, true), y = float(hud.height) - 236 * u - tall;
     DrawRectangleRounded({w / 2 - wide / 2 - 28 * u, y - 44 * u, wide + 56 * u, tall + 60 * u}, 0.10f, 8, Fade(Color{8, 12, 18, 255}, 0.70f * a));
     hud.text(kRoles[l->who], w / 2, y - 36 * u, 24, Fade(who, a), true, 0.5f);
     hud.paragraph(l->text, w / 2, y - 4 * u, 36, wide, Fade(kInk, a), true, 0.5f);

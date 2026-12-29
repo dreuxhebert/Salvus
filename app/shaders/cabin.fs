@@ -62,7 +62,8 @@ vec3 roomSeen(vec3 p, vec3 r, float rough, vec3 lamp, vec3 sky) {
         if (t > 0.0 && abs(q.y) < 0.155 && abs(q.x) < 0.79) {
             float k = clamp(floor((q.x + 0.79) / 0.5267), 0.0, 2.0);
             vec2 at = vec2((k + clamp((q.x + 0.79 - k * 0.5267) / 0.5267, 0.0, 1.0)) / 3.0, 0.375 + (q.y / 0.31 + 0.5) * 0.625);
-            c += textureLod(uScreens, at, 1.0 + rough * 8.0).rgb * 0.9;
+            vec3 s = textureLod(uScreens, at, 1.0 + rough * 8.0).rgb;
+            c += s * s * 0.9;
         }
     }
     // The four windows over the crew's heads
@@ -109,8 +110,8 @@ void main() {
         albedo *= 0.93 + 0.10 * k;
         n = bumpBy(n, noise3(vLocal * 700.0) * 0.00006);
     } else if (mat == 4) {
-        vec3 s = texture(uScreens, vUv).rgb;
-        emit = s * 1.25;
+        vec3 s = pow(texture(uScreens, vUv).rgb, vec3(2.0));
+        emit = s * 1.15;
         albedo = vec3(0.006); rough = 0.10;
     } else if (mat == 5) {
         emit = LAMP * mix(0.25, 3.4, uLamps);
@@ -118,6 +119,7 @@ void main() {
         albedo *= 0.94 + 0.12 * noise3(vLocal * 260.0);
         n = bumpBy(n, noise3(vLocal * 1400.0) * 0.00005);
         wrap = 0.35; rough = 0.46;
+        emit = albedo * (vec3(0.20, 0.194, 0.187) * (0.6 + 0.4 * uLamps));      // small lamps in the helmet
     } else if (mat == 7) {                   // eyeball: looks along its own -z
         vec3 d = normalize(vLocal);
         float r = length(d.xy) / max(-d.z, 0.001);
@@ -177,11 +179,11 @@ void main() {
         float d2 = dot(L, L), d = sqrt(d2);
         L /= d;
         float nl = max((dot(toRoomN, L) + 0.15 + wrap) / (1.15 + wrap), 0.0) * smoothstep(-0.1, 0.5, -L.z);
-        sum += diff * uScreenLight[i] * nl * 0.115 / (d2 + 0.05);
+        sum += diff * uScreenLight[i] * nl * 0.17 / (d2 + 0.05);
     }
     // Light that has bounced around the cabin, darker towards the footwell
     float high = 0.5 + 0.5 * toRoomN.y;
-    vec3 bounce = mix(vec3(0.055, 0.052, 0.050), vec3(0.16, 0.162, 0.17), high) * uLamps + vec3(0.012, 0.014, 0.018);
+    vec3 bounce = mix(vec3(0.13, 0.127, 0.122), vec3(0.23, 0.232, 0.24), high) * uLamps + vec3(0.022, 0.025, 0.032);
     bounce *= smoothstep(-1.5, 0.5, room.y) * 0.75 + 0.25;
     // Soft light from the windows, both rows
     float w1 = max(dot(toRoomN, normalize(vec3(0.0, 1.0, -0.75))) * 0.6 + 0.4, 0.0), w2 = max(dot(toRoomN, normalize(vec3(0.0, -1.0, -0.75))) * 0.6 + 0.4, 0.0);
@@ -191,7 +193,7 @@ void main() {
     if (uAlarm > 0.0) for (float s = -1.0; s < 2.0; s += 2.0) {
         vec3 L = vec3(s * 1.15, 0.95, -0.95) - room;
         float d2 = dot(L, L);
-        sum += diff * RED * uAlarm * 1.05 * max((dot(toRoomN, L) / sqrt(d2) + 0.25) / 1.25, 0.0) / (d2 + 0.25);
+        sum += diff * RED * uAlarm * 0.72 * max((dot(toRoomN, L) / sqrt(d2) + 0.25) / 1.25, 0.0) / (d2 + 0.25);
     }
     sum += diff * sheen * pow(1.0 - nv, 3.0) * 0.18 * lamp;
     vec3 Fr = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
