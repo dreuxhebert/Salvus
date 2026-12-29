@@ -201,8 +201,9 @@ vec3 near(vec3 dir, float t, bool local) {
         float e = max(slant, 900.0) / R;                        // rough ground between them
         vec3 a = normalize(cross(body, vec3(0.31, 0.2, 0.93))), b = cross(body, a);
         float g0 = fbm3(body * R / 26000.0, 6), ga = fbm3((body + a * e) * R / 26000.0, 6), gb = fbm3((body + b * e) * R / 26000.0, 6);
-        bumps += (a * (ga - g0) + b * (gb - g0)) / (e * R) * (uKind == 5 ? 5200.0 : 3600.0);
+        bumps += (a * (ga - g0) + b * (gb - g0)) / (e * R) * (uKind == 5 ? 6500.0 : 6500.0);
     }
+    bumps *= 1.5;
     vec3 n = normalize(up - transpose(uGlobe) * (bumps - body * dot(bumps, body)));
     vec3 farAlbedo = uKind == 5 ? mix(vec3(dot(far, vec3(0.33))), far, 0.62) * vec3(0.92, 1.0, 1.05) * (0.8 + 0.4 * fbm3(body * R / 9000.0, 5)) : far * 0.34 * (1.0 + 1.6 * ray);
     vec3 albedo = farAlbedo;
@@ -229,7 +230,8 @@ vec3 near(vec3 dir, float t, bool local) {
             // Pebbles
             vec2 pc = floor(p * 0.9), pf = fract(p * 0.9) - 0.5 - 0.5 * (vec2(hash3(ivec3(pc, i)), hash3(ivec3(pc, i + 9))) - 0.5);
             float rr = 0.10 + 0.16 * hash3(ivec3(pc, i + 19)), pd = length(pf);
-            if (hash3(ivec3(pc, i + 29)) > (uKind == 5 ? 0.72 : 0.86) && pd < rr) { f -= pf / rr * 1.1 * k; fine += 0.10 * k; }
+            float seen = smoothstep(2.5, 7.0, rr * size / slant);
+            if (seen > 0.0 && hash3(ivec3(pc, i + 29)) > (uKind == 5 ? 0.72 : 0.86) && pd < rr) { f -= pf / rr * 0.8 * seen; fine += 0.10 * seen; }
         }
         // Wheel marks
         vec2 tu = (q - uTracksAt) / 102.4 + 0.5;
@@ -251,10 +253,10 @@ vec3 near(vec3 dir, float t, bool local) {
             vec3 sand = vec3(0.20, 0.125, 0.085), rock = mix(vec3(0.20, 0.105, 0.065), vec3(0.34, 0.185, 0.11), detail(q, 21.0, slant));
             a = mix(dust, sand, smoothstep(0.50, 0.75, patch2 * 0.5 + patch1 * 0.6) * 0.45);
             // Hard and soft layers in the cliffs
-            float bed = h + 9.0 * noise2(q / 240.0);
-            float layer = noise2(vec2(bed * 0.16, 0.5)) * 0.55 + noise2(vec2(bed * 0.55, 4.5)) * 0.3 + noise2(vec2(bed * 1.9, 8.5)) * 0.15;
-            vec3 cliff = mix(rock * 0.75, mix(vec3(0.50, 0.33, 0.21), vec3(0.42, 0.20, 0.11), noise2(vec2(bed * 0.07, 2.5))), smoothstep(0.35, 0.65, layer));
-            a = mix(a, cliff, smoothstep(0.28, 0.62, slope));
+            float bed = h + 22.0 * noise2(q / 420.0) + 5.0 * noise2(q / 60.0);
+            float layer = noise2(vec2(bed * 0.05, 0.5)) * 0.5 + noise2(vec2(bed * 0.17, 4.5)) * 0.32 + noise2(vec2(bed * 0.8, 8.5)) * 0.18;
+            vec3 cliff = mix(rock * 0.75, mix(vec3(0.50, 0.33, 0.21), vec3(0.42, 0.20, 0.11), noise2(vec2(bed * 0.07, 2.5))), smoothstep(0.35, 0.65, layer) * (0.35 + 0.5 * noise2(q / 130.0 + bed * 0.02)));
+            a = mix(a, cliff, smoothstep(0.30, 0.75, slope + 0.25 * (patch2 - 0.5)));
         } else {
             a = mix(vec3(0.105, 0.102, 0.098), vec3(0.165, 0.160, 0.150), patch1 * 0.6 + patch2 * 0.4);
             a = mix(a, vec3(0.21, 0.205, 0.195), smoothstep(0.30, 0.75, slope) * 0.7);      // fresh ground on steep slopes
@@ -289,7 +291,7 @@ vec3 near(vec3 dir, float t, bool local) {
     vec3 color;
     if (uKind == 5) color = albedo * (sun * mu0 * lit * 4.3 + amb * (0.55 + 0.45 * n.y));
     else {
-        color = albedo * sun * lit * dusty(mu0, mu, dot(v, uSun)) * 2.6 * 4.3;
+        color = albedo * sun * lit * dusty(mu0, mu, dot(v, uSun)) * 1.45 * 4.3 * mix(1.0, clamp(mu0 / max(dot(up, uSun), 0.08), 0.0, 2.2), 0.65);
         color += albedo * (sun * max(dot(up, uSun), 0.0) * 0.10 * uGroundTint * 4.0 + amb);       // light from the ground around
     }
     color += albedo * fireLight(rel, n, 0.15, 600.0);
@@ -319,20 +321,20 @@ void main() {
             if (deep.x <= deep.y && deep.x > 0.0) stop = min(stop, deep.x);
             if (length(uCamPos.xz) < 90000.0 || !under) {
                 float before = t;
-                if (stop > 0.0) for (int i = 0; i < 150 && t < stop; ++i) {
+                if (stop > 0.0) for (int i = 0; i < 210 && t < stop; ++i) {
                     vec3 p = dir * t;
                     vec2 q = uCamPos.xz + p.xz;
                     float r = length(q);
                     if (r > 64000.0 && dot(q, dir.xz) > 0.0) break;
                     float gap = altitudeOf(p) - ground(q);
-                    if (gap < 0.0004 * t * uPixel * 800.0) {
+                    if (gap < 0.0) {
                         float a = before, b = t;
                         for (int k = 0; k < 7; ++k) { float m = 0.5 * (a + b); if (altitudeOf(dir * m) < ground(uCamPos.xz + (dir * m).xz)) b = m; else a = m; }
                         tEnd = b; hit = local = true;
                         break;
                     }
                     before = t;
-                    t += max(gap * 0.55, t * 0.0012 + 0.01);
+                    t += max(gap * 0.7, t * 0.045 + 0.01);
                 }
                 if (!local && hit && length(uCamPos.xz + dir.xz * tEnd) < 40000.0) local = true;
             }

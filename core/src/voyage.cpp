@@ -437,7 +437,7 @@ void Voyage::coast(double h) {
         t_ += s;
         recentre();
         if (t_ - lastTrail_ > (arrive_ > start_ ? (arrive_ - start_) / 400 : kDay / 2)) {
-            trail_.push_back(worldPosition(centre_, t_) + ship_.pos);
+            trail_.push_back(worldPosition(centre_, t_) + ship_.pos - (to_->world == World::Moon ? worldPosition(World::Earth, t_) : Vec3{}));
             lastTrail_ = t_;
         }
         if (leg_ == Leg::Cruise && centre_ == World::Sun && burnAt_ > 1e17) pilot(0);
@@ -447,9 +447,9 @@ void Voyage::coast(double h) {
     ship_.dynamicPressure = ship_.heatFlux = ship_.gLoad = 0;
     burn(0, 1);
     for (Module& m : ship_.modules) for (Jet& j : m.jets) j.firing = false;
-    // Nose along the path, side to the Sun
+    // Nose along the path, dark tiles away from the Sun
     const Vec3 nose = normalize(ship_.vel);
-    ship_.rot = leg_ == Leg::Waiting ? lookAlong(nose, normalize(ship_.pos)) : lookAlong(nose, sun());
+    ship_.rot = leg_ == Leg::Waiting ? lookAlong(nose, normalize(ship_.pos)) : lookAlong(nose, -sun());
     if (t_ >= burnAt_ || leg_ == Leg::Waiting) pilot(0);
 }
 
@@ -547,7 +547,7 @@ void Voyage::pilot(double h) {
             break;
         case Leg::Correct:
             nose = fix_;
-            belly = sun();
+            belly = -sun();
             if (dot(b.rot.rotate({0, 1, 0}), nose) > 0.9995 || fixLeft_ < 0.3) {
                 landingEngines_ = fixLeft_ < 60;
                 throttle = clamp(fixLeft_ / std::max(0.1, thrustLimit() / b.mass) / 0.8, 0.0, 1.0);
@@ -588,7 +588,7 @@ void Voyage::pilot(double h) {
         }
         case Leg::Entry: case Leg::Brake: case Leg::Land:
             if (!descend(throttle, nose, h)) return;
-            belly = leg_ == Leg::Entry && centre_ == World::Mars ? normalize(surfaceVelocity()) : siteRotation(t_).rotate({0.3, 0, 1});
+            belly = leg_ == Leg::Entry && centre_ == World::Mars ? normalize(surfaceVelocity()) : -sun();
             break;
         case Leg::Past:
             break;

@@ -185,7 +185,7 @@ public:
         else if (o.scenario.empty()) goHome();
         else start(o.scenario == "random" ? randomScenario(seed_) : *findScenario(o.scenario));
         director_.orbitBy(o.yaw, o.pitch);
-        voyage_.look(-o.yaw, o.pitch);
+        if (o.yaw != 0 || o.pitch != 0) voyage_.look(-o.yaw, o.pitch);
         if (voyage_.on()) voyage_.zoom(o.zoom);
         director_.zoomBy(o.zoom);
         director_.settle();

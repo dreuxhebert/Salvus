@@ -142,7 +142,7 @@ void VoyageView::start(const Destination& d) {
     on_ = jump_ = true;
     fast_ = false;
     faster_ = 1; clock_ = blown_ = spill_ = shake_ = 0;
-    yaw_ = 0.7; pitch_ = 0.16; zoom_ = 1; turned_ = 0;
+    yaw_ = 0.7; pitch_ = 0.16; zoom_ = 1; turned_ = 100;
     eye = Eye::Auto;
 }
 void VoyageView::stop() { on_ = false; ground_.end(); }
@@ -395,10 +395,13 @@ void VoyageView::place(double dt) {
         dir = axisAngle({0, 1, 0}, a).rotate(dir);
         const Vec3 aim = ship + Vec3{0, v.leg() == Leg::Down ? 1.0 : 0.0, 0};
         view_.pos = level(Vec3{mid.x, 0, mid.z} + dir * (62 * zoom_), 1.5 + 30 * std::max(0.0, pitch_ - 0.16));
-        view_.forward = normalize(aim - view_.pos);
+        // Keep some ground in the picture for as long as it fits
+        const double high = std::max(0.0, v.leg() == Leg::Down ? 0.0 : v.height()), far = std::hypot(aim.x - view_.pos.x, aim.z - view_.pos.z);
+        const double top = std::atan2(high + 34, far), bottom = high < 130 ? -0.13 : std::atan2(high - 40, far);
+        const double middle = (top + bottom) / 2;
+        view_.forward = normalize(normalize(Vec3{aim.x - view_.pos.x, 0, aim.z - view_.pos.z}) * std::cos(middle) + Vec3{0, std::sin(middle), 0});
         view_.up = {0, 1, 0};
-        const double far = length(aim - view_.pos);
-        view_.fov = clamp(2 * std::atan(24 / far) / kDeg, 12, 46);
+        view_.fov = clamp((top - bottom) / kDeg * 1.08, 14, 85);
         return;
     }
     const bool drone = e == Eye::Drone;
@@ -496,6 +499,10 @@ void VoyageView::build(Scene& scene, double dt, Frame& f) {
         f.firePos = p.pos + p.rot.rotate({0, -std::min(p.length * 0.22, p.ground * 0.6), 0});
         f.fireColor = Vec3{1.0, 0.58, 0.28} * (power * lerp(6000, 1500, p.spread));
     }
+    if (brightest < 0.01 && w != World::Sun && dot(f.sun, normalize(ship + Vec3{0, info(w).radius, 0})) < -0.05 && v.altitude() < info(w).radius) {
+        f.firePos = view_.pos;                      // on the night side the crew lights the hull
+        f.fireColor = Vec3{1.0, 0.95, 0.86} * (0.45 * std::pow(length(view_.pos - ship), 2));
+    }
     shake_ = 0;
     if (v.hasSite() && v.altitude() < 30000 && std::hypot(view_.pos.x, view_.pos.z) < 60000) {
         // Loose rocks, only the ones near enough to see
@@ -586,12 +593,13 @@ void VoyageView::map(Hud& hud) const {
     if (!moon) reach = std::max(reach, length(worldPosition(goal, t)) * 1.08);
     DrawRectangleRec({x0, y0, size, size}, kPanel);
     auto at = [&](const Vec3& p) { return Vector2{x0 + size / 2 + float((p.x - middle.x) / reach) * size * 0.47f, y0 + size / 2 - float((p.y - middle.y) / reach) * size * 0.47f}; };
+    auto inside = [&](Vector2 p) { return p.x > x0 && p.x < x0 + size && p.y > y0 && p.y < y0 + size; };
     auto ring = [&](World w, double year, Color c) {
         Vector2 last{};
         for (int i = 0; i <= 90; ++i) {
             const double s = t + year * i / 90;
             const Vector2 p = at(moon ? worldPosition(w, s) - worldPosition(World::Earth, s) + middle : worldPosition(w, s));
-            if (i) DrawLineEx(last, p, 1.2f * u, c);
+            if (i && inside(p) && inside(last)) DrawLineEx(last, p, 1.2f * u, c);
             last = p;
         }
     };
@@ -603,13 +611,9 @@ void VoyageView::map(Hud& hud) const {
     const auto& trail = trip_.trail();
     Vector2 last{};
     for (size_t i = 0; i < trail.size(); ++i) {
-        Vec3 p = trail[i];
-        if (moon) {      // the path as seen from the Earth
-            const double when = t - (t - (t - trip_.elapsed())) * (1 - double(i + 1) / double(trail.size() + 1));
-            p = p - worldPosition(World::Earth, when) + middle;
-        }
+        const Vec3 p = trail[i] + middle;
         const Vector2 q = at(p);
-        if (i && std::hypot(q.x - last.x, q.y - last.y) < size * 0.2f) DrawLineEx(last, q, 2.4f * u, kAccent);
+        if (i && inside(q) && inside(last)) DrawLineEx(last, q, 2.4f * u, kAccent);
         last = q;
     }
     static const Color colors[] = {{255, 214, 120, 255}, {170, 160, 150, 255}, {240, 214, 160, 255}, {110, 170, 255, 255}, {210, 210, 210, 255}, {255, 120, 80, 255}, {226, 180, 140, 255}, {230, 205, 150, 255}, {160, 225, 230, 255}, {90, 130, 255, 255}};

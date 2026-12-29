@@ -95,7 +95,7 @@ public:
 
     struct Note { double time; std::string text; };
     const std::vector<Note>& notes() const { return notes_; }
-    const std::vector<Vec3>& trail() const { return trail_; }   // from the Sun, for the map
+    const std::vector<Vec3>& trail() const { return trail_; }   // for the map: from the Sun, or from the Earth on the way to the Moon
     const std::string& verdict() const { return verdict_; }
 
 private:

@@ -178,7 +178,7 @@ vec3 airLight(vec3 dir, float tmax, int steps, out vec3 T) {
     T = exp(-((BETA_R + BETA_O) * odR + BETA_M * 1.1 * odM));
 #ifdef WORLD   // dust: forward light is bluish, the rest takes the colour of the ground
     vec3 near = mix(uDustTint, vec3(0.80, 0.92, 1.10), pow(max(mu, 0.0), 6.0) * 0.8);
-    return SUN_E * (sumR * BETA_R * phR + sumM * BETA_M * phM * near + ms * BETA_M * uDustTint * 0.050);
+    return SUN_E * (sumR * BETA_R * phR + sumM * BETA_M * phM * near + ms * BETA_M * uDustTint * 0.085);
 #endif
     return SUN_E * (sumR * BETA_R * phR + sumM * BETA_M * phM + ms * BETA_R * 0.014);
 }
