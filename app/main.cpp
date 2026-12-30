@@ -63,7 +63,7 @@ void usage() {
         "  --in-charge salvus    preview of how the cabin will look with the AI in charge\n"
         "  --to WORLD            fly to moon, mars, venus, mercury, jupiter, saturn,\n"
         "                        uranus, neptune or sun\n"
-        "  --leg NAME --after S  with --to: begin at depart, cruise, arrive, orbit,\n"
+        "  --leg NAME --after S  with --to: begin at depart, cruise, arrive, orbit, lower,\n"
         "                        entry, brake, land, down or past, S seconds into it\n"
         "  --eye NAME            with --to: third, down, up, ground, rover, drone or auto\n"
         "  --window              start in a window (F11 switches)\n"

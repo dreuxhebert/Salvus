@@ -83,6 +83,29 @@ You don't need to know how to fly a rocket. The cross on the dial is where the n
 
 ![Flying it yourself](docs/fly.jpg)
 
+## Flying to other worlds
+
+Pick Explore the planets on the home screen. You can land on the Moon and Mars and send out a rover and a drone. Venus, Mercury, Jupiter, Saturn, Uranus, Neptune and the Sun are fly-pasts, because nothing could land there and live.
+
+The trips use real numbers: planet positions by date, everybody's gravity at once, the fuel in the tanks, and a launch window worked out for each trip. A Moon trip takes 4 days and a Mars trip 300, so time runs fast by itself in the quiet parts and slows down when something happens.
+
+![Landing on Mars](docs/mars.jpg)
+
+| Key | What it does |
+| --- | --- |
+| F, or , and . | Hurry the quiet parts, or set the speed yourself |
+| Y | Take the controls, or give them back to the crew. On the menu page Tab chooses who flies the landing |
+| W S, A D, Q E, Shift Ctrl, Z X | Flying by hand: nose, roll, throttle, full power, engines off |
+| U | After landing: send out the robots, then drive the rover |
+| J | Change between rover and drone. W S A D drives, Shift and Ctrl take the drone up and down |
+| 0 to 6 | Film view, third person, down, up, on the ground, rover, drone |
+
+The ground at the landing sites is made up in the style of the real places, not copied from survey maps. Trips have no sound and no damage yet.
+
+![The rover on the Moon](docs/moon.jpg)
+
+From the command line: `salvus --to mars --leg land` starts at the landing. `--leg` takes depart, cruise, arrive, orbit, lower, entry, brake, land, down or past, `--after 20` goes 20 seconds further, and `--eye rover` picks the camera.
+
 ## In the cabin
 
 Four people sit on board: commander, pilot, engineer and specialist. They read the gauges out loud, look at whoever is talking, and reach for the control that carries out the decision: the fire bottle, the stage split, the parachutes or the escape handle. What they decide is what the autopilot really does, and every number on the three displays comes from the flight. Alarm lights, g forces, weightlessness and re-entry glow follow the flight too.
@@ -160,3 +183,5 @@ The viewer only reads the simulation, so the graphics can be replaced or improve
 ## Notes
 
 The rocket, base and missions are fictional and not connected to any company or agency. The font is Rajdhani, under the [SIL Open Font License](app/assets/Rajdhani-OFL.txt).
+
+The planet maps are by [Solar System Scope](https://www.solarsystemscope.com/textures/), under [CC BY 4.0](app/assets/worlds/CREDITS.md), made smaller.
