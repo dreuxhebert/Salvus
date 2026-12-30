@@ -376,7 +376,7 @@ public:
     }
     // To the station and back: long coasts and short burns, then hours at the port. Slow enough to follow what
     // matters, and `skip`ping never stops for a burn: it only slows down for it.
-    double tripWarp(bool skip) const {
+    double tripWarp(bool skip, double early = 10) const {        // early: s of normal speed before a burn
         const double t = sim_.time();
         const Burn& burn = pilot_.burn();
         const bool waiting = !pilot_.polls().empty() && pilot_.polls().back().answered < 0;       // for a go
@@ -394,8 +394,8 @@ public:
         }
         if (waiting) w = std::min(w, skip ? 30.0 : 3.0);
         if (!burn.name.empty() && !burn.over) {
-            if (burn.burning) w = std::min(w, burn.engines ? (skip ? 10 : 3) : skip ? 30 : 8.0);
-            else if (burn.time > t - 60) w = std::min(w, std::max(skip ? 10.0 : 3.0, (burn.time - t - 10) / 2));
+            if (burn.burning) w = std::min(w, byHand() ? 1 : burn.engines ? (skip ? 10 : 3) : skip ? 30 : 8.0);
+            else if (burn.time > t - 60) w = std::min(w, std::max(byHand() ? 1.0 : skip ? 10.0 : 3.0, (burn.time - t - early) / 2));
         }
         return w;
     }
@@ -457,6 +457,7 @@ public:
             const Body* b = sim_.capsule() ? sim_.capsule() : sim_.stack();
             const double alt = b ? planet::altitude(b->pos) : 0;
             // Only as fast as a person can still steer
+            if (travelling()) return player_.throttle() > 0 ? 1 : std::max(1.0, std::min(tripWarp(true, 60), pilot_.phase() == Phase::Docked ? 3000.0 : player_.guide().near ? 8.0 : 400.0));
             const double w = player_.throttle() > 0 ? 4 : pilot_.phase() == Phase::Orbit || alt > 110000 ? 90 : sim_.capsule() ? 15 : 4;
             return std::min(w, std::max(1.0, next / 2));
         }
@@ -497,6 +498,8 @@ public:
         s.pitch = axis(KEY_W, KEY_S);
         s.yaw = axis(KEY_D, KEY_A);
         s.roll = axis(KEY_E, KEY_Q);
+        s.right = axis(KEY_RIGHT, KEY_LEFT);
+        s.up = axis(KEY_UP, KEY_DOWN);
         s.throttle = double(IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) - double(IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL));
         return s;
     }

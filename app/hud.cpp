@@ -327,7 +327,7 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
         text("g", x + 430 * u, y + 88 * u, 24, kDim);
     };
     if (main) stats(*main, pad, main == cap ? "CAPSULE" : main->has(ModuleKind::Booster) ? "BOOSTER + SHIP" : "SHIP");
-    if (ship && !cap && sim.station() && pilot.phase() >= Phase::Phasing && pilot.phase() <= Phase::Departing && !sim.outcome().finished) trip(sim, pilot, pad + 640 * u, h - 176 * u);
+    if (flier != Flier::You && ship && !cap && sim.station() && pilot.phase() >= Phase::Phasing && pilot.phase() <= Phase::Departing && !sim.outcome().finished) trip(sim, pilot, pad + 640 * u, h - 176 * u);
     if (ship && cap && !ship->atRest() && !cap->atRest()) stats(*cap, pad + 620 * u, "CAPSULE");
 
     // Diagram and condition. In orbit only what the flight computer knows about itself
@@ -412,12 +412,13 @@ void Hud::drawFlying(const Sim& sim, const Player& player) {
     const float u = u_ = float(height) / 1080.0f, h = float(height), w = float(width);
     if (g.title.empty()) return;
     const Color dark{8, 12, 18, 255}, ink{14, 15, 17, 255};
-    const float wide = g.steer ? 760 * u : 640 * u, x = std::min(w / 2 - wide / 2 + (g.steer ? 170 * u : 0), w - wide - 330 * u);
+    const float side = g.near ? 484 : g.steer ? 306 : 24;            // what the instruments take
+    const float wide = g.near ? 940 * u : g.steer ? 760 * u : 640 * u, x = std::min(w / 2 - wide / 2 + (g.steer ? 170 * u : 0), w - wide - 330 * u);
 
     // The next step and why, above the dial
-    const float inner = wide - (g.steer ? 330 : 48) * u, tall = g.steer ? 262 * u : 172 * u, y = h - tall - 28 * u;
+    const float inner = wide - (side + 24) * u, tall = g.steer ? 262 * u : 172 * u, y = h - tall - 28 * u;
     DrawRectangleRounded({x, y, wide, tall}, 0.06f, 8, Fade(dark, 0.72f));
-    const float tx = x + (g.steer ? 306 : 24) * u;
+    const float tx = x + side * u;
     text(g.title, tx, y + 16 * u, 36, kText, true);
     paragraph(g.text, tx, y + 58 * u, 25, inner, kDim);
     if (!g.step.empty()) {
@@ -435,6 +436,7 @@ void Hud::drawFlying(const Sim& sim, const Player& player) {
         DrawRectangleRounded({w / 2 - ww / 2, y - 62 * u, ww, 48 * u}, 0.25f, 8, Fade(g.escape ? kBad : dark, 0.85f));
         text(g.warning, w / 2, y - 54 * u, 30, kText, true, 0.5f);
     }
+    if (g.near) { drawSliding(g, x, y); return; }
     if (!g.steer) return;
 
     // The dial. Its middle is where the nose points now, the ring is where to go.
@@ -475,6 +477,52 @@ void Hud::drawFlying(const Sim& sim, const Player& player) {
     if (g.sinkWanted >= 0) {
         const bool fast = g.sink > g.sinkWanted * 1.15 + 1.5;
         text(print("Falling at %.0f m/s", std::max(0.0, g.sink)) + print(", should be %.0f", g.sinkWanted), tx, y + 128 * u, 28, fast ? kBad : kGood, true);
+    }
+}
+
+void Hud::drawSliding(const Player::Guide& g, float x, float y) {
+    const float u = u_, R = 104 * u;
+    const Vector2 c{x + 124 * u, y + 130 * u};
+    // Rings at 10 cm, 1 m, 10 m and 100 m, so that both the way in and the last centimetres can be seen
+    auto reach = [&](double metres) { return R * float(std::min(1.0, std::log1p(metres / 0.05) / std::log1p(100 / 0.05))); };
+    DrawCircleV(c, R + 8 * u, Fade(BLACK, 0.45f));
+    for (double m : {0.1, 1.0, 10.0, 100.0}) DrawRing(c, reach(m) - 0.8f * u, reach(m) + 0.8f * u, 0, 360, 64, Fade(WHITE, m == 100 ? 0.55f : 0.18f));
+    DrawLineEx({c.x - R, c.y}, {c.x + R, c.y}, u, Fade(WHITE, 0.16f));
+    DrawLineEx({c.x, c.y - R}, {c.x, c.y + R}, u, Fade(WHITE, 0.16f));
+    const double off = std::hypot(g.away.x, g.away.y), slide = std::hypot(g.speed.x, g.speed.y);
+    const Color there = off < std::max(0.1, 0.5 * g.within) ? kGood : kAccent;
+    const Vector2 at = off < 1e-6 ? c : Vector2{c.x + reach(off) * float(g.away.x / off), c.y - reach(off) * float(g.away.y / off)};
+    DrawRing(at, 11 * u, 15 * u, 0, 360, 32, there);
+    if (slide > 0.002) {        // where the ship drifts
+        const float l = R * float(std::min(1.0, std::sqrt(slide)));
+        DrawLineEx(c, {c.x + l * float(g.speed.x / slide), c.y - l * float(g.speed.y / slide)}, 3 * u, kText);
+    }
+    DrawLineEx({c.x - 9 * u, c.y}, {c.x + 9 * u, c.y}, 3 * u, kText);
+    DrawLineEx({c.x, c.y - 9 * u}, {c.x, c.y + 9 * u}, 3 * u, kText);
+
+    float line = y + 18 * u;
+    const float left = x + 254 * u, mid = x + 376 * u, right = x + 462 * u;
+    text("m to go", mid, line, 19, kDim, false, 1);
+    text("m/s", right, line, 19, kDim, false, 1);
+    line += 25 * u;
+    auto row = [&](const char* name, double metres, double speed) {
+        text(name, left, line, 23, kDim);
+        text(print(std::abs(metres) < 100 ? "%+.2f" : "%+.0f", metres), mid, line, 25, std::abs(metres) < std::max(0.1, g.within) ? kGood : kText, true, 1);
+        text(print("%+.2f", speed), right, line, 25, std::abs(speed) < std::max(0.03, g.slower) ? kGood : kText, true, 1);
+        line += 32 * u;
+    };
+    row("Ahead", g.away.z, g.speed.z);
+    row("Right", g.away.x, g.speed.x);
+    row("Up", g.away.y, g.speed.y);
+    line += 6 * u;
+    if (!g.facing) { paragraph("The nose is not on the port yet", left, line, 21, 208 * u, kDim); return; }
+    text("degrees to turn", left, line, 19, kDim);
+    line += 24 * u;
+    const std::pair<const char*, double> turns[] = {{"Up", g.tilt.x}, {"Right", g.tilt.y}, {"Roll", g.tilt.z}};
+    for (int i = 0; i < 3; ++i) {
+        const float at_x = left + float(i) * 72 * u;
+        text(turns[i].first, at_x, line, 19, kDim);
+        text(print("%+.1f", turns[i].second / kDeg), at_x, line + 20 * u, 24, std::abs(turns[i].second) < station::kMostTilt * 0.6 ? kGood : kText, true);
     }
 }
 
@@ -556,7 +604,7 @@ void Hud::drawHelp() {
     const char* mouse[][2] = {{"Drag", "Move round the rocket, or turn a fixed camera"}, {"Wheel", "Zoom"}, {"Right drag", "Look higher or lower along the rocket"}, {"Same key again", "Put the camera back"}};
     const float col = 700 * u, pw = 2 * col + 72 * u, x = w / 2 - pw / 2;
     const size_t right = kViews.size() + std::size(mouse) + 1;
-    const float top = 118 * u + float(std::max(std::size(rows), right)) * 38 * u, ph = top + 142 * u;
+    const float top = 118 * u + float(std::max(std::size(rows), right)) * 38 * u, ph = top + 184 * u;
     float y = h / 2 - ph / 2;
     DrawRectangleRounded({x, y, pw, ph}, 0.04f, 8, Color{8, 12, 18, 225});
     text("Controls", x + 36 * u, y + 20 * u, 34, kText, true);
@@ -583,7 +631,7 @@ void Hud::drawHelp() {
     }
     // Flying it yourself: a strip along the bottom
     const char* fly[][2] = {
-        {"W S", "Nose over, nose up"}, {"A D", "Nose left, right"}, {"Q E", "Roll"}, {"Shift Ctrl", "Throttle up, down"},
+        {"W S", "Nose over, nose up"}, {"A D", "Nose left, right"}, {"Q E", "Roll"}, {"Shift Ctrl", "Throttle, or thrusters ahead, back"}, {"Arrows", "Thrusters sideways"},
         {"Enter", "Do the next step"}, {"Backspace", "Escape in the capsule"}, {"Z X", "Full power, engines off"}, {"O", "Steer for me"},
         {"Y", "You or the crew"}, {"I", "Safety limits on or off"}};
     const float base = h / 2 - ph / 2 + top - 18 * u, cell = (pw - 72 * u) / 4;

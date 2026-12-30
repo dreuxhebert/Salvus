@@ -52,7 +52,8 @@ public:
         bool near = false;                               // close enough to fly by eye: the next three mean something
         Vec3 away;                                       // m to the place to go to, the same way round
         Vec3 speed;                                      // m/s against the station
-        Vec3 tilt;                                       // rad away from square to the port: pitch, yaw, roll
+        bool facing = false;                             // the nose points roughly at the port
+        Vec3 tilt;                                       // then: rad to turn until it is square to the port: pitch up, yaw right, roll clockwise
         double within = 0, slower = 0;                   // what counts as being there
     };
     const Guide& guide() const { return guide_; }
@@ -80,7 +81,7 @@ private:
     bool trip_ = false, thrusters_ = false;
     bool manual_ = false;            // no step lights the engines or cuts them
     Vec3 hint_;                      // which way the crew would push now. Only for demo()
-    double throttle_ = 0, roll_ = 0;
+    double throttle_ = 0, roll_ = 0, turning_ = 0;       // turning_: s the turning keys have been down
     Phase phase_ = Phase::Countdown;
     bool held_ = false;              // the safety limit is holding the nose back
     bool splitting_ = false;         // engines off, waiting to let go of the booster

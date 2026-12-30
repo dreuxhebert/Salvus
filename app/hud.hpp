@@ -17,6 +17,7 @@ public:
     void drawSkip(bool on, bool hovered);
     // The dial, the throttle and the next step, for a person at the controls
     void drawFlying(const Sim& sim, const Player& player);
+    void drawSliding(const Player::Guide& g, float x, float y);        // next to the station: the way to go and the drift
     void note(const std::string& s);   // a short message in the middle of the screen
     int width = 1280, height = 720;    // of the picture it is drawn on
     static Texture2D loadLogo();

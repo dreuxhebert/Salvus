@@ -74,7 +74,8 @@ bool Player::waiting(const Sim& sim) const {
 Stick Player::demo() const {
     const Guide& g = guide_;
     Stick s;
-    auto key = [](double d) { return d > 0.03 ? 1.0 : d < -0.03 ? -1.0 : 0.0; };
+    const double slack = trip_ && thrusters_ ? 0.008 : 0.03;
+    auto key = [&](double d) { return d > slack ? 1.0 : d < -slack ? -1.0 : 0.0; };
     if (g.steer) {
         s.yaw = key(g.aim.x - g.nose.x);
         s.pitch = key(g.aim.y - g.nose.y);
@@ -86,9 +87,9 @@ Stick Player::demo() const {
     if (trip_) {
         s.roll = key(g.tilt.z);
         s.right = key(hint_.x); s.up = key(hint_.y);
-        if (g.thrusters) s.throttle = key(hint_.z);
+        if (g.wanted <= 0 && g.throttle > 0) s.cut = true;
+        else if (g.thrusters) s.throttle = key(hint_.z);
         else if (g.wanted > 0 && g.throttle <= 0 && g.off < 5 * kDeg) s.throttle = 1;
-        else if (g.wanted <= 0 && g.throttle > 0) s.cut = true;
     } else if (manual_) {
         if (g.wanted > 0 && g.throttle <= 0) { if (g.off < (phase_ == Phase::Landing ? 60 : 15) * kDeg) s.throttle = 1; }
         else if (g.wanted <= 0 && g.throttle > 0) s.cut = true;
@@ -135,8 +136,10 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
         if (length(up_) > 0.5) for (Vec3* v : {&aim_, &belly_}) *v = normalize(*v + cross(cross(up_, up), *v));
         up_ = up;
         const Vec3 side = normalize(reject(right_, aim_), anyPerpendicular(aim_)), over = cross(side, aim_);
-        const double rate = phase_ == Phase::Landing ? 0.7 : trip_ ? (thrusters_ ? 0.03 : 0.08) : 0.21;
         const bool pushed = stick.pitch != 0 || stick.yaw != 0;
+        // Next to the station a tap moves the nose by a hair, and a long push gets faster: every start costs fuel
+        turning_ = pushed || stick.roll != 0 ? turning_ + h : 0;
+        const double rate = phase_ == Phase::Landing ? 0.7 : trip_ ? (thrusters_ ? std::min(0.03, 0.003 + 0.008 * turning_) : 0.08) : 0.21;
         if (pushed) aim_ = normalize(aim_ + (over * stick.pitch + side * stick.yaw) * (rate * h));
         else if (autosteer) { aim_ = advice.nose; belly_ = advice.belly; }
         if (pushed) aim_ = swing(nose, aim_, 35 * kDeg);           // not further ahead than it can follow
@@ -168,7 +171,7 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
         if (trip_) {
             belly_ = axisAngle(aim_, stick.roll * rate * h).rotate(normalize(reject(belly_, aim_), anyPerpendicular(aim_)));
             c.belly = belly_;
-            c.maxRate = 0.05;
+            c.maxRate = !thrusters_ ? 0.05 : autosteer ? advice.maxRate : clamp(2 * rate, 0.01, 0.05);
             c.fine = true;
             c.follow = cross(b->pos, b->vel) / dot(b->pos, b->pos);
             // On or off, like the real ones: how long the key is down is what counts
@@ -328,10 +331,17 @@ void Player::explainTrip(const Sim& sim, const Autopilot& crew, const Body& b, G
     }
     const Goal& goal = crew.goal();
     const Relative& at = sim.seenPort();
+    if (!goal.on && crew.phase() == Phase::Departing) {
+        g.title = "Drifting away";
+        g.text = "Leave the engines off until the station is 1,500 m away. Their flame would hit it. Nose cover shut and ring in for the way home.";
+        return;
+    }
     if (!goal.on) {
         g.title = "Catching up";
+        if (throttle_ > 0) g.warning = "The engines are still running: X cuts them";
         const std::string next = burn.name.empty() || burn.over || burn.time < t ? "The computer works out the next burn. " : "Next: " + burn.name + " in " + spoken(burn.time - t) + print(", %.1f m/s. ", burn.wanted);
-        g.text = next + "A lower orbit is a faster one, so the gap closes by itself. Fast forward with F.";
+        const double far = length(s.pos - b.pos) / 1000;
+        g.text = print("The station is %.0f km away. ", far) + next + (crew.phase() == Phase::Approach ? "Keep the nose on the station from here on. Fast forward with F." : "A lower orbit is a faster one, so the gap closes by itself. Fast forward with F.");
         return;
     }
     // Close by. Everything as the pilot sees it out of the window
@@ -339,7 +349,8 @@ void Player::explainTrip(const Sim& sim, const Autopilot& crew, const Body& b, G
     g.near = true;
     g.away = pilots(port(goal.at - Vec3{at.right, at.up, at.ahead}));
     g.speed = pilots(port(at.speed));
-    g.tilt = {-at.pitch, -at.yaw, -at.roll};
+    g.facing = std::hypot(at.pitch, at.yaw) < 60 * kDeg;
+    if (g.facing) g.tilt = {-at.pitch, -at.yaw, -at.roll};           // roll means nothing while the nose points up at it
     g.within = goal.within; g.slower = goal.slower;
     const bool there = length(g.away) < goal.within, still = length(g.speed) < goal.slower;
     const Poll* poll = crew.polls().empty() ? nullptr : &crew.polls().back();
