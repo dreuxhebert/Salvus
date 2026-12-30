@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: linux }
+          - { os: ubuntu-24.04, name: linux }   # an older system, so that the download also runs on older ones
           - { os: windows-latest, name: windows }
           - { os: macos-latest, name: mac }
     runs-on: ${{ matrix.os }}
