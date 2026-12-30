@@ -45,3 +45,10 @@ TEST_CASE("nobody ever says what really happened") {
         CHECK(has(all, "Control, Salvus."));
     }
 }
+
+TEST_CASE("a line is split into sentences and the words of its numbers") {
+    CHECK(Talk::phrases("Suit oxygen, 1.5 percent. Go.") == std::vector<std::string>{"Suit oxygen,", "one", "point", "five", "percent.", "Go."});
+    CHECK(Talk::phrases("Orbit of 219 by 1000.") == std::vector<std::string>{"Orbit of,", "two", "hundred", "nineteen", "by,", "one", "thousand"});
+    CHECK(Talk::phrases("At -7, 40") == std::vector<std::string>{"At,", "minus", "seven", "forty"});
+    CHECK(Talk::phrases("").empty());
+}

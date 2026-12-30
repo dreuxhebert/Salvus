@@ -167,7 +167,9 @@ Add any of these to change the look:
 
 ## Sound
 
-Every sound is made by the program while it runs, from noise and tones. There are no recordings, so there is nothing to license when you post a clip.
+Every sound except the voices is made by the program while it runs, from noise and tones.
+
+The crew, mission control and the station speak with computer-generated voices. No person was recorded for this project: the phrases were spoken ahead of time by the open speech model [Supertonic 3](https://huggingface.co/Supertone/supertonic-3), and the program puts them together and adds the radio: clicks, hiss, and the beeps at the start and end of a call from the ground. The model's licence claims no rights in what it says, so clips can be posted, but asks that people are told the voices are machine generated. So when you post a clip with voices, say so in the description. Details are in [app/assets/voices/CREDITS.md](app/assets/voices/CREDITS.md), and [tools/voices/speak.py](tools/voices/speak.py) shows how to record new lines.
 
 - Outside, sound takes time to arrive. From the far camera the engines light in silence and the roar rolls in afterwards. Over 3 seconds the wait is shortened.
 - Distance and thin air take away loudness and high notes. In space, outside views are silent. Cameras on the hull and in the cabin still hear the engines through the structure.

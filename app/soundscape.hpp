@@ -21,6 +21,9 @@ public:
     // Once per picture. `warp` is flight seconds per real second, `dt` real seconds.
     void update(const Sim& sim, const Autopilot& pilot, const Listener& ear, double warp, double dt);
     void waiting(const Listener& ear, double dt);   // behind the main menu: the base at rest
+    // A line that somebody starts to say, and how well it can be heard from here: in the cabin everything, outside the radio only
+    void say(Synth::Speech s) { synth_->speak(std::move(s)); }
+    void setVoice(float loud, float hiss) { mix_.voice = loud; mix_.hiss = hiss; }
     void setPaused(bool p) { mix_.paused = p; synth_->set(mix_); }
     void setVolume(float v) { mix_.volume = v; synth_->set(mix_); }
     const Mix& mix() const { return mix_; }

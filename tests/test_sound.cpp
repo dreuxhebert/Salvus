@@ -110,3 +110,27 @@ TEST_CASE("coming home, the ship is heard breaking the sound barrier") {
     for (int i = 0; i < 60; ++i) loudest = std::max(loudest, f.hear(0.25, ear));
     CHECK(loudest > 5 * calm);
 }
+
+TEST_CASE("a voice is heard over the radio, thinner than on board, and ends") {
+    auto speech = std::make_shared<std::vector<float>>(kSampleRate);
+    for (size_t i = 0; i < speech->size(); ++i) (*speech)[i] = 0.15f * float(std::sin(2 * kPi * 150 * double(i) / kSampleRate));      // a deep hum: a radio hardly carries it
+    auto loud = [&](bool radio, float voice, double from, double to) {
+        Synth synth;
+        Mix mix;
+        mix.voice = voice;
+        synth.set(mix);
+        std::vector<float> part(2 * kSampleRate / 10);
+        for (int i = 0; i < 10; ++i) synth.render(part.data(), kSampleRate / 10);       // the sound opens
+        synth.speak({speech, radio, false});
+        double sum = 0;
+        for (int i = 0; i < 30; ++i) {
+            synth.render(part.data(), kSampleRate / 10);
+            for (float v : part) { REQUIRE(std::abs(v) <= 1); if (i >= from * 10 && i < to * 10) sum += double(v) * v; }
+        }
+        return std::sqrt(sum / ((to - from) * 2 * kSampleRate));
+    };
+    CHECK(loud(false, 1, 0.2, 0.9) > 0.05);
+    CHECK(loud(true, 1, 0.2, 0.9) < 0.6 * loud(false, 1, 0.2, 0.9));
+    CHECK(loud(false, 0, 0.2, 0.9) < 0.002);
+    CHECK(loud(true, 1, 2, 3) < 0.001);
+}

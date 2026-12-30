@@ -44,6 +44,11 @@ add_executable(salvus_cli tools/salvus_cli.cpp)
 target_link_libraries(salvus_cli PRIVATE salvus_core Threads::Threads)
 salvus_warnings(salvus_cli)
 
+add_executable(salvus_lines EXCLUDE_FROM_ALL tools/voices/lines.cpp app/talk.cpp)      # what has to be recorded
+target_include_directories(salvus_lines PRIVATE app)
+target_link_libraries(salvus_lines PRIVATE salvus_core Threads::Threads)
+salvus_warnings(salvus_lines)
+
 if(SALVUS_BUILD_APP)
     set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
     set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
@@ -60,7 +65,7 @@ if(SALVUS_BUILD_APP)
         COMMAND ${CMAKE_COMMAND} -DOUT=${generated} "-DFILES=${asset_list}" -P ${CMAKE_SOURCE_DIR}/app/embed.cmake
         DEPENDS ${assets} app/embed.cmake VERBATIM)
     # The planet maps take longest to compile and never change, so they get a file of their own.
-    file(GLOB maps CONFIGURE_DEPENDS app/assets/worlds/*.jpg)
+    file(GLOB maps CONFIGURE_DEPENDS app/assets/worlds/*.jpg app/assets/voices/*.pack)
     set(generated_maps ${CMAKE_BINARY_DIR}/generated/maps.cpp)
     list(JOIN maps "," map_list)
     add_custom_command(OUTPUT ${generated_maps}
@@ -68,7 +73,7 @@ if(SALVUS_BUILD_APP)
         DEPENDS ${maps} app/embed.cmake VERBATIM)
     target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1)
     add_library(salvus_app OBJECT      # everything but main, so that the tests can use it too
-        app/player.cpp app/talk.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/cockpit.cpp app/room.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp app/ground.cpp app/voyage_view.cpp ${generated} ${generated_maps})
+        app/player.cpp app/talk.cpp app/voices.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/cockpit.cpp app/room.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp app/ground.cpp app/voyage_view.cpp ${generated} ${generated_maps})
     target_include_directories(salvus_app PUBLIC app)
     target_include_directories(salvus_app SYSTEM PUBLIC ${raylib_SOURCE_DIR}/src)  # for the OpenGL loader inside raylib
     target_link_libraries(salvus_app PUBLIC salvus_core raylib Threads::Threads)
@@ -93,7 +98,7 @@ if(SALVUS_BUILD_TESTS)
     salvus_warnings(salvus_tests)
     add_test(NAME core COMMAND salvus_tests)
     if(TARGET salvus_app)              # the cockpit's pages and switches, without a window
-        add_executable(salvus_cockpit_tests tests/test_main.cpp tests/test_cockpit.cpp)
+        add_executable(salvus_cockpit_tests tests/test_main.cpp tests/test_cockpit.cpp tests/test_voices.cpp)
         target_include_directories(salvus_cockpit_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
         target_link_libraries(salvus_cockpit_tests PRIVATE salvus_app)
         salvus_warnings(salvus_cockpit_tests)

@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 #include "cabin.hpp"
+#include "voices.hpp"
 #include "director.hpp"
 #include "home.hpp"
 #include "hud.hpp"
@@ -196,6 +197,8 @@ public:
         renderer_.setDecal(logo_);
         cabin_.load(logo_);
         cabin_.takeSeat(o.seat);
+        voices_.load();
+        cabin_.talk.lasts = [this](Voice who, const std::string& text) { return voices_.length(who, text); };
         small_.borrow(renderer_, 0);
         voyage_.load();
         menu_.flier = o.flier;
@@ -236,6 +239,7 @@ public:
         player_.reset();
         setFlier(menu_.flier);
         cabin_.reset();
+        spoken_ = 0;
         scene_.reset();
         director_.reset();
         speaker_.with([](Soundscape& s) { s.reset(); });
@@ -618,8 +622,14 @@ public:
     void setVolume() { speaker_.with([this](Soundscape& s) { s.setVolume(menu_.sound ? float(menu_.volume * menu_.volume * (3 - 2 * menu_.volume)) : 0.0f); }); }
     // What the camera at `v` hears
     void listen(const View& v, double dt) {
+        // The next voice, put together before the sound is locked
+        const Talk::Line* line = atHome_ || voyage_.on() ? nullptr : cabin_.talk.speaking();
+        Synth::Speech next;
+        if (line && line->id != spoken_) { spoken_ = line->id; next = {voices_.make(line->who, line->text), line->radio, line->who == Voice::Control}; }
         const Listener ear{v.pos, v.forward, v.up, v.ear == Ear::Hull, v.ear == Ear::Cabin};
         speaker_.with([&](Soundscape& s) {
+            if (next.pcm) s.say(std::move(next));
+            if (line) s.setVoice(ear.inCabin ? 1.0f : line->radio ? 0.65f : 0.0f, line->who == Voice::Control ? float(1 - cabin_.talk.signal()) : 0.0f);
             if (atHome_) s.waiting(ear, dt);
             else if (voyage_.on()) s.setPaused(true);       // no air out there to carry a sound
             else if (paused_ || menu_.isOpen() || next_) s.setPaused(!menu_.tuning());   // the settings hold the last sound, to judge the volume by
@@ -788,6 +798,8 @@ private:
     double dragged_ = 0;           // how far the mouse has gone since it was pressed, pixels
     Director director_;
     Cabin cabin_;
+    Voices voices_;
+    int spoken_ = 0;                  // the last line that was given to the sound
     VoyageView voyage_;
     Hud hud_;
     Speaker speaker_;
