@@ -43,7 +43,7 @@ Some time after reaching orbit a grain of rock or old debris, a few millimetres 
 - **Gauges can lie.** Most readings have two sensors. A sensor can stick, drift or die, and an alarm can ring for nothing.
 - **Every switch does something.** Pumps, valves, fuel cells, computers, thruster groups, single engines, suits, cabin air. Shut the wrong one and you live with it.
 - **The crew has to choose.** Go on, turn back, come down early somewhere else, or stay on the station and give up the ship. A ship that can't be trusted to stop has no business near other people.
-- **Thinking pays.** Over 100 flights each: ignoring the alarms loses the crew in 64, leaving in the capsule at once brings the ship home in 9, and coming down at once delivers all the supplies in 35. Judging from the gauges loses 1 crew, delivers in 78 and brings 71 ships home, with 12 more left safe at the station.
+- **Thinking pays.** Over 100 flights each: ignoring the alarms loses the crew in 63, leaving in the capsule at once brings the ship home in 16, and coming down at once delivers all the supplies in 38. Judging from the gauges loses no crew, delivers in 72 and brings 91 ships home, with 7 more left safe at the station.
 
 ![Straight in](docs/docking.jpg)
 

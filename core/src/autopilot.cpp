@@ -404,6 +404,8 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
         else if (hull < 0.3) abandon("Hull is failing: getting the crew off");
         else if (spinning_ > 2.5) abandon("Tumbling out of control: getting the crew off");
         else if (!boosting && orbit.perigee > 90000 && !(travelling() && trip_.leg >= Leg::Approach) && inTanks < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
+        // Nothing left to point the ship with, or to push the floating propellant to the engines
+        else if (strike && phase_ == Phase::Deorbit && orbit.perigee > 90000 && sim.time() - phaseStart_ > 900 && sim.panel().reading(Read::ThrusterFuel).value < 0.5) abandon("Stranded in orbit: crew takes the capsule home");
         else if (phase_ == Phase::Ascent && alt < 50000 && dot(b.vel, normalize(b.pos)) < (alt < 3000 ? -4 : -25)) abandon("Falling back: getting the crew off");
         else if (!landing && !boosting && phase_ != Phase::ShipBurn && phase_ != Phase::Orbit && phase_ != Phase::Return && alt < 9000 && alt > 2500) {
             // Last calm moment: would the ship land safely?
