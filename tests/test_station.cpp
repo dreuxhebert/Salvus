@@ -80,6 +80,10 @@ TEST_CASE("a flight without a hit delivers everything and comes home") {
     CHECK(f.sim.outcome().delivered == doctest::Approx(1));
     CHECK(f.sim.outcome().score() == doctest::Approx(100));
     CHECK(f.crew.explain(f.sim).title == "Everyone home, supplies delivered");
+    // The crew works off the same timeline and types in the same numbers as a person would
+    CHECK(f.sim.duties().size() > 25);
+    for (const Duty& d : f.sim.duties()) { CAPTURE(d.title); const Duty::Mark m = d.mark(f.sim.time()); CHECK((m == Duty::Mark::OnTime || m == Duty::Mark::None)); }
+    for (const Note& n : f.sim.notes()) CHECK_FALSE(n.odd);
 }
 
 TEST_CASE("the port only catches a ship that comes slowly, straight and square") {

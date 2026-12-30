@@ -172,6 +172,7 @@ void Sim::run(Check c, Who who, int place) {
         if (c == Check::FindHole) lasts *= luck_.range(0.8, 1.4);
     }
     if (c == Check::Shield && pressed(Switch::PowerSaver)) lasts *= 1.5;
+    if (c == Check::Seal && station_.link != Link::Hooked) lasts = 2;                // the test finds out at once that the hooks are still open
     k = {};
     k.running = true;
     k.place = place;

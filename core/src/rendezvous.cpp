@@ -397,7 +397,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
                     Vec3 p = b.pos, v = b.vel;
                     coast(p, v, half - t, b.mass);
                     const Vec3 dv = aimAt(sim, p, v, half, trip.arrive, target);
-                    if (length(dv) < 0.03) { trip.corrected = true; break; }
+                    if (length(dv) < 0.1) { trip.corrected = true; break; }          // not worth the work: the next burn takes it out
                     planBurn(sim, b, "Midcourse", half, dv);
                 }
                 if (trip.planned && flyBurn(sim, b, c)) { trip.corrected = true; trip.planned = false; }

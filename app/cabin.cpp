@@ -91,14 +91,14 @@ void Cabin::setPages(const Sim& sim, const Autopilot& pilot) {
         if (p.known && inCharge != Flier::Salvus) reach(nearest(p.at), p.at, p.out);
     };
     switch (f) {
-        case Phase::Phasing: put(1, 1, Sheet::Burn); break;
-        case Phase::Rendezvous: put(1, 1, Sheet::Burn); put(3, 1, Sheet::Thrusters); break;
+        case Phase::Phasing: put(1, 1, Sheet::Timeline); put(2, 0, Sheet::Burn); break;
+        case Phase::Rendezvous: put(2, 0, Sheet::Burn); put(3, 1, Sheet::Thrusters); break;
         case Phase::Approach: put(2, 0, Sheet::Docking); put(3, 1, Sheet::Thrusters); break;
         case Phase::Hold: case Phase::FinalApproach: put(2, 0, Sheet::Docking); break;
-        case Phase::Docked: put(1, 1, Sheet::Alarms); put(3, 1, Sheet::Tanks); break;
+        case Phase::Docked: put(2, 0, Sheet::Cabin); put(3, 1, Sheet::Tanks); break;
         case Phase::Undocking: put(2, 0, Sheet::Docking); put(3, 1, Sheet::Thrusters); break;
-        case Phase::Orbit: put(1, 1, Sheet::Burn); put(3, 1, Sheet::Tanks); break;
-        case Phase::Deorbit: put(2, 0, Sheet::Engines); break;
+        case Phase::Orbit: put(1, 1, Sheet::Timeline); put(2, 0, Sheet::Burn); put(3, 1, Sheet::Tanks); break;
+        case Phase::Deorbit: put(3, 1, Sheet::Engines); break;
         case Phase::Entry: put(1, 1, Sheet::Alarms); put(2, 0, Sheet::Shield); break;
         case Phase::Landing: put(2, 0, Sheet::Engines); break;
         default: break;

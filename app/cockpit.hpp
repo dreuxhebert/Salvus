@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include "director.hpp"
+#include "entry.hpp"
 #include "room.hpp"
 #include "talk.hpp"
 
@@ -54,6 +55,10 @@ public:
 
     // Where a hand has to go for something that was done, room axes
     Place placeOf(const Action& a) const;
+    // Typing a number: while this is true, the number keys belong to the entry field. '\n' is Enter, 'E' gives up
+    bool typing() const { return entry_.typing(); }
+    void key(Sim& sim, char k);
+    Entry& entry() { return entry_; }
     void hold(Switch s, double seconds);                  // the lever moves when the finger is there
     bool brightLamps = true;
     bool stepAsked = false, escapeAsked = false;          // the pilot's "next step" button was touched; main.cpp takes it from here
@@ -68,18 +73,21 @@ private:
         bool lit = true;
         std::vector<Hit> hits;
     };
-    struct Running { AlarmId id{}; int step = 0; std::vector<std::pair<std::string, std::string>> done; double since = 0; };
+    // A procedure somebody is in the middle of: for an alarm, or a duty on the timeline
+    struct Running { AlarmId id{}; int duty = 0; int step = 0; std::vector<char> done; double since = 0, opened = 0; };
     struct Drawing;                                       // helpers for one half of a display
     friend struct Drawing;
 
     void flight(Drawing& d); void orbit(Drawing& d); void engines(Drawing& d); void tanks(Drawing& d); void thrusters(Drawing& d);
     void power(Drawing& d); void cooling(Drawing& d); void cabin(Drawing& d); void shield(Drawing& d); void chutes(Drawing& d);
-    void cameras(Drawing& d); void docking(Drawing& d); void burn(Drawing& d); void radio(Drawing& d); void book(Drawing& d); void alarms(Drawing& d); void pages(Drawing& d);
+    void cameras(Drawing& d); void docking(Drawing& d); void burn(Drawing& d); void radio(Drawing& d); void timeline(Drawing& d); void book(Drawing& d); void alarms(Drawing& d); void pages(Drawing& d);
 
     void flip(Sim& sim, Switch s);                        // guarded ones need a second press
     bool sure(Switch s) const { return armed_ == int(s) && clock_ - armedAt_ < 5; }
     void read(AlarmId id);                                // open its checklist
-    void go(const Sim& sim, int next, const std::string& answer);
+    void work(int duty);                                  // the same for a duty
+    static const Checklist& listOf(const Sim& sim, const Running& r);
+    void go(const Sim& sim, int next);                    // this step is done, on to that one
     void follow(const Sim& sim, const Action& a);
     Running* running(AlarmId id);
 
@@ -94,6 +102,9 @@ private:
     std::array<double, size_t(Switch::Count)> held_{};     // until when a lever still shows where it was
     std::vector<Running> books_;
     int book_ = -1;                                       // the checklist on show
+    Entry entry_;
+    BurnNumbers worked_;                                  // what the typed numbers would do
+    double workedAt_ = -10, now_ = 0;                     // now_: mission seconds of the last update
     size_t seen_ = 0;                                     // of the panel's log
     size_t alertsSeen_ = 0;
     Shot feed_ = Shot::BodyDown;

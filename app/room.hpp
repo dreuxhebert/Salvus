@@ -34,13 +34,13 @@ constexpr double kDisplayW = 0.200, kDisplayH = 0.250;      // half sizes, m
 constexpr int kDisplayPxW = 1024, kDisplayPxH = 1280;
 extern const std::array<Mount, kDisplays> kDisplayAt;       // left to right
 
-// What a display can show: the pages of the flight deck, and five more
-enum class Sheet { Flight, Alarms, Engines, Tanks, Power, Cooling, Cabin, Thrusters, Shield, Chutes, Docking, Orbit, Checklist, Cameras, Burn, Radio, Count };
+// What a display can show: the pages of the flight deck, and six more
+enum class Sheet { Flight, Alarms, Engines, Tanks, Power, Cooling, Cabin, Thrusters, Shield, Chutes, Docking, Orbit, Checklist, Cameras, Burn, Radio, Timeline, Count };
 static_assert(int(Sheet::Docking) == int(Page::Docking) && int(Sheet::Orbit) == int(Page::Count));
 constexpr int kSheets = int(Sheet::Count);
 extern const std::array<Sheet, kSheets> kPageKeyOrder;       // the keys on the frame below every display
 extern const std::array<const char*, kSheets> kPageKeyNames;
-constexpr double kKeyY = -(kDisplayH + 0.021), kKeyPitch = 0.0249, kKeyW = 0.0114, kKeyH = 0.0105;
+constexpr double kKeyY = -(kDisplayH + 0.021), kKeyPitch = 0.0234, kKeyW = 0.0107, kKeyH = 0.0105;
 
 // Everything to press, throw or pull that is not on a display
 struct KnobInfo {

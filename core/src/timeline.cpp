@@ -203,12 +203,17 @@ void Sim::updateDuties() {
             if (d.ticks[i] < 0) {
                 bool done = false;
                 switch (s.kind) {
-                    case Step::Flip: done = pressed(s.flip) == s.on; break;
-                    case Step::Test: done = panel_.check(s.test).done && panel_.check(s.test).ends >= d.opens; break;
+                    case Step::Flip:               // the slow ones count when they have arrived
+                        done = pressed(s.flip) == s.on && (s.flip != Switch::DockingRing || std::abs(station_.ring - (s.on ? 1 : 0)) < 0.001) &&
+                               (s.flip != Switch::DockingHooks || (s.on ? station_.link == Link::Hooked : station_.link == Link::Free));
+                        break;
+                    case Step::Test:               // a seal that leaks has to be tried again
+                        done = panel_.check(s.test).done && panel_.check(s.test).ends >= d.opens && (s.test != Check::Seal || station_.tight);
+                        break;
                     case Step::Log: for (size_t k = notes_.size(); k-- > 0 && notes_[k].time >= d.opens;) done = done || (notes_[k].read == s.read && !notes_[k].odd); break;
                     case Step::Load: done = matches(); break;
                     case Step::Turn: done = matches() && (nav_.turning || !nav_.engines); break;
-                    case Step::Enable: done = nav_.loaded && nav_.enabled; break;
+                    case Step::Enable: done = matches() && nav_.enabled; break;
                     default: break;
                 }
                 if (done) d.ticks[i] = time_;
@@ -381,6 +386,27 @@ void Autopilot::keepTime(Sim& sim) {
         post(w, title, t + 1200);
         nextRound_ = t + (trip_.leg == Leg::Visit ? 3 * 3600 : 2700);
     }
+}
+
+std::vector<Autopilot::Later> Autopilot::outlook(const Sim& sim) const {
+    std::vector<Later> all;
+    const double t = sim.time();
+    auto add = [&](double when, const std::string& what) { if (when > t && when < t + 60 * 3600) all.push_back({when, what}); };
+    if (!sim.station() || phase_ < Phase::Phasing || phase_ > Phase::Orbit) return all;
+    const bool pending = !burn_.name.empty() && !burn_.over && sim.pad().name != burn_.name;
+    if (pending) add(burn_.time, burn_.name + " burn");
+    switch (trip_.leg) {
+        case Leg::Climb: if (sim.pad().name != "Close") add(trip_.arrive, "Close burn"); break;
+        case Leg::Transfer: if (sim.pad().name != "Coelliptic") add(trip_.arrive, "Coelliptic burn"); break;
+        case Leg::Approach: add(trip_.arrive, "Hold 400 m below the station"); break;
+        default: break;
+    }
+    if (trip_.leg < Leg::Secure) add(dockAt(sim), "Docking");
+    if (nextRound_ < 1e17 && trip_.leg != Leg::Secure) add(nextRound_, std::array{"Cabin air check", "Power and cooling check", "Tank and fuel check"}[size_t(round_ % 3)]);
+    if (trip_.leg == Leg::Visit) { add(trip_.undockAt, "Tests before undocking"); add(trip_.undockAt + kGoHome, "Deorbit burn"); }
+    if (phase_ == Phase::Orbit && !trip_.planned && homeAt_ < 1e17) add(homeAt_, "Deorbit burn");
+    std::sort(all.begin(), all.end(), [](const Later& a, const Later& b) { return a.time < b.time; });
+    return all;
 }
 
 void Autopilot::workDuties(Sim& sim) {

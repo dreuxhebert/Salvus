@@ -259,7 +259,10 @@ void Hud::ending(const Sim& sim, const Autopilot& pilot) {
     const float reason = paragraph(v.reason, 0, 0, 30, inner, BLANK);
     float list = 0;
     for (const Decision& m : shown) list += paragraph(m.text, 0, 0, 24, inner - 130 * u, BLANK) + 6 * u;
-    const float tall = 24 * u + 58 * u + reason + 18 * u + 50 * u + (o.delivery ? 38 * u : 0) + (shown.empty() ? 0 : 46 * u + list) + 58 * u;
+    int onTime = 0, late = 0, missed = 0;            // the work on the timeline
+    for (const Duty& d : sim.duties()) { const Duty::Mark m = d.mark(sim.time()); onTime += m == Duty::Mark::OnTime; late += m == Duty::Mark::Late; missed += m == Duty::Mark::Missed; }
+    const bool worked = onTime + late + missed > 0;
+    const float tall = 24 * u + 58 * u + reason + 18 * u + 50 * u + (o.delivery ? 38 * u : 0) + (worked ? 38 * u : 0) + (shown.empty() ? 0 : 46 * u + list) + 58 * u;
     const float px = 48 * u, py = std::max(120 * u, float(height) * 0.46f - tall / 2), x = px + 32 * u;
     DrawRectangleRounded({px, py, wide, tall}, 0.03f, 8, Fade(Color{8, 12, 18, 255}, 0.86f * a));
     const Color plain = Fade(kText, a), dim = Fade(kDim, a);
@@ -277,6 +280,10 @@ void Hud::ending(const Sim& sim, const Autopilot& pilot) {
         text(o.delivered > 0.995 ? "Supplies: all delivered" : o.delivered > 0 ? print("Supplies: %.0f%% delivered", o.delivered * 100) : "Supplies: not delivered", x, y, 28,
              Fade(o.delivered > 0.995 ? kGood : kAccent, a), true);
         text(hurt ? print("Station: %.0f%% damaged", (1 - o.stationHull) * 100) : "Station: unharmed", x + 420 * u, y, 28, Fade(hurt ? kBad : kGood, a), true);
+    }
+    if (worked) {
+        y += 38 * u;
+        text("Work: " + std::to_string(onTime) + " on time, " + std::to_string(late) + " late, " + std::to_string(missed) + " never done", x, y, 28, Fade(missed ? kBad : late ? kAccent : kGood, a), true);
     }
     y += 50 * u;
     if (!shown.empty()) {
@@ -435,6 +442,12 @@ void Hud::drawFlying(const Sim& sim, const Player& player) {
         const float ww = 700 * u;
         DrawRectangleRounded({w / 2 - ww / 2, y - 62 * u, ww, 48 * u}, 0.25f, 8, Fade(g.escape ? kBad : dark, 0.85f));
         text(g.warning, w / 2, y - 54 * u, 30, kText, true, 0.5f);
+    }
+    if (!g.due.empty()) {               // the timeline, for whoever looks from outside
+        const float ty = y - (g.warning.empty() ? 50 : 112) * u, ww = MeasureTextEx(font(true), g.due.c_str(), 26 * u, 0.78f * u).x + 96 * u;
+        DrawRectangleRounded({x, ty, ww, 40 * u}, 0.25f, 8, Fade(dark, 0.72f));
+        text("DUE", x + 14 * u, ty + 7 * u, 24, g.late ? kAccent : kDim, true);
+        text(g.due, x + 78 * u, ty + 6 * u, 26, kText, true);
     }
     if (g.near) { drawSliding(g, x, y); return; }
     if (!g.steer) return;

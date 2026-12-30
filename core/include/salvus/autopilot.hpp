@@ -111,6 +111,9 @@ public:
     void show(const Sticks& hands) { sticks_ = hands; }         // while a person flies: what their hands do
     const Goal& goal() const { return goal_; }
     const Vec3& burnLeft() const { return trip_.left; }         // m/s of burn() still to come, inertial
+    // What comes after the work that is due now, as far as anybody can tell, soonest first
+    struct Later { double time = 0; std::string title; };
+    std::vector<Later> outlook(const Sim& sim) const;
     double undockAt() const { return trip_.undockAt; }          // mission seconds, huge until that is planned
     bool fitForHome(const Sim& sim, const Body& b, std::string& why) const;     // would the ship bring everybody home and land?
     Verdict explain(const Sim& sim) const;      // once the flight is over

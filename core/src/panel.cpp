@@ -324,7 +324,7 @@ std::vector<Checklist> writeBook() {
         end("One cause is likelier than many. See what they share: a bus, or a place in the ship.", P),
         end("Use the other sensor.", A)});
     put(AlarmId::ShieldHot, "Hot behind the heat shield", {
-        look(Ask::InTheAir, "Read the air pressure on the hull", Page::Shield, "Over 0.05 kPa: in the air", 1, "0.05 kPa or less", 2),
+        look(Ask::InTheAir, "Read the air pressure on the hull", F, "Over 0.05 kPa: in the air", 1, "0.05 kPa or less", 2),
         end("Hold the ship steady, belly to the wind. If it climbs past 250 C, leave in the capsule as soon as the air lets you.", Page::Shield),
         test("Look at the heat shield with the hull camera", Check::Shield, 3),
         end("With tiles missing, come home in the capsule. It has its own shield.", Page::Shield)});

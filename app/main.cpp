@@ -36,6 +36,7 @@ struct Options {
     bool fixedScale = false;
     std::string record;            // folder for a frame-by-frame recording
     double from = 0, seconds = 0, fps = 60;
+    bool fixedShot = false;
     Shot shot = Shot::Count;       // Count: not asked for
     Daylight daylight = Daylight::Morning;
     int quality = 2, blur = 1;
@@ -155,7 +156,7 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--orbit" && left > 2) { o.yaw = num(); o.pitch = num(); o.zoom = num(); }
         else if (a == "--camera" && left) {
             const std::string n = argv[++i];
-            for (const ViewKey& v : kViews) if (n == v.id) o.shot = v.shot;
+            for (const ViewKey& v : kViews) if (n == v.id) { o.shot = v.shot; o.fixedShot = true; }
             if (o.shot == Shot::Count) { usage(); return false; }
         }
         else if (a == "--time" && left) {
@@ -250,7 +251,10 @@ public:
         owed_ = 0;
         paused_ = fast_ = false;
         atHome_ = false;
+        asked_ = 0;
         menu_.close();
+        // Whoever flies sits in the commander's seat, on the left
+        if (byHand() && s.station && !opt_.fixedShot && opt_.record.empty()) { cabin_.takeSeat(0); if (!inSeat()) setView(Shot::Seat); }
     }
     // The same mission with different luck, unless a seed was asked for.
     void startFresh(const Scenario& s) {
@@ -332,6 +336,23 @@ public:
     }
     // A key went down, on the keyboard or in the --press list
     bool hit(int key) const {
+        if (typing_ && entryKey(key)) return false;            // that one belongs to the keypad on the display
+        return pressed(key);
+    }
+    // What a key means while a number is being typed in the cockpit. 0: nothing, it keeps its old meaning
+    static char entryKey(int key) {
+        if (key >= KEY_ZERO && key <= KEY_NINE) return char('0' + key - KEY_ZERO);
+        if (key >= KEY_KP_0 && key <= KEY_KP_9) return char('0' + key - KEY_KP_0);
+        switch (key) {
+            case KEY_PERIOD: case KEY_COMMA: case KEY_KP_DECIMAL: return '.';
+            case KEY_MINUS: case KEY_KP_SUBTRACT: return '-';
+            case KEY_BACKSPACE: return '<';
+            case KEY_ENTER: case KEY_KP_ENTER: return '\n';
+            case KEY_ESCAPE: return 'E';
+            default: return 0;
+        }
+    }
+    bool pressed(int key) const {
         if (IsKeyPressed(key)) return true;
         for (const auto& [when, k] : opt_.presses) if (k == key && when > lastInput_ && when <= clock_) return true;
         return false;
@@ -486,6 +507,17 @@ public:
             if (sim_.time() - logged_ >= 2 || sim_.time() < logged_) { logged_ = sim_.time(); cabin_.cockpit.update(sim_, 0, !byHand()); }     // the graphs also need the minutes that nobody watched
             scene_.afterStep(sim_, Sim::kStep);
             owed_ -= Sim::kStep;
+            // Work that comes up or runs late ends the fast forward, and so can only be missed on purpose
+            if (byHand()) {
+                int asked = int(sim_.duties().size());
+                const Duty* news = nullptr;
+                for (const Duty& d : sim_.duties()) { if (d.open() && sim_.time() > d.due) { ++asked; news = &d; } else if (!d.open() && d.ended > d.due) ++asked; else if (d.open() && d.opens > sim_.time() - 0.1) news = &d; }
+                if (asked > asked_ && news) {
+                    say(news->title + (sim_.time() > news->due ? " is overdue" : " is due in " + std::to_string(int(std::ceil((news->due - sim_.time()) / 60))) + " min"));
+                    if (fast_) { fast_ = false; owed_ = std::min(owed_, Sim::kStep); }
+                }
+                asked_ = std::max(asked, asked_);
+            }
             if (fast_ && !quiet()) { fast_ = false; owed_ = std::min(owed_, Sim::kStep); }   // something to see: back to normal at once
         }
     }
@@ -505,6 +537,8 @@ public:
     }
 
     void input() {
+        typing_ = inSeat() && !menu_.isOpen() && !next_ && cabin_.cockpit.typing();
+        if (typing_) for (int key = KEY_COMMA; key <= KEY_KP_ENTER; ++key) if (const char k = entryKey(key); k && pressed(key)) cabin_.cockpit.key(sim_, k);
         readKeys();
         lastInput_ = clock_;
     }
@@ -849,6 +883,8 @@ private:
     double noteUntil_ = 0, slow_ = 0, nextLook_ = 0;
     bool smart_, paused_ = false, help_ = false;
     bool fast_ = false;            // the fast forward button is on
+    int asked_ = 0;                // pieces of work on the timeline the person has been told about, late ones twice
+    bool typing_ = false;          // the number keys belong to the cockpit
     bool pressedButton_ = false;   // this mouse press began on it, so it does not turn the camera
     Menu menu_;
     HomeScene home_;

@@ -116,6 +116,8 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
             // so that a key never changes its meaning in the middle of a turn.
             if (phase_ == Phase::Lost || crew.phase() == Phase::ShipBurn || crew.phase() == Phase::Orbit || crew.phase() == Phase::Countdown)
                 ahead_ = reject(b->vel, up);
+            // Before the flip it is where the nose lies, or the keys would mean nothing when that is sideways
+            if (crew.phase() == Phase::Landing && length(reject(nose, up)) > 0.3) ahead_ = reject(nose, up);
             phase_ = crew.phase();
             roll_ = 0;
         }
@@ -185,6 +187,13 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
         c.legs = legs_;
         c.dumpPropellant = advice.dumpPropellant;                  // too heavy to land: the computer sees to it
 
+        // A burn that was typed in is flown by the computer. A hand on the throttle takes it back.
+        if (stick.cut || (stick.throttle != 0 && sim.nav().burning)) sim.stopBurn(Who::You);
+        if (sim.flyLoaded(c)) {
+            throttle_ = 0;
+            if (sim.nav().engines) { aim_ = c.nose; belly_ = c.belly; }
+        }
+
         if (splitting_) {
             throttle_ = c.thrust = 0;
             if (!b->has(ModuleKind::Booster)) splitting_ = false;
@@ -225,6 +234,12 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
     g = {};
     next(sim, crew, g);
     explain(sim, crew, g);
+    const Duty* due = nullptr;
+    for (const Duty& d : sim.duties()) if (d.open() && (!due || d.due < due->due)) due = &d;
+    if (due) {
+        g.late = t > due->due;
+        g.due = due->title + (g.late ? ", overdue" : print(", due in %.0f min", std::ceil((due->due - t) / 60)));
+    }
     if (trip_ && b) {        // which way the crew's hands would push now
         const Vec3 v = b->rot.unrotate(advice.shove);
         hint_ = {-v.x, -v.z, v.y};
@@ -303,9 +318,9 @@ void Player::explainTrip(const Sim& sim, const Autopilot& crew, const Body& b, G
         g.steer = false;
         g.title = "Docked";
         const Panel& p = sim.panel();
-        if (s.link == Link::Captured) g.text = s.ring > 0 ? "The latches hold. Pull the ship in: docking ring in, on the docking page." : s.hooks < 1 ? "Now close the hooks." : "";
+        if (s.link == Link::Captured) g.text = s.ring > 0 ? "The latches hold. The timeline says what comes next: pull the ring in, hooks, leak check." : s.hooks < 1 ? "Now close the hooks." : "";
         else if (s.crewInside) g.text = "Everybody is on the station and the hatch is shut.";
-        else if (!s.tight) g.text = p.check(Check::Seal).running ? "The seal is being checked. That takes a quarter of an hour. Fast forward with F." : "Twelve hooks hold. Check the docking seal before anybody opens a hatch.";
+        else if (!s.tight) g.text = p.check(Check::Seal).running ? "The seal is being checked. That takes a quarter of an hour. Fast forward with F." : "Twelve hooks hold. Check the seal before anybody opens a hatch, and read what it says: 2 kPa an hour is the limit.";
         else if (!s.hatchOpen) g.text = s.unloaded < 1 ? "The seal is tight. Open the hatch." : "Hatch shut. Nose cover open, lights on, then open the hooks to leave.";
         else if (s.unloaded < 1) g.text = "The supplies go over. Fast forward with F.";
         else g.text = t < crew.undockAt() ? "All delivered. The base comes under the orbit in " + spoken((crew.undockAt() - t) / 60) + " hours. Fast forward with F, then test thrusters, engines and shield."
@@ -317,12 +332,22 @@ void Player::explainTrip(const Sim& sim, const Autopilot& crew, const Body& b, G
     if (g.burn) {
         g.left = pilots(crew.burnLeft());
         const double most = mostPush(b, crew.advice(kStack));
+        const Nav& nav = sim.nav();
         g.title = burn.name + " burn";
+        if (nav.loaded && !nav.over) {
+            g.text = nav.burning ? print("The computer is burning, %.2f m/s to go. X stops it.", length(nav.left))
+                   : nav.enabled ? "Enabled. It starts by itself in " + spoken(nav.time - t) + ". X stops it."
+                   : (nav.turning || !nav.engines ? "Loaded, starts in " : "Loaded. Now TURN on the BURN page. Starts in ") + spoken(nav.time - t) + ". ENABLE in the last 15 seconds, or nothing happens.";
+            if (nav.engines) { g.aim = toDial(nav.direction, b.rot.rotate({0, 1, 0})); g.off = angleBetween(b.rot.rotate({0, 1, 0}), nav.direction); }
+            return;
+        }
         if (burn.engines) {
             g.aim = toDial(burn.direction, b.rot.rotate({0, 1, 0}));
             g.off = angleBetween(b.rot.rotate({0, 1, 0}), burn.direction);
         }
-        if (!burn.burning && t < burn.time)
+        if (!burn.burning && t < burn.time - 60 && sim.pad().name == burn.name)
+            g.text = "In " + spoken(burn.time - t) + ". Type control's numbers in on the BURN page and LOAD, or fly it by hand: nose on the ring, " + print("%.1f m/s.", burn.wanted);
+        else if (!burn.burning && t < burn.time)
             g.text = burn.engines ? "In " + spoken(burn.time - t) + ". Nose on the ring first. " + print("Then %.1f m/s with the engines: Shift opens the throttle, X cuts.", burn.wanted)
                                   : "In " + spoken(burn.time - t) + print(". Only %.2f m/s, so use the thrusters.", burn.wanted);
         else if (burn.engines && g.left.z > 2) g.text = print("%.1f m/s to go. ", g.left.z) + (g.left.z < 6 * most / b.mass ? "Throttle down now and be ready to cut." : "Keep the nose on the ring.");
@@ -448,7 +473,7 @@ void Player::explain(const Sim& sim, const Autopilot& crew, Guide& g) const {
                 for (const Alert& x : p.alarms()) if (!worst || x.level < worst->level) worst = &x;
                 if (worst) {
                     g.title = "Something is wrong";
-                    g.text = "The panel says " + worst->text + ". Take a seat with K, open the alarm's checklist and find out what is behind it. A gauge can lie.";
+                    g.text = "The panel says " + worst->text + ". Take a seat with K, open the alarm's procedure and find out what is behind it. A gauge can lie.";
                     break;
                 }
                 if (p.jolt() >= 0 && sim.time() - p.jolt() < 90) {
