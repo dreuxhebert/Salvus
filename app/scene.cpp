@@ -393,7 +393,7 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
         const Vec3 lamp = p.pos + p.rot.rotate({0, main->totalLength() - main->cg - 0.8, 1.1});
         const double far = length(port.pos + port.rot.rotate(station::kPort) - lamp);
         if (far < 400) {
-            f.firePos = lamp;
+            f.firePos = lamp + p.rot.rotate({0, 1, 0}) * std::min(12.0, 0.4 * far);     // they shine ahead, not on the ship itself
             f.fireColor = Vec3{1.0, 0.95, 0.86} * (900 * clamp(far * far / 400, 0.004, 1));      // turned down on the way in
             lit = true;
         }

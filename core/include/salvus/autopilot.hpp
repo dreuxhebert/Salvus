@@ -101,6 +101,7 @@ public:
     const Burn& burn() const { return burn_; }
     const std::vector<Poll>& polls() const { return polls_; }   // oldest first
     const Sticks& sticks() const { return sticks_; }
+    double undockAt() const { return trip_.undockAt; }          // mission seconds, huge until that is planned
     Verdict explain(const Sim& sim) const;      // once the flight is over
 
     Plan plan = Plan::Judge;                    // kept by reset()

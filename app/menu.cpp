@@ -29,6 +29,9 @@ const Pick kPicks[] = {{Flier::Crew, "WATCH THE CREW", "They fly and decide. You
 // What to expect, under the cards. Three columns: heading and text.
 struct Brief { const char* id; const char* columns[3][2]; };
 const Brief kBriefs[] = {
+    {"station", {{"THE PLAN", "Four people take two tonnes of supplies to a station that never waits. Catch up with it at 27,600 km/h, dock at walking pace, unload, and bring the ship home."},
+                 {"WHAT CAN GO WRONG", "Something smaller than a marble hits on every flight, at another moment and another place. The crew only has gauges and alarms. Go on, turn back, shelter on the station, or land early somewhere else?"},
+                 {"SUCCESS", "Everybody alive is worth 60 points, the supplies 20, the ship back home 20. Run into the station and it costs you, because people live there."}}},
     {"orbit-strike", {{"THE PLAN", "Nine engines, four people, once round the planet and home. Something smaller than a marble has other plans. It hits at another moment and another place on every flight."},
                       {"WHAT THEY KNOW", "You know it is coming. They do not. All they have is gauges, alarms and a checklist, and any of those can be wrong."},
                       {"SUCCESS", "The crew alive is worth 60 points, the ship home another 40. Every switch is yours if you want it: fly it yourself."}}},

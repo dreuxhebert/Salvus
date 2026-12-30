@@ -360,6 +360,8 @@ public:
             if (pilot_.phase() == Phase::Landing) w = 1;
         } else switch (pilot_.phase()) {
             case Phase::Orbit: w = strike && busy() ? 8 : 60; break;
+            case Phase::Phasing: case Phase::Rendezvous: case Phase::Approach: case Phase::Hold: case Phase::FinalApproach:
+            case Phase::Docked: case Phase::Undocking: case Phase::Departing: w = busy() ? std::min(8.0, tripWarp(false)) : tripWarp(false); break;
             case Phase::ShipBurn: w = 8; break;
             case Phase::Ascent: w = alt > 11000 ? 4 : 1; break;
             case Phase::Return: w = 3; break;
@@ -368,6 +370,32 @@ public:
         }
         return std::min(w, std::max(1.0, next / 2));
     }
+    // To the station and back: long coasts and short burns, then hours at the port. Slow enough to follow what
+    // matters, and `skip`ping never stops for a burn: it only slows down for it.
+    double tripWarp(bool skip) const {
+        const double t = sim_.time();
+        const Burn& burn = pilot_.burn();
+        const bool waiting = !pilot_.polls().empty() && pilot_.polls().back().answered < 0;       // for a go
+        const double far = length(sim_.station()->pos - sim_.stack()->pos), ahead = sim_.seenPort().ahead;
+        double w = 1;
+        switch (pilot_.phase()) {
+            case Phase::Phasing: case Phase::Rendezvous: w = skip ? 400 : 60; break;
+            case Phase::Approach: w = skip ? (far > 2000 ? 400 : 60) : far > 2000 ? 60 : 16; break;
+            case Phase::Hold: w = skip ? 60 : 8; break;
+            case Phase::FinalApproach: w = ahead > 25 ? (skip ? 30 : 6) : ahead > 4 ? (skip ? 8 : 2) : 1; break;
+            case Phase::Docked: w = sim_.station()->hatchOpen ? (skip ? 3000 : 600) : skip ? 120 : 20; break;
+            case Phase::Undocking: w = skip ? 60 : 12; break;
+            case Phase::Departing: w = far < 60 ? (skip ? 12 : 3) : skip ? 60 : 16; break;
+            default: break;
+        }
+        if (waiting) w = std::min(w, skip ? 30.0 : 3.0);
+        if (!burn.name.empty() && !burn.over) {
+            if (burn.burning) w = std::min(w, burn.engines ? (skip ? 10 : 3) : skip ? 30 : 8.0);
+            else if (burn.time > t - 60) w = std::min(w, std::max(skip ? 10.0 : 3.0, (burn.time - t - 10) / 2));
+        }
+        return w;
+    }
+    bool travelling() const { return sim_.scenario().station && sim_.stack() && !sim_.capsule() && pilot_.phase() >= Phase::Phasing && pilot_.phase() <= Phase::Departing; }
     // Seconds until the ship flips upright for its landing burn
     double untilFlip(const Body& b, double alt) const { return (alt - pilot_.flipHeight() - 100) / std::max(20.0, -dot(b.vel - planet::airVelocity(b.pos), normalize(b.pos))); }
     // The person outside may see the hit coming. In a seat, or with the controls in hand, nobody does.
@@ -410,6 +438,8 @@ public:
         switch (pilot_.phase()) {
             case Phase::Ascent: case Phase::ShipBurn: return alt > 11000 && !b->has(ModuleKind::Booster);
             case Phase::Orbit: case Phase::Return: return true;
+            case Phase::Phasing: case Phase::Rendezvous: case Phase::Approach: case Phase::Hold: case Phase::Docked: case Phase::Undocking: case Phase::Departing: return true;
+            case Phase::FinalApproach: return sim_.seenPort().ahead > 4;       // the last metres play as they are
             case Phase::Entry: return alt > (byHand() ? 3500 : pilot_.flipHeight() + 150);
             default: return false;
         }
@@ -426,7 +456,7 @@ public:
             const double w = player_.throttle() > 0 ? 4 : pilot_.phase() == Phase::Orbit || alt > 110000 ? 90 : sim_.capsule() ? 15 : 4;
             return std::min(w, std::max(1.0, next / 2));
         }
-        double w = clamp(smartWarp() * 4, 30, 120);
+        double w = travelling() ? std::max(tripWarp(true), smartWarp()) : clamp(smartWarp() * 4, 30, sim_.scenario().station && pilot_.phase() == Phase::Orbit ? 240 : 120);
         // Brakes softly, so that the landing burn starts at normal speed
         if (const Body* b = sim_.stack(); b && !sim_.capsule() && pilot_.phase() == Phase::Entry) w = std::min(w, std::max(1.0, untilFlip(*b, planet::altitude(b->pos))));
         return std::min(w, std::max(1.0, next / 2));

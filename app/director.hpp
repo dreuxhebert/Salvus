@@ -23,6 +23,7 @@ const ViewKey* findView(Shot s);
 
 class Director {
 public:
+    static const char* label(Shot s, const Sim& sim);     // the same as name(), except near the station
     void reset();
     void update(const Sim& sim, const Autopilot& pilot, double blend, double realDt, double shake);
     // Switch views. Picking the view you are already on puts it back the way it started.
@@ -51,6 +52,9 @@ private:
     static bool mount(Shot s, const Sim& sim, Mount& m);
     static bool crewMatters(const Sim& sim, const Autopilot& pilot);
     Shot choose(const Sim& sim, const Autopilot& pilot);
+    Shot chooseTrip(const Sim& sim, const Autopilot& pilot) const;
+    static double toStation(const Sim& sim);
+    static constexpr double kThere = 6000;    // m from the station: the ground cameras stand on it instead
     void takeOver();                    // leave the automatic view for the third-person one, from where the camera is
     void turn(View& v) const;           // apply the person's turn and zoom to a fixed camera
     void ease(double dt);

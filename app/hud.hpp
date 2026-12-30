@@ -34,7 +34,8 @@ public:
 private:
     void alarms(const Sim& sim, float x, float y);
     void emergency(const Sim& sim, const Emergency& e, float x, float y);
-    void views(const Director& director);
+    void trip(const Sim& sim, const Autopilot& pilot, float x, float y);      // the station, and what comes next
+    void views(const Director& director, const Sim& sim);
     void ending(const Sim& sim, const Autopilot& pilot);
     Font medium_{}, bold_{};
     double finishedAt_ = -1;
