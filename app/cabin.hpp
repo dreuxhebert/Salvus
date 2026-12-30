@@ -24,8 +24,10 @@ public:
     // Cameras on the wall, or through the eyes of whoever sits in `seat()`
     void sit(bool on) { sitting_ = on; }
     bool sitting() const { return sitting_; }
-    void nextAngle();                              // the next camera, or the next seat
+    void nextAngle();                              // the next camera, or the next seat to the right
     void takeSeat(int who);
+    static int beside(int who, int way);           // who sits next to them: -1 left, 1 right, round again at the wall
+    void glide(double dt);                         // moves the eyes to a new seat or a display. Real time, so it also works while paused
     int seat() const { return seat_; }
     const char* angleName() const;
     void look(double dx, double dy);               // drag, in radians
@@ -43,7 +45,14 @@ public:
     void drawScreens(Hud& hud, const Sim& sim, const Autopilot& pilot, const Player::Guide* guide, Texture2D feed);   // before the picture is drawn
     void build(const Sim& sim, double blend, Frame& f);                   // after Scene::build
     void drawTalk(Hud& hud, bool inside) const;                           // subtitles. From outside only the radio can be heard
-    void drawSeat(Hud& hud, const Sim& sim, Vector2 mouse, bool pointer) const;   // whose eyes these are, and what is under the mouse
+    void drawSeat(Hud& hud, const Sim& sim, Vector2 mouse, bool pointer) const;   // the row of seats, and what is under the mouse
+    // The row of seats at the top of the picture, in the order they stand in the cabin
+    static constexpr std::array<int, 4> kRow{Specialist, Commander, Pilot, Engineer};
+    enum { kLeftKey = 4, kRightKey = 5 };                                 // places in the row after the four seats
+    static Rectangle seatButton(const Hud& hud, int place);
+    static int seatUnder(const Hud& hud, Vector2 mouse);                  // a place in the row, or -1
+    void pressSeat(int place);
+    bool rowShown() const { return closer_ < 0; }                         // leaning in, it would lie over the top of the display
     Talk talk;                        // the voices, on board and over the radio
 
     Flier inCharge = Flier::Crew;     // whose decisions the crew, the voices and the displays show
@@ -57,7 +66,8 @@ private:
     double reach(int who, Vec3 at, Vec3 out, bool grip = false, double length = 0.95);     // s until the finger is there
     int nearest(Vec3 at) const;                                           // who can best reach it
     Pose pose(const Sim& sim, double blend) const;
-    Eye eye() const;
+    Eye eye() const;                                                      // on the way to a new seat, somewhere between the two
+    Eye eyeAt() const;                                                    // where the eyes belong
 
     Room room_;
     CrewModels people_;
@@ -83,7 +93,9 @@ private:
     int closer_ = -1;                                      // leaning towards: a display, or 5 and up for the switch panels
     double leaned_ = 0;                                    // how far, 0..1
     Vec3 leanAt_, leanTo_;                                 // where the eyes go, and what they look at
-    double satDown_ = -100;                                // when this seat was taken
+    double satDown_ = -100;                                // when we sat down, coming from another view
+    Eye left_{};                                           // where the eyes were when they set off for this seat
+    double moved_ = 1;                                     // how far along they are, 0..1
 };
 
 }  // namespace salvus
