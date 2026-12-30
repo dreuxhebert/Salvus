@@ -148,7 +148,8 @@ void Autopilot::workThePanel(Sim& sim) {
             if (k == AlarmId::CabinLow || k == AlarmId::AirFlowHigh) return AlarmId::CabinFalling;
             return k == AlarmId::SpinCreeping ? AlarmId::SpinHigh : k;
         };
-        const bool open = std::any_of(jobs_.begin(), jobs_.end(), [&](const Job& j) { return family(j.id) == family(id); });
+        bool open = false;
+        for (Job& j : jobs_) if (family(j.id) == family(id)) { open = true; if (int(id) < int(j.id)) j = {id}; }       // the worse one has the better book
         const double before = workedAt_[size_t(id)];
         if (!open && (before <= 0 || t - before > 600)) jobs_.push_back({id});
         sim.acknowledge(id, Who::Crew);

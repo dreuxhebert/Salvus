@@ -774,7 +774,7 @@ void Cockpit::burn(Drawing& d) {
         }
         if (!current && !b.name.empty() && !b.over) d.text("Control reads the numbers up ten minutes before.", 24, 106, 24, kDim, 0, false);
     }
-    d.text("CONTROL", 268, 108, 24, kDim, 1, false);
+    if (current) d.text("CONTROL", 268, 108, 24, kDim, 1, false);
     if (current) d.text("ENTERED", 424, 108, 24, kDim, 1, false);
     // What was typed, or what the crew has loaded
     const bool mine = !nav.loaded || entry_.typing();
@@ -905,7 +905,7 @@ void Cockpit::alarms(Drawing& d) {
         d.text(clockText(a.since - std::max(0.0, liftoff_)), 36, r.y + 9, 32, kDim, 0, false);
         d.text(a.text, 232, r.y + 4, 42, a.active ? col : kDim);
         d.text(!a.active ? "OVER" : a.acknowledged ? "SEEN" : "NEW", 1000, r.y + 9, 32, a.active && !a.acknowledged ? kInk : kDim, 1);
-        d.touch(r, [this, id = a.id, k = d.display, h = d.half](Sim& sm) { sm.acknowledge(id, Who::You); read(id); open(k, 1 - h, Sheet::Checklist); }, "Seen, and open its checklist");
+        d.touch(r, [this, id = a.id, k = d.display, h = d.half](Sim& sm) { sm.acknowledge(id, Who::You); read(id); beside(k, h, Sheet::Checklist); }, "Seen, and open its checklist");
     }
     if (int(all.size()) > kRows) d.text("+" + std::to_string(all.size() - kRows) + " older", 512, 532, 28, kDim, 0.5f, false);
     d.button({12, 562, 322, 70}, "SEEN, ALL", [](Sim& sm) { sm.acknowledge(Who::You); });
@@ -1018,7 +1018,7 @@ void Cockpit::book(Drawing& d) {
             if (!duty) d.touch(box, [this, i](Sim& sm) { if (book_ >= 0) go(sm, i); }, "Go to this step");
             const Sheet where = s.kind == Step::Load || s.kind == Step::Turn || s.kind == Step::Enable ? Sheet::Burn : Sheet(int(s.page));
             if (s.kind != Step::End || s.page != Page::Alarms)
-                d.button({856, y + 4, 156, 40}, salvus::name(where), [this, k = d.display, h = d.half, where](Sim& sm) { screens_[size_t(k)].sheet[1 - h] = where; screens_[size_t(k)].since[1 - h] = clock_; if (int(where) < int(Page::Count)) sm.look(Page(int(where)), Who::You); }, here ? kInk : kDim, kKey, 24, std::string("Show ") + salvus::name(where) + " next to this");
+                d.button({856, y + 4, 156, 40}, salvus::name(where), [this, k = d.display, h = d.half, where](Sim& sm) { beside(k, h, where); if (int(where) < int(Page::Count)) sm.look(Page(int(where)), Who::You); }, here ? kInk : kDim, kKey, 24, std::string("Show ") + salvus::name(where) + " next to this");
         }
         return py + 8 - y;
     };
@@ -1071,7 +1071,7 @@ void Cockpit::timeline(Drawing& d) {
         d.frame(r, d.hovered(r) ? kInk : late ? kWarm : kLine, 3);
         d.text(q.title, 24, py + 7, 32, kInk);
         d.text(late ? "OVERDUE" : "IN " + wait(q.due - t), 632, py + 8, 30, late ? kWarm : q.due - t < 300 ? kInk : kDim, 1);
-        d.touch(r, [this, id = q.id, k = d.display, h = d.half](Sim&) { work(id); screens_[size_t(k)].sheet[1 - h] = Sheet::Checklist; screens_[size_t(k)].since[1 - h] = clock_; }, "Open its procedure");
+        d.touch(r, [this, id = q.id, k = d.display, h = d.half](Sim&) { work(id); beside(k, h, Sheet::Checklist); }, "Open its procedure");
     }
     d.line(12, py + 4, 640, py + 4, kLine, 2);
     d.text("LATER", 24, py + 10, 24, kDim, 0, false);
@@ -1080,7 +1080,7 @@ void Cockpit::timeline(Drawing& d) {
         if (py > 604) break;
         d.text(at(l.time), 24, py, 27, kDim, 0, false);
         d.text(l.title, 112, py, 27, ColorLerp(kDim, kInk, 0.4f), 0, false);
-        d.text("in " + wait(l.time - t), 632, py, 27, kDim, 1, false);
+        d.text(l.time - t < 5400 ? print("in %.0f min", std::ceil((l.time - t) / 60)) : print("in %.1f h", (l.time - t) / 3600), 632, py, 27, kDim, 1, false);
         py += 33;
     }
     // Every go that was asked for, the last ones
@@ -1158,6 +1158,11 @@ bool Cockpit::lit(const Panel& p, int display) const {
     return p.powered(display < 3 ? 0 : 1) || (display == 2 && battery) || !p.ship();
 }
 
+void Cockpit::beside(int display, int half, Sheet s) {
+    for (int i : {1, 2}) for (int h = 0; h < 2; ++h) if (display <= 2 && screens_[size_t(i)].sheet[h] == s && screens_[size_t(i)].lit) { screens_[size_t(i)].pointed[h] = clock_; return; }
+    open(display, 1 - half, s);
+}
+
 void Cockpit::open(int display, int half, Sheet s) {
     Display& d = screens_[size_t(display)];
     d.sheet[half] = s;
@@ -1202,7 +1207,13 @@ void Cockpit::key(Sim& sim, char k) {
     if (k != '\n') { entry_.key(k); workedAt_ = -10; return; }
     if (entry_.field() == Entry::Reading) {
         if (entry_.filled(Entry::Reading)) sim.note(entry_.reading(), entry_.value(Entry::Reading), Who::You);
+        const Read done = entry_.reading();
         entry_.leave();
+        // On to the next line, if that is a number too
+        if (book_ >= 0 && books_[size_t(book_)].duty) {
+            const std::vector<Step>& steps = listOf(sim, books_[size_t(book_)]).steps;
+            for (size_t i = 0; i + 1 < steps.size(); ++i) if (steps[i].kind == Step::Log && steps[i].read == done && steps[i + 1].kind == Step::Log) entry_.begin(Entry::Reading, steps[i + 1].read);
+        }
     } else entry_.next();
 }
 
@@ -1300,6 +1311,7 @@ void Cockpit::update(const Sim& sim, double dt, bool watching) {
         for (const Alert& a : p.alarms()) if (a.active && (!worst || a.level < worst->level)) worst = &a;
         if (worst) read(worst->id);
     }
+    if (book_ < 0) for (const Duty& q : sim.duties()) if (q.open()) { work(q.id); break; }         // nothing else on the page: what is due
     // A switch that a step asks for ticks the step off, wherever it was thrown
     if (book_ >= 0 && !books_[size_t(book_)].duty) {
         const Running& r = books_[size_t(book_)];
@@ -1536,7 +1548,7 @@ void Cockpit::draw(Hud& hud, const Sim& sim, const Autopilot& pilot, const Playe
             // Title: the page, the newest alarm, the time. Touch it for the list of pages.
             const Rectangle title{0, 0, kWide, kTitle};
             const bool fresh = clock_ - s.since[h] < 3;
-            d.fill(title, fresh ? Color{20, 78, 104, 255} : s.active == h ? Color{26, 40, 54, 255} : Color{15, 23, 32, 255});
+            d.fill(title, fresh || clock_ - s.pointed[h] < 1.5 ? Color{20, 78, 104, 255} : s.active == h ? Color{26, 40, 54, 255} : Color{15, 23, 32, 255});
             d.line(0, kTitle, kWide, kTitle, d.hovered(title) ? kInk : kLine, 3);
             for (int k = 0; k < 3; ++k) d.fill({20, 18 + float(k) * 9, 28, 4}, d.hovered(title) ? kInk : kDim);
             d.text(s.menu == h ? "PAGES" : name(s.sheet[h]), 64, 6, 42, kInk);

@@ -48,6 +48,7 @@ public:
     Shot feedShot(const Sim& sim) const;
 
     void open(int display, int half, Sheet s);
+    void beside(int display, int half, Sheet s);          // already up in front of the commander? Then there. Otherwise the other half of this display
     // The crew opens a page where it is needed next. Where the hand goes for that
     struct Place { bool known = false, handle = false; Vec3 at, out; };
     Place show(int display, int half, Sheet s);
@@ -69,6 +70,7 @@ private:
         Sheet sheet[2]{};
         int active = 0, menu = -1;                        // the half the page keys work on; the half that shows the page list
         double since[2]{-10, -10};                        // when somebody else opened it
+        double pointed[2]{-10, -10};                      // when a link led there
         double booted = -10;                              // when its power came back
         bool lit = true;
         std::vector<Hit> hits;

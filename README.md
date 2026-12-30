@@ -49,7 +49,7 @@ Some time after reaching orbit a grain of rock or old debris, 4 to 25 mm across,
 
 `salvus station --seed 49` flies the same luck every time, `--calm` flies without a hit, and `salvus_cli station --seed 49` prints what happened, the hidden parts too. First flight, once round the planet and home, still starts by name: `salvus orbit-strike`.
 
-![The pilot's seat, ten seconds after the first alarm](docs/cockpit.jpg)
+![The pilot's seat, seconds after the first alarm](docs/cockpit.jpg)
 
 ## Controls
 
@@ -108,7 +108,7 @@ Mission select has a row that says who flies: the crew, or you. Salvus AI is sho
 
 For the launch you don't need to know how to fly a rocket. The cross on the dial is where the nose points, the ring is where it should point, and the letters round it are the keys that move it there. The arrow beside the throttle shows the right power, and the box explains what is going on. The clock waits on the pad until you light the engines.
 
-From orbit on you do. The panel shows how far, how fast and how crooked, and what the port accepts. Nothing slows you down but you, so tap and wait. The nose cover, docking ring, hooks, seal check and hatch are switches in the cockpit (V). If the ship is no longer fit to go home, Enter with the hatch open brings everybody over to the station.
+From orbit on you do. The panel shows how far, how fast and how crooked, and what the port accepts. Nothing slows you down but you, so tap and wait. You start in the commander's seat (V goes outside and back), and there is work to do all the way, see below. The nose cover, docking ring, hooks, seal check and hatch are switches there. If the ship is no longer fit to go home, Enter with the hatch open brings everybody over to the station.
 
 ![Flying it yourself](docs/fly.jpg)
 
@@ -149,15 +149,29 @@ Press **K** to sit down as the commander, the pilot, the engineer or the special
 
 - **Click** a button on a display, one of the page keys under it, or a switch on the console. Switches under a red cover need a second click within five seconds.
 - **Drag** to look round, use the **wheel** to zoom, and **right-click** a display or a switch to lean in. Right-click again to lean back.
-- An alarm comes with its own checklist. It asks questions, opens the page that answers them, and moves on when you flip the switch it asks for.
-- Pages: flight, orbit, burn, docking, engines, tanks, thrusters, power, cooling, cabin air, heat shield, parachutes, hull cameras, radio, checklist and alarms. **Burn** has the next push on the engines and the way to the station. **Docking** is the view out of the port with distance, speed, how far off the line and how crooked, and the switches for nose cover, lights, ring, hooks and hatch.
+- Pages: flight, orbit, burn, docking, engines, tanks, thrusters, power, cooling, cabin air, heat shield, parachutes, hull cameras, radio, timeline, checklist and alarms. **Docking** is the view out of the port with distance, speed, how far off the line and how crooked, and the switches for nose cover, lights, ring, hooks and hatch.
 - The crew opens the page it needs, flips each switch by hand, and the two grips move with the hands that fly.
 
 The displays only know what the sensors say. Sensors can be wrong, and nothing on board names the cause of a problem. When the crew flies, their hands do the same things on the same switches, and you can watch them or step in. The pages are in `app/cockpit.cpp`, the room in `app/room.cpp`.
 
+### The work on board
+
+On the station flight nobody is just along for the ride. The crew works like this, and so do you when you fly:
+
+- **Timeline.** What is due and by when, what comes later, every go from control and every number that was written down. Touch a line to open its procedure. Fast forward stops when something comes up and again when it is late. Mission control has the same list and asks when you are behind, and without the tests there is no go. The end screen counts what was done on time, late or never.
+- **Checklist.** Procedures like in a real flight book: numbered steps with the page to look at, limits, and where each finding leads. It never says which finding is the right one. Read the gauge, judge it against the limit, and touch the line that fits. Switches are thrown on their own page or on the console, and tests are started there too.
+- **Writing down.** Routine checks ask for a gauge reading, typed in on the keypad or the keyboard. Control sees the same gauges and says when a number is wrong.
+- **Burns.** Ten minutes before a burn control reads up the numbers: start time, metres per second ahead, up and right, how long. Type them in, compare the total, the high point and the low point the computer works out with the ones from control, then LOAD. TURN two and a half minutes before, ENABLE in the last 15 seconds, or nothing happens. STOP ends it. The computer flies exactly what was typed, also when it is wrong. You can fly the burn by hand instead.
+- **Leaks.** Hold the detector to five places and compare the loudness. A hiss carries to the places next to it, and a patch in the wrong place takes two and a half minutes and helps nobody.
+- **Sensors that differ.** A comparison shows both next to what the computer's model expects. Which one to believe is up to you.
+
+![Burn numbers going in, with the procedure below](docs/burn.jpg)
+
+The procedures are written after public ones for crewed ships, made shorter. They are in `core/src/panel.cpp` (alarms) and `core/src/timeline.cpp` (routine work).
+
 ### On the radio
 
-Mission control talks to the crew all the way: it gives the go for each step, reads up the burns, and hears what the crew finds. The crew asks for its next go, and near the station the station answers too. Everybody only knows what the gauges and reports say. In the glowing air of the re-entry there is no signal, and nobody hears anybody for some minutes. The last calls stand on the radio page, and `app/talk.cpp` has the lines.
+Mission control talks to the crew all the way: it gives the go for each step, reads up the numbers for each burn, checks what was typed in, asks for work that is late, and hears what the crew finds. The crew asks for its next go, and near the station the station answers too. Everybody only knows what the gauges and reports say. In the glowing air of the re-entry there is no signal, and nobody hears anybody for some minutes. The last calls stand on the radio page, and `app/talk.cpp` has the lines.
 
 For recordings: `--camera cockpit --seat 1 --mouse "1:0.5:0.4c,3:0.3:0.6r"` sits in the pilot's seat, moves the mouse and clicks (c) or right-clicks (r) at those times.
 
