@@ -176,30 +176,23 @@ void softBox(MeshBuilder& b, Vec3 c, Vec3 h, double r, const Paint& p, Quat turn
 // ---- Models --------------------------------------------------------------------------------
 
 void CrewModels::load() {
-    // Helmet: a shell with a wide opening, and the black visor over it
+    // Helmet: a closed shell with the black visor on it
     auto outer = [](Vec3 p) { return melt(egg(p, {0, 0.012, 0.012}, {0.148, 0.160, 0.160}), limb(p, {0, -0.10, 0.004}, {0, -0.165, 0.0}, 0.105, 0.100), 0.05); };
-    auto opening = [](Vec3 p) { return block(p, {0, -0.002, -0.15}, {0.118, 0.094, 0.125}, 0.070); };
-    helmet_ = sculpt({-0.17, -0.19, -0.175}, {0.17, 0.19, 0.19}, 0.0055,
-        [&](Vec3 p) {
-            const double o = outer(p);
-            double d = std::max({o, -(o + 0.013), -opening(p)});
-            d = std::min(d, hoop(p, {0, -0.158, 0.002}, 0.106, 0.010));
-            return std::max(d, -(p.y + 0.170));
-        },
-        [&](Vec3 p) {
-            if (p.y < -0.144) return kMetal;
-            if (outer(p) < -0.006) return paint(44, 47, 53, kCloth, 0.9f);
-            return kShell;
-        });
+    constexpr double kVisorW = 0.119, kVisorH = 0.094;
+    helmet_ = sculpt({-0.17, -0.19, -0.175}, {0.17, 0.19, 0.19}, 0.0055, [&](Vec3 p) { return std::max(outer(p), -(p.y + 0.170)); }, [](Vec3) { return kShell; });
     {   // A dark rim round the opening, and a stripe over the top
         MeshBuilder b;
         const Paint dark = paint(30, 32, 36, kPart, 0.3f);
         std::vector<Vec3> rim, stripe, out;
-        for (int i = 0; i <= 96; ++i) {
-            const double e = 2 * kPi * i / 96;
-            rim.push_back(onto(outer, {(std::cos(e) > 0 ? 1 : -1) * 0.048 + 0.070 * std::cos(e), (std::sin(e) > 0 ? 1 : -1) * 0.024 - 0.002 + 0.070 * std::sin(e), 0.0}, {0, 0, -1}));
+        for (int i = 0; i <= 160; ++i) {
+            const double e = 2 * kPi * i / 160;
+            const double c = std::cos(e), k = std::sin(e), r = std::pow(std::pow(std::abs(c), 5) + std::pow(std::abs(k), 5), -0.2);
+            rim.push_back(onto(outer, {c * r * kVisorW, -0.002 + k * r * kVisorH, 0}, {0, 0, -1}));
         }
-        b.pipe(rim, 0.0085, dark, 12);
+        b.pipe(rim, 0.0075, dark, 14);
+        std::vector<Vec3> neck;                       // the ring that locks it to the suit
+        for (int i = 0; i <= 64; ++i) neck.push_back({0.110 * std::cos(2 * kPi * i / 64), 0, 0.110 * std::sin(2 * kPi * i / 64)});
+        for (const auto& [y, thick] : {std::pair{-0.150, 0.0085}, std::pair{-0.166, 0.0105}}) { std::vector<Vec3> at = neck; for (Vec3& p : at) p.y = y; b.pipe(at, thick, kMetal, 14); }
         for (int i = 0; i <= 48; ++i) {
             const double e = lerp(0.62, 3.75, i / 48.0);
             const Vec3 d{0, std::sin(e), -std::cos(e)};
@@ -229,7 +222,8 @@ void CrewModels::load() {
             // A square grid pressed into the rounded shape of the opening
             const double u = 2.0 * i / kAcross - 1, v = 2.0 * j / kUp - 1, e = std::pow(std::pow(std::abs(u), 5) + std::pow(std::abs(v), 5), 0.2), m = std::max(std::abs(u), std::abs(v));
             const double k = e > 1e-6 ? m / e : 1;
-            return onto(outer, {u * k * 0.117, -0.002 + v * k * 0.093, 0}, {0, 0, -1});
+            const Vec3 on = onto(outer, {u * k * kVisorW, -0.002 + v * k * kVisorH, 0}, {0, 0, -1});
+            return on + slopeOf(outer, on) * 0.0022;
         };
         for (int i = 0; i < kAcross; ++i) for (int j = 0; j < kUp; ++j)
             for (const Vec3& p : {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)}) b.vertexAt(p, slopeOf(outer, p), 0, 0, paint(12, 12, 14, kVisor, 0.05f));

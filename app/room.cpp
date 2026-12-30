@@ -610,8 +610,8 @@ void Room::console(MeshBuilder& b, MeshBuilder& text) {
         // Flight cards, clipped down
         for (int k = 0; k < 2; ++k) {
             const bool low = m == &right;           // lying across, under the engineer's switches
-            const Mount card{m->out(low ? -0.080 + k * 0.165 : -0.055 + k * 0.125, low ? -0.036 : -0.002, 0.0060 + k * 0.0012), m->rot * axisAngle({0, 0, 1}, (k ? -0.03 : 0.02) + (low ? kPi / 2 : 0))};
-            bevel(b, card, {0, 0, 0}, {0.050, 0.070, 0.0006}, 0.0003, paint(214, 211, 196, kPart, 0.8f));
+            const Mount card{m->out(low ? -0.080 + k * 0.165 : -0.055 + k * 0.125, low ? -0.047 : -0.002, 0.0060 + k * 0.0012), m->rot * axisAngle({0, 0, 1}, (k ? -0.03 : 0.02) + (low ? kPi / 2 : 0))};
+            bevel(b, card, {0, 0, 0}, {low ? 0.041 : 0.050, 0.070, 0.0006}, 0.0003, paint(214, 211, 196, kPart, 0.8f));
             for (int l = 0; l < 9; ++l) bevel(b, card, {-0.004 - 0.006 * ((l * 5 + k) % 4), 0.036 - l * 0.0112, 0.0008}, {0.036 - 0.006 * ((l * 5 + k) % 4), 0.0010, 0.0003}, 0.0001, paint(70, 74, 80, kPart, 0.8f));
             sign(text, k ? "ENTRY" : "ASCENT", on(card, 0, 0.055, 0.0011), 0.014, kInk);
             rod(b, card, {0, 0.066, 0.003}, {0, 0.066, 0.0045}, 0.006, kSatin, 10);

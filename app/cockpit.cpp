@@ -1016,7 +1016,7 @@ void Cockpit::draw(Hud& hud, const Sim& sim, const Autopilot& pilot, const Playe
             d.line(0, kTitle, kWide, kTitle, d.hovered(title) ? kInk : kLine, 3);
             for (int k = 0; k < 3; ++k) d.fill({20, 18 + float(k) * 9, 28, 4}, d.hovered(title) ? kInk : kDim);
             d.text(s.menu == h ? "PAGES" : name(s.sheet[h]), 64, 6, 42, kInk);
-            d.text(clockText(liftoff_ >= 0 ? sim.time() - liftoff_ : std::min(0.0, sim.time() - Autopilot::kLaunchTime)), 1006, 10, 36, kDim, 1);
+            d.text(clockText(sim.scenario().start != StartPoint::Pad ? sim.time() : liftoff_ >= 0 ? sim.time() - liftoff_ : std::min(0.0, sim.time() - Autopilot::kLaunchTime)), 1006, 10, 36, kDim, 1);
             if (loud) {
                 const Color col = levelColor(loud->level);
                 const bool flash = std::fmod(clock_, 0.8) < 0.45;
