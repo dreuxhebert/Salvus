@@ -15,7 +15,7 @@
 
 namespace salvus {
 
-enum class Page { Flight, Alarms, Engines, Tanks, Power, Cooling, Cabin, Thrusters, Shield, Chutes, Count };
+enum class Page { Flight, Alarms, Engines, Tanks, Power, Cooling, Cabin, Thrusters, Shield, Chutes, Docking, Count };
 const char* name(Page p);
 
 // ---- Readings ---------------------------------------------------------------------------
@@ -35,6 +35,8 @@ enum class Read {
     CabinPressure, CabinTemp, CabinAirFlow, AirSupply, SuitPressure, SuitOxygen,
     // Skin
     ShieldTemp, HullTemp,
+    // Docking: the nose against the station's port. Two sensors, a radar and a laser
+    Range, RangeRate, OffsetRight, OffsetUp, AnglePitch, AngleYaw, AngleRoll,
     Count
 };
 enum class Health { Good, OffScale, Dead };       // Dead: no signal, the value is the last one seen
@@ -64,6 +66,7 @@ enum class AlarmId {
     CoolantAFalling, CoolantBFalling, ElectronicsHot,
     SpinHigh, SpinCreeping, ThrusterFuelFalling,
     SensorsDisagree, SignalLost, ShieldHot, ChuteCircuit, StageStuck,
+    ClosingFast, OffCorridor, NotCaught,                                     // docking
     Count
 };
 struct Alert {
@@ -119,6 +122,7 @@ enum class Switch {
     Computer1, Computer2, Computer3, PowerSaver,   // 3 is the backup, in the capsule
     PumpA, PumpB, CoolantValveA, CoolantValveB,
     CabinAir, SuitsSealed,
+    NoseCover, DockingRing, DockingHooks, Hatch, DockingLights,                 // On: cover open, ring out, hooks closed, hatch open
     // One-shot. They cannot be taken back.
     SplitStage, BackupSplit, Escape, Drogues, Mains, Legs,
     ComeHomeNow,                                   // the flight program for home: at once, wherever that ends. Off: at the next pass over the base

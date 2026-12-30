@@ -203,7 +203,7 @@ void Soundscape::play(const Pending& p, const Listener& ear) {
         case EventType::ChuteTorn: strike(Hit::Rip, 0.9, 1, 120); break;
         case EventType::Touchdown: strike(Hit::Touchdown, 0.8, 1, 150); break;
         case EventType::Splashdown: strike(Hit::Splash, 0.9, 1, 160); break;
-        case EventType::Note: break;
+        default: break;
     }
 }
 

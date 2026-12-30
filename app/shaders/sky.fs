@@ -295,7 +295,7 @@ void main() {
     if (!ground) {
         float m = dot(dir, moonDir()), night = nightAt(uCamH, uCamUp);
 #ifndef WORLD
-        float maria = 0.62 + 0.38 * smoothstep(0.35, 0.60, fbm3(dir * 420.0, 4));
+        float maria = m > 0.9999 ? 0.62 + 0.38 * smoothstep(0.35, 0.60, fbm3(dir * 420.0, 4)) : 1.0;
         color += vec3(1.0, 0.97, 0.90) * smoothstep(0.999986, 0.9999885, m) * mix(0.25, 1.1, night) * maria;
         color += MOON_TINT * night * (0.030 * pow(max(m, 0.0), 6000.0) + 0.0035 * pow(max(m, 0.0), 200.0));
 #endif

@@ -8,7 +8,7 @@
 namespace salvus {
 
 const char* name(Page p) {
-    static const char* names[] = {"Flight", "Alarms", "Engines", "Tanks", "Power", "Cooling", "Cabin", "Thrusters", "Shield", "Parachutes"};
+    static const char* names[] = {"Flight", "Alarms", "Engines", "Tanks", "Power", "Cooling", "Cabin", "Thrusters", "Shield", "Parachutes", "Docking"};
     return names[int(p) % int(Page::Count)];
 }
 const char* name(State s) {
@@ -68,7 +68,15 @@ const ReadInfo& info(Read r) {
         {"suit-oxygen", "Suit oxygen", "min", Page::Cabin, 1, 0, 240, 0},
 
         {"shield-temp", "Behind the shield", "C", Page::Shield, 2, -150, 600, 0},
-        {"hull-temp", "Hull", "C", Page::Shield, 1, -150, 1800, 0}};
+        {"hull-temp", "Hull", "C", Page::Shield, 1, -150, 1800, 0},
+
+        {"range", "Range", "m", Page::Docking, 2, 0, 200000, 1},
+        {"range-rate", "Range rate", "m/s", Page::Docking, 2, -100, 100, 2},
+        {"offset-right", "Right of the axis", "m", Page::Docking, 2, -500, 500, 2},
+        {"offset-up", "Above the axis", "m", Page::Docking, 2, -500, 500, 2},
+        {"angle-pitch", "Pitch off", "deg", Page::Docking, 1, -180, 180, 1},
+        {"angle-yaw", "Yaw off", "deg", Page::Docking, 1, -180, 180, 1},
+        {"angle-roll", "Roll off", "deg", Page::Docking, 1, -180, 180, 1}};
     static_assert(std::size(table) == size_t(Read::Count));
     return table[size_t(r)];
 }
@@ -103,6 +111,11 @@ const SwitchInfo& info(Switch s) {
         {"valve-a", "Loop A valve", "OPEN", "SHUT", K, false, false}, {"valve-b", "Loop B valve", "OPEN", "SHUT", K, false, false},
         {"cabin-air", "Cabin air supply", "OPEN", "SHUT", C, false, false},
         {"suits", "Visors and suits", "SEALED", "OPEN", C, false, false},
+        {"nose-cover", "Nose cover", "OPEN", "SHUT", Page::Docking, false, false},
+        {"docking-ring", "Docking ring", "OUT", "FOLDED", Page::Docking, false, false},
+        {"docking-hooks", "Docking hooks", "CLOSED", "OPEN", Page::Docking, true, false},
+        {"hatch", "Hatch", "OPEN", "SHUT", Page::Docking, true, false},
+        {"docking-lights", "Docking lights", "ON", "OFF", Page::Docking, false, false},
         {"split", "Split stages", "DONE", "READY", Page::Flight, true, true},
         {"backup-split", "Backup release", "DONE", "READY", Page::Flight, true, true},
         {"escape", "Escape", "DONE", "READY", Page::Flight, true, true},
