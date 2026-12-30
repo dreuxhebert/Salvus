@@ -66,7 +66,7 @@ enum class AlarmId {
     SensorsDisagree, SignalLost, ShieldHot, ChuteCircuit, StageStuck,
     Count
 };
-struct Alarm {
+struct Alert {
     AlarmId id{};
     Level level = Level::Caution;
     std::string text;                              // SHORT, IN CAPITALS, a sign and never a cause
@@ -160,8 +160,8 @@ public:
     bool powered(int bus) const { return powered_[size_t(bus)]; }         // screens on that bus are lit. Left and centre on A, right on B; the battery keeps the centre one alive
     bool ship() const { return ship_; }                                    // the ship is still attached
 
-    const std::vector<Alarm>& alarms() const { return alarms_; }          // newest first
-    const Alarm* alarm(AlarmId id) const;                                  // null when it is not in the list
+    const std::vector<Alert>& alarms() const { return alarms_; }          // newest first
+    const Alert* alarm(AlarmId id) const;                                  // null when it is not in the list
     bool ringing() const { return ringing_; }                              // the master alarm sounds
     Level loudest() const { return loudest_; }                             // which tone
 
@@ -183,7 +183,7 @@ private:
     std::array<bool, 12> jets_{};
     std::array<bool, 2> powered_{true, true};
     bool ship_ = true;
-    std::vector<Alarm> alarms_;
+    std::vector<Alert> alarms_;
     std::array<double, size_t(AlarmId::Count)> pendingSince_{};
     bool ringing_ = false;
     Level loudest_ = Level::Advisory;

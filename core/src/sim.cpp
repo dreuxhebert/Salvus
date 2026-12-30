@@ -1,5 +1,6 @@
 #include "salvus/sim.hpp"
 
+#include <algorithm>
 #include "internal.hpp"
 #include "salvus/mixer.hpp"
 
@@ -492,6 +493,7 @@ void Sim::updateOutcome() {
 // ---- For the learning agent --------------------------------------------------------------------
 
 void Sim::observe(float out[kObservationSize]) const {
+    std::fill(out, out + kObservationSize, 0.0f);
     int n = 0;
     auto put = [&](double v) { if (n < kObservationSize) out[n++] = float(clamp(v, -10, 10)); };
     for (const Body* b : {stack(), capsule()}) {

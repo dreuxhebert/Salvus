@@ -35,8 +35,10 @@ struct Hazard {
     double mass = 0;            // kg
     double speed = 0;           // m/s, closing
     double hole = 0;            // m across, torn in the tank it strikes
+    double size = 0;            // m across, a grain that goes right through. Uses strike.cpp instead
     int enginesLost = 0;        // engines knocked out for certain
     bool startsFire = false;
+    bool grain() const { return size > 0; }
 };
 
 // A rock or a piece of junk on its way in. Visible for a few seconds before it hits.
@@ -76,6 +78,7 @@ struct Event {
     Vec3 pos, vel;              // ground frame, relative to the pad
     double size = 0;            // J for blasts and hits
     std::string text;
+    bool secret = false;        // for the viewer and the end screen only. Nobody on board knows
 };
 
 enum class ShipFate { Flying, Recovered, Damaged, Lost };
@@ -97,6 +100,34 @@ struct Scenario {
     StartPoint start = StartPoint::Pad;
     std::vector<Hazard> hazards;
     bool ready = false;         // finished enough for the menu
+    // Something small hits the ship some time after it reaches orbit. Drawn fresh for every
+    // flight, and nobody on board is told: they only have the flight deck.
+    bool strike = false;
+};
+
+// What hides behind the readings. Only strike.cpp breaks these and only sensors.cpp turns
+// them into readings. A pilot must never look in here.
+struct Systems {
+    std::array<bool, 2> cellBroken{}, shorted{};          // fuel cell and bus, A and B
+    std::array<double, 2> shortFor{};                     // s a fuel cell has been feeding a short
+    std::array<bool, 3> computerBroken{}, computerHung{}; // hung: off and on again helps
+    std::array<double, 2> coolant{1, 1}, coolantLeak{};   // 0..1 and share lost per second
+    std::array<double, 4> podLeak{};                      // kg/s from the line to a thruster group
+    double bayTemp = 22, cabinTemp = 22;                  // C
+    double battery = 1;
+    double airShip = 20, airCapsule = 8;                  // kg of air to refill the cabin with
+    double airFlow = 0;                                   // kg/s going in now
+    double cabinHole = 0;                                 // m^2 through the cabin wall
+    bool holeFound = false;
+    std::string holePlace;
+    double suitOxygen = 150 * 60;                         // s of breathing
+    double sealedAt = -1;                                 // when the suits were tight, < 0 open
+    std::array<double, 2> volts{28, 28}, amps{};
+    std::array<bool, 3> computerRuns{true, true, true};
+    enum Fault { Fine, Dead, Stuck, Biased, Noisy };
+    struct SensorFault { Fault kind = Fine; double by = 0; };
+    std::array<std::array<SensorFault, 2>, size_t(Read::Count)> sensors{};
+    bool computer() const { return computerRuns[0] || computerRuns[1] || computerRuns[2]; }
 };
 
 class Sim {
@@ -130,14 +161,18 @@ public:
     const std::vector<Event>& events() const { return events_; }
     const Outcome& outcome() const { return outcome_; }
     const Gauges& gauges() const { return gauges_; }
+    // For the viewer's camera, the end screen and tests. Never for a pilot.
+    const Systems& hidden() const { return systems_; }
+    double nextStrike() const { return strikeAt_; }    // mission seconds, huge when none is coming
+    const std::vector<std::string>& damageDone() const { return damageDone_; }   // in words, for the end screen
     bool stagingJammed() const { return stagingJammed_; }
 
     const Body* stack() const;         // whatever the ship is part of, or null
     const Body* capsule() const;       // the capsule once it flies alone, or null
     const Body* crewBody() const;      // whatever the crew is inside, or null
 
-    // Fixed-size, roughly unit-scaled numbers for a learning agent.
-    static constexpr int kObservationSize = 48;
+    // Fixed-size, roughly unit-scaled numbers for a learning agent: the flight deck and nothing else.
+    static constexpr int kObservationSize = 160;
     void observe(float out[kObservationSize]) const;
 
 private:
@@ -156,6 +191,14 @@ private:
     void handleSwitches();
     int split(int body, int firstModule, double pushSpeed);
 
+    void drawStrike();                          // strike.cpp: what will hit, where and how fast
+    void launchStrike();
+    void pierce(Body& b, const Incoming& in);
+    void updateSystems();                       // systems.cpp: power, heat, air, tests
+    void finishCheck(Check c);
+    void updatePanel();                         // sensors.cpp: truth into readings, readings into alarms
+    void updateAlarms();
+    void resetPanel();
     void hit(Body& b, const Incoming& in);
     void apply(const Hazard& h);
     void explode(Body& b, const std::string& why);
@@ -181,6 +224,17 @@ private:
     Outcome outcome_;
     Gauges gauges_;
     Panel panel_;
+    Systems systems_;
+    Hazard grain_;                     // the strike of this flight, and where it comes from
+    Vec3 grainFrom_;
+    double strikeAt_ = 1e18, strikeDelay_ = 0;
+    std::vector<std::string> damageDone_;
+    int panelTick_ = 0;
+    // Readings a minute back, to see what is falling
+    std::array<std::array<double, 13>, size_t(Read::Count)> minute_{};
+    int minuteCount_ = 0;
+    std::array<double, 5> podDuty_{};  // share of the last minute each group fired
+    std::array<double, 2> effort_{};   // how hard engines and thrusters worked lately
     Rng sensorRng_{1};                 // gauge flicker, kept apart so reading gauges never changes a flight
     // How much of what the crew can take is used up, by push along x, y, z and by spin. Harm starts at 1.
     std::array<double, 4> strain_{};

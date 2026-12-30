@@ -133,7 +133,6 @@ namespace {
 Step ask(const char* text, Page p, int yes, int no) { Step s; s.kind = Step::Question; s.text = text; s.page = p; s.yes = yes; s.no = no; return s; }
 Step flip(const char* text, Switch f, bool on, int next) { Step s; s.kind = Step::Flip; s.text = text; s.page = info(f).page; s.flip = f; s.on = on; s.yes = next; return s; }
 Step test(const char* text, Check c, int next) { Step s; s.kind = Step::Test; s.text = text; s.page = info(c).page; s.test = c; s.yes = next; return s; }
-Step wait(const char* text, Page p, int next) { Step s; s.kind = Step::Wait; s.text = text; s.page = p; s.yes = next; return s; }
 Step end(const char* text, Page p = Page::Alarms) { Step s; s.text = text; s.page = p; return s; }
 
 std::vector<Checklist> writeBook() {
@@ -317,8 +316,8 @@ bool Panel::disagree(Read r) const {
     return std::abs(c[0].value - c[1].value) > (r == Read::ShipOxygen || r == Read::ShipMethane ? 0.012 : 0.03) * span;
 }
 
-const Alarm* Panel::alarm(AlarmId id) const {
-    for (const Alarm& a : alarms_) if (a.id == id) return &a;
+const Alert* Panel::alarm(AlarmId id) const {
+    for (const Alert& a : alarms_) if (a.id == id) return &a;
     return nullptr;
 }
 
