@@ -712,7 +712,7 @@ void VoyageView::draw(Hud& hud, bool byHand, bool paused) {
     if (byHand && v.leg() >= Leg::Entry && v.leg() < Leg::Down) {        // where to point, and the way we slide
         const Quat q = v.siteRotation(v.time());
         const Vec3 p = v.toSite(v.ship().pos, v.time()), vel = q.unrotate(v.surfaceVelocity()), nose = q.unrotate(v.ship().rot.rotate({0, 1, 0}));
-        const float cx = float(hud.width) / 2, cy = float(hud.height) - 210 * u, r = 110 * u;
+        const float cx = float(hud.width) / 2, cy = float(hud.height) - 225 * u, r = 110 * u;
         DrawCircleV({cx, cy}, r, kPanel);
         DrawCircleLines(int(cx), int(cy), r, Fade(WHITE, 0.4f));
         DrawLineEx({cx - r, cy}, {cx + r, cy}, 1, Fade(WHITE, 0.2f));
@@ -725,7 +725,7 @@ void VoyageView::draw(Hud& hud, bool byHand, bool paused) {
         dot2(nose, 0.6, WHITE, 9);
         dot2(vel, std::max(20.0, length(vel) * 0.8), kAccent, 7);
         dot2(-p, std::max(200.0, length(p)), Color{122, 222, 160, 255}, 6);
-        hud.text("white nose   orange drift   green site", cx, cy + r + 6 * u, 20, kDim, false, 0.5f);
+        hud.text("White: nose   Orange: drift   Green: landing site", cx, cy + r + 10 * u, 24, kText, false, 0.5f);
     }
 }
 

@@ -215,25 +215,43 @@ vec3 near(vec3 dir, float t, bool local) {
         vec2 g = vec2(ground(q + vec2(e, 0.0)) - ground(q - vec2(e, 0.0)), ground(q + vec2(0.0, e)) - ground(q - vec2(0.0, e))) / (2.0 * e);
         float slope = length(g);
         // Grit finer than the maps
-        float fine = 0.0;
+        float fine = 0.0, sharp = sqrt(foot * slant), stone = 0.0, stoneTone = 0.5, shaded = 0.0;
+        vec2 away = -uSun.xz / max(length(uSun.xz), 0.05);
         vec2 f = vec2(0.0);
-        for (int i = 0; i < 4; ++i) {
-            float size = (i == 0 ? 2.6 : i == 1 ? 0.62 : i == 2 ? 0.17 : 0.05);
-            float k = smoothstep(0.8, 3.0, size / slant);
+        for (int i = 0; i < 6; ++i) {
+            float size = (i == 0 ? 2.6 : i == 1 ? 0.83 : i == 2 ? 0.27 : i == 3 ? 0.09 : i == 4 ? 0.032 : 0.011);
+            float k = smoothstep(0.8, 3.0, size / sharp);
             if (k <= 0.0) break;
             mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
             vec2 p = (i % 2 == 0 ? m * q : q) / size;
             float w = noise2(p), wx = noise2(p + vec2(0.35, 0.0)), wz = noise2(p + vec2(0.0, 0.35));
             vec2 d = vec2(wx - w, wz - w) / 0.35;
             if (i % 2 == 0) d = d * m;
-            f += d * k * (i == 0 ? 0.10 : 0.17);
+            f += d * k * (i == 0 ? 0.10 : i < 3 ? 0.17 : 0.24);
             fine += (w - 0.5) * k * 0.25;
-            // Pebbles
-            vec2 pc = floor(p * 0.9), pf = fract(p * 0.9) - 0.5 - 0.5 * (vec2(hash3(ivec3(pc, i)), hash3(ivec3(pc, i + 9))) - 0.5);
-            float rr = 0.10 + 0.16 * hash3(ivec3(pc, i + 19)), pd = length(pf);
-            float seen = smoothstep(2.5, 7.0, rr * size / slant);
-            if (seen > 0.0 && hash3(ivec3(pc, i + 29)) > (uKind == 5 ? 0.72 : 0.86) && pd < rr) { f -= pf / rr * 0.8 * seen; fine += 0.10 * seen; }
+            // Stones: rough lumps that stick out, and the shadow each one throws
+            if (i > 0 && i < 5) {
+                vec2 pc = floor(p * 0.9), pf = fract(p * 0.9) - 0.5 - 0.42 * (vec2(hash3(ivec3(pc, i)), hash3(ivec3(pc, i + 9))) - 0.5);
+                float pick = hash3(ivec3(pc, i + 29)), rr = 0.07 + 0.15 * hash3(ivec3(pc, i + 19));
+                float seen = smoothstep(1.5, 5.0, rr * size / sharp);
+                if (seen > 0.0 && pick > (uKind == 5 ? 0.66 : 0.82)) {
+                    vec2 w2 = i % 2 == 0 ? m * away : away;
+                    float turn = pick * 77.0, wob = 1.0 + 0.22 * sin(atan(pf.y, pf.x) * 3.0 + turn) + 0.10 * sin(atan(pf.y, pf.x) * 7.0 - turn);
+                    vec2 sq = pf * vec2(1.0 + 0.5 * fract(pick * 31.0), 1.0);
+                    float pd = length(sq) / (rr * wob);
+                    if (pd < 1.0) {
+                        vec2 lump = pf / rr * (0.5 + 1.5 * pd * pd) + (vec2(noise2(p * 9.0 + turn), noise2(p * 9.0 - turn)) - 0.5) * 1.2;
+                        if (i % 2 == 0) lump = lump * m;
+                        f = mix(f, -lump, seen);
+                        stone = max(stone, seen * smoothstep(1.0, 0.86, pd)); stoneTone = fract(pick * 53.0); shaded *= 1.0 - seen;
+                    } else {
+                        float along = dot(pf, w2), across = abs(dot(pf, vec2(-w2.y, w2.x)));
+                        if (along > 0.0) shaded = max(shaded, seen * smoothstep(rr, rr * 0.7, across) * smoothstep(rr * 2.7, rr * 1.4, along));
+                    }
+                }
+            }
         }
+        if (uKind != 5) f *= mix(0.55, 1.0, stone);         // moon dust lies softer
         // Wheel marks
         vec2 tu = (q - uTracksAt) / 102.4 + 0.5;
         float track = 0.0;
@@ -263,6 +281,8 @@ vec3 near(vec3 dir, float t, bool local) {
             a = mix(a, vec3(0.21, 0.205, 0.195), smoothstep(0.30, 0.75, slope) * 0.7);      // fresh ground on steep slopes
         }
         a *= 1.0 + fine * 0.8;
+        vec3 rubble = uKind == 5 ? mix(vec3(0.13, 0.085, 0.07), vec3(0.42, 0.25, 0.16), stoneTone) : mix(vec3(0.10), vec3(0.24, 0.235, 0.225), stoneTone);
+        a = mix(a, rubble, stone * 0.85);
         a *= 1.0 - 0.38 * track;
         // Swept clean under the engines
         float blown = uShip.z * smoothstep(26.0, 3.0, length(q - uShip.xy) + 7.0 * noise2(q / 3.0) + 3.0 * noise2(q * 1.3));
@@ -286,6 +306,7 @@ vec3 near(vec3 dir, float t, bool local) {
             }
             lit = mix(1.0, lit, blend);
         }
+        lit *= 1.0 - 0.85 * shaded * (1.0 - track);
         lit *= shadowAt(rel + n * 0.05, 0.0005) * smokeShade(rel);
     }
     float mu0 = max(dot(n, uSun), 0.0) * smoothstep(-0.03, 0.03, dot(up, uSun) + 0.02), mu = max(dot(n, v), 0.02);
@@ -322,7 +343,7 @@ void main() {
             if (deep.x <= deep.y && deep.x > 0.0) stop = min(stop, deep.x);
             if (length(uCamPos.xz) < 90000.0 || !under) {
                 float before = t;
-                if (stop > 0.0) for (int i = 0; i < 210 && t < stop; ++i) {
+                if (stop > 0.0) for (int i = 0; i < 300 && t < stop; ++i) {
                     vec3 p = dir * t;
                     vec2 q = uCamPos.xz + p.xz;
                     float r = length(q);
@@ -335,7 +356,7 @@ void main() {
                         break;
                     }
                     before = t;
-                    t += max(gap * 0.7, t * 0.045 + 0.01);
+                    t += max(gap * 0.7, t * mix(mix(0.07, 0.011, smoothstep(120.0, 400.0, t)), 0.06, smoothstep(190.0, 260.0, float(i))) + 0.01);   // small steps in the distance, so that ridges keep their edges
                 }
                 if (!local && hit && length(uCamPos.xz + dir.xz * tEnd) < 40000.0) local = true;
             }
