@@ -63,6 +63,7 @@ TestFlight::TestFlight(const Rocket& rocket, const Report& report, uint64_t seed
     bodies_[0].pos = bodies_[0].prevPos = planet::toInertial(bodies_[0].groundPos, 0);
     bodies_[0].vel = planet::airVelocity(bodies_[0].pos);
     bodies_[0].prevRot = bodies_[0].rot;
+    able_ = !R_.stages.empty() && R_.stages[0].F > 0 && R_.stages[0].use > 0;
     light(0);
 }
 
@@ -172,6 +173,29 @@ void TestFlight::sayAt(EventType type, size_t i, double y, std::string text, dou
 void TestFlight::end(bool ok, std::string title, std::string text, int part, Fix fix) {
     if (ending_.over) return;
     ending_.over = true; ending_.ok = ok; ending_.title = std::move(title); ending_.text = std::move(text); ending_.part = part; ending_.fix = fix; ending_.time = clock();
+}
+
+void TestFlight::nothing() {
+    int engine = -1, tanks = 0;
+    double ox = 0, fuel = 0, other = 0;
+    Fluid burns = Fluid::Methane, has = Fluid::Methane;
+    for (int i = 0; i < int(r_.parts.size()); ++i) if (R_.parts[size_t(i)].stage == 1 && R_.parts[size_t(i)].hasEngine) { engine = i; burns = R_.parts[size_t(i)].e.fuel; }
+    for (int i = 0; i < int(r_.parts.size()); ++i) {
+        const Part& q = r_.parts[size_t(i)];
+        if (q.kind != Kind::Tank || R_.parts[size_t(i)].stage != 1) continue;
+        const double kg = R_.parts[size_t(i)].prop;
+        ++tanks;
+        if (q.fluid == Fluid::Oxygen) ox += kg; else if (q.fluid == burns) fuel += kg; else if (kg > 0) { other += kg; has = q.fluid; }
+    }
+    auto low = [](Fluid f) { std::string s = info(f).brief; s[0] = char(s[0] - 'A' + 'a'); return s; };
+    if (engine < 0) { end(false, "Nothing happened", R_.stages.size() > 1 ? "The bottom stage has no engine, so nobody pushes. Put engines at the very bottom." : "There is no engine, so it just stands there. Put engines at the very bottom.", int(r_.parts.size()) - 1); return; }
+    const std::string who = "The " + R_.parts[size_t(engine)].e.name;
+    std::string why;
+    if (!tanks || ox + fuel + other <= 0) why = who + " got nothing to burn. It needs a tank of " + low(burns) + " and one of oxygen above it.";
+    else if (fuel <= 0 && other > 0) why = who + " burns " + low(burns) + ", but the tank holds " + low(has) + ". The valves opened and it did not light.";
+    else if (fuel <= 0) why = who + " got oxygen but no " + low(burns) + ", so there was nothing to burn.";
+    else why = who + " got " + low(burns) + " but no oxygen. Nothing burns without it, and up there is none to breathe, so a rocket brings its own.";
+    end(false, "The engines did not light", why, engine);
 }
 
 // ---- Flying it ---------------------------------------------------------------------------------
@@ -338,7 +362,7 @@ void TestFlight::air(size_t i, const Sky& s, const Vec3& wind) {
     for (int k = p.first; k <= p.last; ++k) {
         const Built& o = R_.parts[size_t(k)];
         const Part& q = r_.parts[size_t(k)];
-        wide = std::max(wide, o.R);
+        wide = std::max(wide, o.wide);
         auto put = [&](double y, auto&& force) {
             const Vec3 at{0, y - cgY, 0}, v = v0 + cross(b.spin, at);
             const double side = std::hypot(v.x, v.z), all = length(v);
@@ -570,6 +594,16 @@ void TestFlight::step() {
         const size_t i = size_t(lead);
         Body& b = bodies_[i];
         if (phase_ == Phase::Countdown) {
+            // Filling them puts the pressure on. A metal that cannot be welded has cracks along every seam
+            if (T >= -5 && T - kDt < -5) for (int k = 0; k < int(r_.parts.size()); ++k) {
+                const Material& m = *R_.parts[size_t(k)].w.m;
+                if (m.welds || r_.parts[size_t(k)].kind != Kind::Tank) continue;
+                end(false, r_.parts[size_t(k)].name + " cracked along its welds", m.name + " cracks when it is welded. The tank came up to pressure and the seams let go before the engines could start. It needs another metal.", k);
+                split(i, k, " cracked open");
+                break;
+            }
+            if (bodies_[i].status == BodyStatus::Destroyed) return;
+            if (T >= -kHold && !lit_ && !able_) lit_ = true;
             if (T >= -kHold && !lit_) { lit_ = true; double F = 0; for (int k : order_) F += R_.parts[size_t(pieces_[i].motors[size_t(k)].part)].e.sea; sayAt(EventType::Ignition, i, 0, "Ignition", F); }
             if (T >= 0) phase_ = Phase::Climb;
         } else if (phase_ == Phase::Coast) {
@@ -620,13 +654,24 @@ void TestFlight::step() {
         air(i, s, gust);
         const double thrust = sum_.push.y;
         sum_.push += air_.push; sum_.turn += air_.turn;
+        // Engines that fire into their own rocket cut through it like a torch
+        if (ours && lit_) {
+            int hit = -1;
+            for (const Motor& m : pieces_[i].motors) if (m.throttle > 0.4 && m.part < pieces_[i].last) hit = std::max(hit, m.part + 1);
+            if (hit >= 0 && (torch_ += kDt) > 1.2) {
+                end(false, r_.parts[size_t(hit)].name + " was burned through", "The " + R_.parts[size_t(hit - 1)].e.name + " above it fires right into it, at more than 3,000 °C. Engines need open space under them: put them at the bottom, or a stage separator in between.", hit);
+                split(i, hit, " burned through");
+                continue;
+            }
+        }
         Piece& p = pieces_[i];
         if (ours) nudge_ += (sum_.turn - control - nudge_) * std::min(1.0, kDt / 0.25);
 
         if (b->status == BodyStatus::Clamped) {
             b->pos = planet::toInertial(b->groundPos, time_); b->rot = g; b->vel = planet::airVelocity(b->pos);
             b->felt = {0, 1, 0}; b->gLoad = 1;
-            if (T >= 0) {
+            if (T >= 3 && !able_ && !ending_.over) { phase_ = Phase::Lost; order_.clear(); nothing(); sayAt(EventType::Note, i, 0, "Nothing happened"); }
+            if (T >= 0 && able_) {
                 if (thrust > b->mass * kG * 1.001) { b->status = BodyStatus::Flying; sayAt(EventType::Liftoff, i, R_.parts[size_t(p.last)].y0, "Liftoff"); }
                 else if ((sitting_ += kDt) > 9) {
                     order_.clear(); for (Motor& m : p.motors) { m.throttle = 0; m.on = false; }

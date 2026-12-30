@@ -85,6 +85,7 @@ const std::vector<Engine>& engines() {
         add("le5b", "LE-5B", Fluid::Hydrogen, 137000, 0, 447, 269, 5, 110, 1.7, 2.8, 0.6, 3.5, true, "https://en.wikipedia.org/wiki/LE-5", late);
         add("rd120", "RD-120", Fluid::Kerosene, 833000, 0, 350, 1125, 2.6, 106, 1.95, 3.87, 0.78, 6, true, "https://en.wikipedia.org/wiki/RD-120", late);
         add("rd0110", "RD-0110", Fluid::Kerosene, 297900, 0, 326, 408, 2.2, 82, 2.24, 1.58, 0.9, 6, true, "https://en.wikipedia.org/wiki/RD-0110", "Four chambers on one pump. It has lifted every Soyuz crew for the last stretch.");
+        for (Engine& e : v) if (e.id == "rd180") e.chambers = 2; else if (e.id == "rd171" || e.id == "rd0110") e.chambers = 4;
         return v;
     }();
     return all;

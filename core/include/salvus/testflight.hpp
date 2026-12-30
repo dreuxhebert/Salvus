@@ -86,6 +86,7 @@ private:
     void drop(size_t i);
     void leave(size_t i, const char* why);             // the capsule gets away
     void ground(size_t i);
+    void nothing();                                    // why it only stands there
     void end(bool ok, std::string title, std::string text, int part = -1, Fix fix = {});
     void say(EventType type, const Vec3& pos, const Vec3& vel, std::string text, double size = 0);
     void sayAt(EventType type, size_t i, double y, std::string text, double size = 0);
@@ -113,6 +114,8 @@ private:
     std::array<double, 5> gusts_{};                    // m up
     Vec3 blow_;                                        // which way the wind goes
     Vec3 aim_{0, 1, 0};                                // inertial, where to point
+    double torch_ = 0;                                 // s that engines have been firing into a part of their own rocket
+    bool able_ = false;                                // the first stage has engines and what they burn
     double want_ = 0;                                  // 0..1 of all engines
     double tilt_ = 0, wait_ = 0, sitting_ = 0, spent_ = 0;
     Vec3 nudge_;                                       // turning force that is not ours, felt and smoothed

@@ -120,7 +120,26 @@ const Rings& ringsOf(int n) {
 double packing(int n) { return 2 * ringsOf(n).r + 1; }      // width of the circle around them all
 }  // namespace
 
+int under(int n, double d, double bay) {
+    int m = n;
+    while (m > 1 && packing(m) * d / 1.12 > bay * 1.0001) --m;               // the outer bells may stick out a little
+    return n - m == 1 ? m - 1 : m;                                           // never one alone on one side: it would push the rocket over
+}
+
 Vec3 seat(int n, double d, double bay, int k) {
+    if (const int m = under(n, d, bay); m < n) {                             // rings around the hull for those that did not fit
+        if (k < m) return seat(m, d, bay, k);
+        k -= m;
+        int left = n - m;
+        double r = std::max(bay / 2 * 1.12, m ? packing(m) * d / 2 : 0) + d * 0.56;
+        for (;; r += d * 1.06) {
+            const int room = std::max(2, int(kPi / std::asin(std::min(1.0, d * 0.53 / r))));
+            int here = std::min(left, room);
+            if (left - here == 1 && here > 2) --here;
+            if (k < here) { const double a = 2 * kPi * k / here; return {r * std::cos(a), 0, r * std::sin(a)}; }
+            k -= here; left -= here;
+        }
+    }
     if (n <= 1) return {};
     const double room = std::max(0.0, bay / 2 * 1.12 - d / 2);
     auto ring = [&](int count, double r, int at, double off) { const double a = 2 * kPi * at / count + off; return Vec3{r * std::cos(a), 0, r * std::sin(a)}; };
@@ -228,7 +247,7 @@ void weigh(const Rocket& r, Report& R) {
         const Part& p = P[i];
         Built& o = R.parts[i];
         const double rad = p.d / 2;
-        o.R = rad; o.y1 = y; o.y0 = y -= p.L;
+        o.R = o.wide = rad; o.y1 = y; o.y0 = y -= p.L;
         const bool joins = p.kind == Kind::Separator || p.kind == Kind::Ring || p.kind == Kind::Bay;
         o.top = p.kind == Kind::Capsule ? rad * 0.42 : p.kind == Kind::Nose ? 0.02 : joins && i ? std::min(P[i - 1].d / 2, rad * 3) : rad;
         auto put = [&](std::string what, double kg, bool cargo = false) { if (kg > 0) o.items.push_back({std::move(what), kg, cargo}); };
@@ -293,6 +312,12 @@ void weigh(const Rocket& r, Report& R) {
                 }
                 past += P[k].L;
             }
+            const int inside = under(int(p.n), e.d, p.d);
+            o.outside = int(p.n) - inside;
+            // Each carries its own push into the hull from the side. Nobody publishes the weight of such an arm: twice the Univ. of Maryland's thrust frame, our guess
+            put("Brackets for outside engines", o.outside * 2 * 2.55e-4 * e.vac);
+            const double bells = inside ? packing(inside) * e.d / 2 : 0;
+            o.wide = std::sqrt(sq(bells > rad * 1.13 ? bells : rad) + o.outside * sq(e.d / 2));
             o.fitNeed = packing(int(p.n)) * e.d / 1.12; o.fitHave = p.d;                                      // the outer bells may stick out a little
         }
         if (p.fins.n > 0) {
@@ -339,7 +364,7 @@ void weigh(const Rocket& r, Report& R) {
         for (int i = 0; i < n; ++i) {
             const Built& o = R.parts[i];
             if (o.stage != s) continue;
-            st.dry += o.dry; st.prop += o.prop; st.d = std::max(st.d, o.R * 2);
+            st.dry += o.dry; st.prop += o.prop; st.d = std::max(st.d, o.wide * 2);
             if (o.hasEngine) {
                 st.F += o.e.vac * P[i].n; st.Fs += o.e.sea * P[i].n; st.flow += o.e.vac * P[i].n / (o.e.isp * kG); lowest = std::min(lowest, o.e.least);
                 st.count += P[i].n; st.engine = i;
@@ -673,11 +698,12 @@ std::string lower(std::string s) { if (!s.empty()) s[0] = char(std::tolower(stat
 
 // ---- Everything together -----------------------------------------------------------------------
 
-bool Report::canFly() const {
-    if (stages.empty() || stages[0].F <= 0 || stages[0].use <= 0) return false;
+bool Report::canStand() const {
+    if (parts.empty()) return false;
     for (const Note& n : notes) if (n.blocks) return false;
     return true;
 }
+bool Report::canFly() const { return canStand() && stages[0].F > 0 && stages[0].use > 0; }
 
 Report analyze(const Rocket& r) {
     Report R;
@@ -726,14 +752,14 @@ Report analyze(const Rocket& r) {
         if (o.tooShort) say(true, i, p.name + " is too short", "Its two round ends alone need " + tenth(p.d * kDome) + " m.", {Fix::Length, std::ceil(p.d * kDome * 10) / 10 + 0.1}).blocks = true;
         if (p.kind == Kind::Tank && p.fluid == Fluid::Hydrogen && !p.foam) say(false, i, p.name + " has no insulation", "At -253 °C the air itself turns liquid on bare metal. Hydrogen tanks are always insulated.", {Fix::Foam});
         if (o.hasEngine) {
-            if (o.fitNeed > o.fitHave * 1.0001) say(true, i, "The engines do not fit", whole(p.n) + (p.n == 1 ? " nozzle needs" : " nozzles need") + " a bay " + tenth(o.fitNeed) + " m wide. This one is " + tenth(p.d) + " m.", {Fix::Widen, std::ceil(o.fitNeed * 10) / 10}).blocks = true;
+            if (o.outside) say(false, i, whole(o.outside) + (o.outside == 1 ? " engine sticks out" : " engines stick out"), (p.n > o.outside ? "Only " + whole(p.n - o.outside) + " fit under a " : "They do not fit under a ") + tenth(p.d) + " m rocket. The others hang on brackets around it, which adds weight and meets more air. " + tenth(o.fitNeed) + " m would hide them all.", {Fix::Widen, std::ceil(o.fitNeed * 10) / 10});
             const double hangs = o.e.len - p.L * 0.35;
             if (i + 1 < int(P.size()) && P[i + 1].kind == Kind::Separator && P[i + 1].L < hangs) say(true, i + 1, "The separator is too short", "The " + o.e.name + " above is " + tenth(o.e.len) + " m long and would hit the next stage.", {Fix::Length, std::ceil(hangs * 10) / 10 + 0.3}).blocks = true;
-            if (i + 1 < int(P.size()) && P[i + 1].kind != Kind::Separator) say(true, i, p.name + " fires into the part below", "Engines need open space under them. Put a stage separator below, or move the engines to the bottom.").blocks = true;
+            if (i + 1 < int(P.size()) && P[i + 1].kind != Kind::Separator) say(true, i, p.name + " fires into the part below", "Engines need open space under them. They would burn right through it. Put a stage separator below, or move the engines to the bottom.");
             if (o.stage == 1 && o.e.sea < 0.55 * o.e.vac) say(true, i, "The " + o.e.name + " is an engine for space", "Its wide nozzle loses most of its push in thick air and can shake itself apart. Use it higher up.");
             else if (o.stage == 1 && o.e.torn) say(false, i, "The nozzle is too wide for sea level", "Gas leaves at " + two(o.e.exitPressure / 1e5) + " bar, so the outside air pushes in and the flow tears off the wall. Use a smaller nozzle ratio.");
         }
-        if (inside(p) > 0 && !o.w.m->welds) say(true, i, o.w.m->name + " cannot be welded", "It cracks when welded, so it cannot hold pressure. Pick another material.").blocks = true;
+        if (inside(p) > 0 && !o.w.m->welds) say(true, i, o.w.m->name + " cannot be welded", "It cracks when welded, so it cannot hold pressure. Pick another material.");
     }
     R.climb = Flyer{r, R}.best();
     carry(r, R);
@@ -797,7 +823,7 @@ Report analyze(const Rocket& r) {
         const Part& ep = P[size_t(s.engine)];
         const Built& eo = R.parts[size_t(s.engine)];
         Fix more;
-        for (double n = ep.n + 1; n <= 200 && eo.e.sea > 0; ++n) if ((push + (n - ep.n) * eo.e.sea) > 1.3 * kG * (R.mass + (n - ep.n) * eo.e.mass * 1.4)) { if (packing(int(n)) * eo.e.d / 1.12 <= ep.d) more = {Fix::MoreEngines, n}; break; }
+        for (double n = ep.n + 1; n <= 200 && eo.e.sea > 0; ++n) if ((push + (n - ep.n) * eo.e.sea) > 1.3 * kG * (R.mass + (n - ep.n) * eo.e.mass * 1.4)) { more = {Fix::MoreEngines, n}; break; }
         if (c.noLift) say(true, s.engine, "It never leaves the pad", "The engines push " + whole(push / 1000) + " kN, but the rocket weighs " + whole(R.mass * kG / 1000) + " kN. Add engines or cut weight.", more);
         else {
             if (s.twr < 1.15) say(false, s.engine, "Liftoff is very slow", "It pushes only " + two(s.twr) + " times its weight. Most rockets use 1.2 to 1.5, or they waste fuel hanging in the air.", more);

@@ -48,6 +48,7 @@ struct Engine {
     double least = 0.4, tilt = 6;                      // lowest throttle, degrees the bell can lean
     bool space = false, made = false, torn = false;    // only for space; own design; too wide for thick air
     double exitPressure = 0;                           // Pa
+    int chambers = 1;                                  // nozzles on one pump
     const char *url = "", *note = "";
 };
 struct Thruster { const char *id, *name; double push, isp, mass, d, len; const char* note; };     // N in space, s, kg, m, m
@@ -176,6 +177,8 @@ struct Built {                         // one part, worked out
     bool hasEngine = false;
     Engine e;
     double fitNeed = 0, fitHave = 0, finArea = 0;
+    int outside = 0;                                   // engines that found no room under the hull and hang on brackets around it
+    double wide = 0;                                   // m, radius of the circle that has the area the air meets
     std::vector<Check> checks;
     double worst = 9;
     Fail fail;                                         // the first moment it really breaks, t < 0: never
@@ -226,6 +229,7 @@ struct Report {
     double breaksAt = 0;
     enum State { Good, Warn, Stop } state = Stop;
     bool canFly() const;               // it can be built and has something to burn
+    bool canStand() const;             // it can be built. A test flight then shows what happens, if anything
 };
 
 Report analyze(const Rocket& r);
@@ -238,6 +242,7 @@ const char* label(Fix::What f);                                        // for a 
 struct Sky { double T, p, rho, a; };
 Sheet sheetOf(const Rocket& r, const Wall& w, double R, double T);
 Fail breaking(const Rocket& r, const Part& p, const Built& o, const Load& l, double strength = 1);     // t < 0: it holds
+int under(int n, double nozzle, double bay);                           // how many of n nozzles go under the hull. The others hang around it
 Vec3 seat(int n, double nozzle, double bay, int k);                    // where nozzle k of n sits, y = 0
 double warm(const Part& p, const Built& o, double T, const Sky& s, double speed, double x, bool wet, double dt);     // K the skin has after dt, x m behind the nose
 double windAt(double most, double h);                                  // m/s, the storm every rocket is checked against

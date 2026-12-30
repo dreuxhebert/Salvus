@@ -37,7 +37,7 @@ add_library(salvus_core STATIC
     core/src/planet.cpp core/src/weather.cpp core/src/guesses.cpp core/src/design.cpp core/src/vehicle.cpp core/src/sim.cpp core/src/mixer.cpp core/src/propulsion.cpp
     core/src/aero.cpp core/src/damage.cpp core/src/crew.cpp core/src/gauges.cpp core/src/panel.cpp core/src/sensors.cpp core/src/systems.cpp core/src/strike.cpp core/src/procedures.cpp core/src/autopilot.cpp core/src/scenarios.cpp core/src/station.cpp core/src/rendezvous.cpp core/src/choices.cpp core/src/timeline.cpp core/src/navigation.cpp core/src/flex.cpp
     core/src/worlds.cpp core/src/voyage.cpp
-    core/src/rocket_parts.cpp core/src/rocket_build.cpp core/src/rocket_real.cpp core/src/testflight.cpp)
+    core/src/rocket_parts.cpp core/src/rocket_shelf.cpp core/src/rocket_build.cpp core/src/rocket_real.cpp core/src/testflight.cpp)
 target_include_directories(salvus_core PUBLIC core/include)
 salvus_warnings(salvus_core)
 
@@ -92,7 +92,7 @@ if(SALVUS_BUILD_TESTS)
     FetchContent_MakeAvailable(doctest)
     enable_testing()
     add_executable(salvus_tests tests/test_core.cpp tests/test_physics.cpp tests/test_apollo.cpp tests/test_rocket.cpp tests/test_nature.cpp tests/test_controls.cpp tests/test_mission.cpp tests/test_strike.cpp tests/test_voyage.cpp
-        tests/test_player.cpp tests/test_station.cpp tests/test_work.cpp app/player.cpp tests/test_talk.cpp app/talk.cpp tests/test_sound.cpp app/synth.cpp app/soundscape.cpp)
+        tests/test_player.cpp tests/test_shelf.cpp tests/test_station.cpp tests/test_work.cpp app/player.cpp tests/test_talk.cpp app/talk.cpp tests/test_sound.cpp app/synth.cpp app/soundscape.cpp)
     target_include_directories(salvus_tests PRIVATE app)
     target_include_directories(salvus_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
     target_link_libraries(salvus_tests PRIVATE salvus_core)

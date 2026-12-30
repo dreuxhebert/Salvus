@@ -140,16 +140,20 @@ TEST_CASE("builder: too few engines never leave the pad, and the note knows how 
 }
 
 TEST_CASE("builder: anything goes. Twenty engines, twenty thrusters, a hundred small engines") {
-    // Twenty do not fit under a six metre rocket. That is the one thing it refuses, and it can widen the bay
+    // Twenty do not fit under a six metre rocket. They go outside on brackets, and it can widen the bay
     Rocket r = ready("salvus");
     part(r, "p9").n = 20;
     part(r, "p9").d = 6;
     Report R = analyze(r);
     if (R.parts[8].fitNeed > 6) {
-        CHECK_FALSE(R.canFly());
-        REQUIRE(R.notes[0].fix.what == Fix::Widen);
-        CHECK(apply(r, R.notes[0]));
+        CHECK(R.canFly());
+        CHECK(R.parts[8].outside > 0);
+        const Note* wider = nullptr;
+        for (const Note& n : R.notes) if (n.fix.what == Fix::Widen) wider = &n;
+        REQUIRE(wider);
+        CHECK(apply(r, Note(*wider)));
         R = analyze(r);
+        CHECK(R.parts[8].outside == 0);
     }
     CHECK(R.canFly());
     // They push so hard that the walls made for nine give way. Stronger walls, and it flies
