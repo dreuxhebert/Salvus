@@ -327,7 +327,7 @@ void Talk::trouble(const Sim& sim, const Autopilot& pilot) {
         break;
     }
     // What a search or a test found goes down to the ground, in the words of the display
-    static const char* const tests[] = {"Engine test. ", "Thruster test. ", "Heat shield camera. ", "Leak search. ", "About the patch. ", "Parachute test. ", "Sensor check. "};
+    static const char* const tests[] = {"Engine test. ", "Thruster test. ", "Heat shield camera. ", "Leak search. ", "About the patch. ", "Parachute test. ", "Sensor check. ", "Docking seal. "};
     static_assert(std::size(tests) == size_t(Check::Count));
     for (int i = 0; i < int(Check::Count); ++i) {
         const CheckState& c = p.check(Check(i));
