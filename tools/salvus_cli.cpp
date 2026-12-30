@@ -5,10 +5,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iostream>
+#include <iterator>
 #include <string>
 #include <thread>
 #include <vector>
 #include "salvus/autopilot.hpp"
+#include "salvus/testflight.hpp"
 
 using namespace salvus;
 
@@ -89,7 +93,76 @@ static std::string describe(const Scenario& s) {
     return out;
 }
 
+// The rocket builder without a window, for scripts and for an AI: a design goes in as text, everything the builder
+// would show comes out as JSON, and with --fly also what happened in test flights.
+static int rocketMode(int argc, char** argv) {
+    using namespace salvus::rocket;
+    std::string from, save;
+    uint64_t seed = 1;
+    int flights = 0;
+    bool light = false, print = false;
+    for (int i = 2; i < argc; ++i) {
+        const std::string a = argv[i];
+        const bool more = i + 1 < argc;
+        if (a == "--fly") flights = std::max(1, more && std::atoi(argv[i + 1]) > 0 ? std::atoi(argv[++i]) : 1);
+        else if (a == "--seed" && more) seed = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--lightest") light = true;
+        else if (a == "--print") print = true;
+        else if (a == "-" || a[0] != '-') from = a;
+        else { from.clear(); break; }
+    }
+    if (from.empty()) {
+        std::puts("salvus_cli rocket DESIGN [--print] [--lightest] [--fly [N]] [--seed N]\n"
+                  "  DESIGN      a file, - for standard input, or a ready-made rocket: small, salvus, saturn\n"
+                  "  --print     write the design itself, to change and hand back in\n"
+                  "  --lightest  first make every wall as thin as is safe\n"
+                  "  --fly N     N test flights, each with other gusts");
+        return 1;
+    }
+    Rocket r;
+    std::string text, error;
+    bool known = false;
+    for (const Ready& q : readyMade()) if (from == q.id) { r = ready(from); known = true; }
+    if (!known) {
+        std::ifstream file;
+        if (from != "-") { file.open(from, std::ios::binary); if (!file) { std::printf("There is no file %s\n", from.c_str()); return 1; } }
+        std::istream& in = from == "-" ? std::cin : file;
+        text.assign(std::istreambuf_iterator<char>(in), {});
+        if (!read(text, r, error)) { std::printf("%s\n", error.c_str()); return 1; }
+    }
+    tidy(r);
+    if (light) r = lightest(r);
+    if (print) { std::puts(write(r).c_str()); return 0; }
+    auto quote = [](const std::string& s) { std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if (static_cast<unsigned char>(c) >= 32) o += c; } return o + "\""; };
+    const Report R = analyze(r);
+    const char* states[] = {"good", "warning", "fails"};
+    std::printf("{\n \"name\": %s,\n \"canFly\": %s,\n \"verdict\": \"%s\",\n \"reachesOrbit\": %s,\n", quote(r.name).c_str(), R.canFly() ? "true" : "false", states[int(R.state)], R.climb.ok && R.breaks < 0 ? "true" : "false");
+    std::printf(" \"liftoffKg\": %.0f, \"emptyKg\": %.0f, \"cargoKg\": %.0f, \"cargoToSpareKg\": %.0f, \"heightM\": %.2f, \"speedItCanGain\": %.0f,\n", R.mass, R.dry, R.cargo, R.climb.ok ? R.climb.left : 0.0, R.height, R.dv);
+    std::printf(" \"maxG\": %.2f, \"maxAirPushKPa\": %.1f, \"steeringOverWind\": %.2f,\n \"stages\": [", R.climb.maxG, R.climb.maxQ / 1000, R.steer);
+    for (size_t i = 0; i < R.stages.size(); ++i) std::printf("%s{\"stage\": %d, \"emptyKg\": %.0f, \"fuelKg\": %.0f, \"engines\": %d, \"pushOverWeight\": %.3f, \"speed\": %.0f}", i ? ", " : "", R.stages[i].no, R.stages[i].dry, R.stages[i].use, int(R.stages[i].count), R.stages[i].twr, R.stages[i].dv);
+    std::printf("],\n \"parts\": [");
+    for (size_t i = 0; i < R.parts.size(); ++i) {
+        const Built& b = R.parts[i];
+        std::printf("%s\n  {\"id\": %s, \"name\": %s, \"kg\": %.1f, \"fuelKg\": %.0f, \"overSafetyRule\": %.3f}", i ? "," : "", quote(r.parts[i].id).c_str(), quote(r.parts[i].name).c_str(), b.dry, b.prop, std::min(99.0, b.worst));
+    }
+    std::printf("],\n \"problems\": [");
+    for (size_t i = 0; i < R.notes.size(); ++i) {
+        const rocket::Note& n = R.notes[i];
+        std::printf("%s\n  {\"part\": %s, \"stopsIt\": %s, \"title\": %s, \"why\": %s, \"fix\": %s}", i ? "," : "", quote(n.part).c_str(), n.stop ? "true" : "false", quote(n.title).c_str(), quote(n.text).c_str(), quote(label(n.fix.what)).c_str());
+    }
+    std::printf("],\n \"flights\": [");
+    for (int k = 0; k < flights && R.canFly(); ++k) {
+        TestFlight f(r, R, seed + uint64_t(k));
+        for (double after = 0; f.time() < 6000 && after < (f.ending().crew.empty() ? 1 : 900); f.step()) if (f.ending().over) after += TestFlight::kStep;
+        const TestFlight::Ending& e = f.ending();
+        std::printf("%s\n  {\"seed\": %llu, \"orbit\": %s, \"title\": %s, \"why\": %s, \"crew\": %s, \"part\": %s, \"time\": %.1f}", k ? "," : "", (unsigned long long)(seed + uint64_t(k)), e.ok ? "true" : "false", quote(e.title).c_str(), quote(e.text).c_str(), quote(e.crew).c_str(), e.part >= 0 ? quote(r.parts[size_t(e.part)].id).c_str() : "\"\"", e.time);
+    }
+    std::puts("]\n}");
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "rocket") return rocketMode(argc, argv);
     std::string id = "nominal";
     uint64_t seed = 1;
     int batch = 0;
@@ -107,7 +180,8 @@ int main(int argc, char** argv) {
         else if (a == "--verbose") verbose = true;
         else if (a == "--list") { for (const Scenario& s : scenarios()) std::printf("%-15s %s\n", s.id.c_str(), s.summary.c_str()); return 0; }
         else if (a[0] != '-') id = a;
-        else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--no-hit] [--vary] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]"); return a == "--help" ? 0 : 1; }
+        else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--no-hit] [--vary] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]\n"
+                         "salvus_cli rocket DESIGN ...     checks and flies a design from the rocket builder"); return a == "--help" ? 0 : 1; }
     }
     if (id != "random" && !findScenario(id)) { std::printf("No scenario called '%s'. Try --list.\n", id.c_str()); return 1; }
 

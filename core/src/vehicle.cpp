@@ -9,6 +9,7 @@ const char* name(ModuleKind k) {
         case ModuleKind::Booster: return "Booster";
         case ModuleKind::Ship: return "Ship";
         case ModuleKind::Capsule: return "Capsule";
+        case ModuleKind::Stage: return "Stage";
     }
     return "";
 }

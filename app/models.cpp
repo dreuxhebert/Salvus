@@ -759,7 +759,7 @@ double freeGround(double x, double z) {
     return std::min(d, planet::shorelineX(z) - x - 28);
 }
 
-Mesh plantsMesh() {
+Mesh plantsMesh(bool beach) {
     MeshBuilder b;
     Rng rng(7);
     auto leafy = [&](double r, double g, double bl) { const double k = rng.range(0.75, 1.25); return Paint{{(unsigned char)(r * k), (unsigned char)(g * k), (unsigned char)(bl * k), 255}, 0, 0.9f, kFoliage}; };
@@ -803,14 +803,45 @@ Mesh plantsMesh() {
             }
         }
     };
+    if (beach) {           // around the rocket builder's pad: dune grass, scrub and a few palms
+        const Vec3 pad{600, 0, -1500};
+        auto room = [&](double x, double z) {
+            return std::min({std::hypot(x - pad.x, z - pad.z) - 100, segment(x, z, 600, -1500, -800, -1350) - 11, segment(x, z, -800, -1350, -900, -158) - 11, planet::shorelineX(z) - x - 26});
+        };
+        for (int i = 0, made = 0; i < 60000 && made < 4200; ++i) {
+            const double r = 95 + 640 * std::pow(rng.uniform(), 0.9), a = rng.range(0, 2 * kPi), x = pad.x + r * std::cos(a), z = pad.z + r * std::sin(a);
+            if (room(x, z) < 3 || std::hypot(x + 60, z - 60) < 1500 || 0.5 + 0.5 * std::sin(x * 0.021 + std::sin(z * 0.013)) * std::sin(z * 0.019) < rng.range(0.2, 0.9)) continue;
+            bush({x, 0, z}, rng.range(0.4, 1.1) * (rng.chance(0.2) ? 2.0 : 1), rng.chance(0.65) ? leafy(48, 58, 29) : leafy(82, 77, 44));
+            ++made;
+        }
+        for (int i = 0, made = 0; i < 4000 && made < 90; ++i) {
+            const double r = rng.range(125, 420), a = rng.range(0, 2 * kPi), x = pad.x + r * std::cos(a), z = pad.z + r * std::sin(a);
+            if (room(x, z) < 6 || (x > pad.x - 40 && z < pad.z)) continue;            // free sight from the sea side
+            const int n = 1 + rng.index(3);
+            for (int k = 0; k < n; ++k) { palm({x + rng.range(-4, 4), 0, z + rng.range(-4, 4)}); ++made; }
+        }
+        for (int i = 0; i < 14000; ++i) {
+            const double r = 96 + 130 * rng.uniform(), a = rng.range(0, 2 * kPi), x = pad.x + r * std::cos(a), z = pad.z + r * std::sin(a), h = rng.range(0.2, 0.75), k = rng.range(0.75, 1.2);
+            if (room(x, z) < 0) continue;
+            const Paint p{{(unsigned char)(124 * k), (unsigned char)(116 * k), (unsigned char)(58 * k), 255}, 0, 0.9f, kPlain};
+            for (int j = 0; j < 4; ++j) {
+                const double t = rng.range(0, 2 * kPi), w = 0.02 + 0.012 * h;
+                const Vec3 s{std::cos(t) * w, 0, std::sin(t) * w}, at{x + rng.range(-0.15, 0.15), 0, z + rng.range(-0.15, 0.15)}, top = at + Vec3{rng.range(-0.4, 0.4) * h, h, rng.range(-0.4, 0.4) * h};
+                for (const Vec3& v : {at - s, at + s, top}) b.vertexAt(v, normalize(Vec3{rng.range(-0.4, 0.4), 1, rng.range(-0.4, 0.4)}), 0, 0, p);
+            }
+        }
+        return b.upload();
+    }
     // Scrub in drifts: thick in some places, bare in others
     auto drift = [](double x, double z) { return 0.5 + 0.5 * std::sin(x * 0.013 + 1.3 * std::sin(z * 0.009)) * std::sin(z * 0.017 + 1.1 * std::sin(x * 0.011)); };
     for (int i = 0, made = 0; i < 120000 && made < 8500; ++i) {
         const double r = 150 + 1350 * std::pow(rng.uniform(), 0.8), a = rng.range(0, 2 * kPi), x = r * std::cos(a) - 60, z = r * std::sin(a) + 60;
         const double room = std::min(freeGround(x, z), lagoon(x, z) - 22);
         if (room < 3 || drift(x, z) < rng.range(0.15, 0.95)) continue;
-        bush({x, 0, z}, rng.range(0.5, 1.2) * (rng.chance(0.25) ? 2.1 : 1), rng.chance(0.7) ? leafy(46, 56, 28) : leafy(76, 72, 42));
+        const double size = rng.range(0.5, 1.2) * (rng.chance(0.25) ? 2.1 : 1);
+        const Paint green = rng.chance(0.7) ? leafy(46, 56, 28) : leafy(76, 72, 42);
         ++made;
+        if (segment(x, z, -800, -1350, -900, -158) > 9) bush({x, 0, z}, size, green);       // the road to the other pad
     }
     for (int i = 0, made = 0; i < 9000 && made < 330; ++i) {
         const double x = rng.range(-1000, 1050), z = rng.range(-900, 1000), room = std::min(freeGround(x, z), lagoon(x, z) - 24);
@@ -855,6 +886,8 @@ Mesh armMesh() {
 
 }  // namespace
 
+Mesh bellMesh(float exit, float length) { return bell(exit, length); }
+
 void Models::load() {
     booster = boosterMesh();
     ship = shipMesh();
@@ -879,7 +912,9 @@ void Models::load() {
     tile = b.upload();
     ground = siteMesh();
     arm = armMesh();
-    plants = plantsMesh();
+    plants = plantsMesh(false);
+    beachPlants = plantsMesh(true);
+    loadBeach();
     b.sphere({}, 1, kWhite, 28);
     ball = b.upload();
     loadStation();

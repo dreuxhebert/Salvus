@@ -74,12 +74,16 @@ vec3 land(vec2 p, float inland, float pool, float foot, float dist, out float ro
     gravel = min(gravel, length(p - vec2(-900.0, 650.0)) - 95.0);
     gravel = min(gravel, box(p, vec2(-545.0, 300.0), vec2(60.0, 45.0), 12.0));
     gravel = min(gravel, box(p, vec2(25.0, -222.0), vec2(92.0, 62.0), 14.0));
+    vec2 own = p - vec2(600.0, -1500.0);           // the rocket builder's own pad, rocket::kPad
+    gravel = min(gravel, length(own) - 98.0);
     c = mix(c, vec3(0.34, 0.30, 0.235) * (0.55 + 0.35 * n3 + 0.35 * n4 + 0.2 * stain), smoothstep(9.0, -9.0, gravel + (n2 - 0.5) * 26.0) * 0.9);
     float r = min(road(p, vec2(0.0), vec2(-330.0, -120.0), 7.0), road(p, vec2(-330.0, -120.0), vec2(-1500.0, -190.0), 6.0));
     r = min(r, min(road(p, vec2(-330.0, -120.0), vec2(-560.0, 330.0), 5.0), road(p, vec2(-560.0, 330.0), vec2(-870.0, 630.0), 5.0)));
     r = min(r, road(p, vec2(-1500.0, -190.0), vec2(-4200.0, 500.0), 6.0));
     r = min(r, road(p, vec2(0.0, -104.0), vec2(0.0, -200.0), 5.0));
     r = min(r, abs(length(p) - 104.0) - 4.0);      // ring road round the pad
+    r = min(r, min(road(p, vec2(600.0, -1500.0), vec2(-800.0, -1350.0), 5.0), road(p, vec2(-800.0, -1350.0), vec2(-900.0, -158.0), 5.0)));
+    r = min(r, abs(length(own) - 66.0) - 3.5);
     float park = box(p, vec2(-545.0, 262.0), vec2(32.0, 14.0), 1.0);
     c = mix(c, asphalt, smoothstep(aa, -aa, min(r, park)));
     c = mix(c, vec3(0.50), smoothstep(aa + 0.1, 0.0, abs(r + 0.6) - 0.08) * smoothstep(0.8, 0.1, foot) * 0.6);
@@ -87,13 +91,16 @@ vec3 land(vec2 p, float inland, float pool, float foot, float dist, out float ro
     float pads = min(box(p, vec2(0.0), vec2(62.0, 62.0), 14.0), box(p, vec2(-330.0, -210.0), vec2(120.0, 70.0), 6.0));
     pads = min(pads, box(p, vec2(25.0, -215.0), vec2(80.0, 44.0), 5.0));
     pads = min(pads, box(p, vec2(-140.0, 95.0), vec2(46.0, 34.0), 4.0));
+    pads = min(pads, box(own, vec2(0.0), vec2(42.0), 9.0));
     c = mix(c, concrete * (0.90 + 0.16 * tone) * (1.0 - 0.45 * joint), smoothstep(aa, -aa, pads));
     c = mix(c, vec3(0.42, 0.25, 0.03), smoothstep(aa, -aa, abs(box(p, vec2(0.0), vec2(56.0, 56.0), 10.0)) - 0.22) * 0.8);
     // Scorching, blown out east and west from the mount
     float burn = length(p * vec2(0.55, 1.15)) + n2 * 14.0 + n3 * 5.0;
     c *= 1.0 - 0.72 * smoothstep(38.0, 8.0, burn);
+    c = mix(c, vec3(0.42, 0.25, 0.03), smoothstep(aa, -aa, abs(box(own, vec2(0.0), vec2(37.0), 7.0)) - 0.20) * 0.8);
+    c *= 1.0 - 0.62 * smoothstep(30.0, 6.0, length(own * vec2(0.62, 1.2)) + n2 * 12.0 + n3 * 5.0);
     // Water from the deluge still lying on the concrete
-    float pud = smoothstep(0.50, 0.60, detail(turn * p, 14.0, foot) * 0.6 + detail(p, 5.0, foot) * 0.4) * smoothstep(-4.0, -10.0, pads) * smoothstep(80.0, 40.0, length(p));
+    float pud = smoothstep(0.50, 0.60, detail(turn * p, 14.0, foot) * 0.6 + detail(p, 5.0, foot) * 0.4) * smoothstep(-4.0, -10.0, pads) * smoothstep(80.0, 40.0, min(length(p), length(own) + 25.0));
     c *= 1.0 - 0.45 * pud;
     rough = mix(rough, 0.09, pud);
     // Landing pad

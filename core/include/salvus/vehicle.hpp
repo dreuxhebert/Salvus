@@ -115,7 +115,7 @@ struct Tank {
     double depth() const { return level() * height; }
 };
 
-enum class ModuleKind { Booster, Ship, Capsule };
+enum class ModuleKind { Booster, Ship, Capsule, Stage };     // Stage: any piece of a rocket from the builder
 const char* name(ModuleKind k);
 
 struct Module {

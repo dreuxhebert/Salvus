@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include "assets.hpp"
 
 namespace salvus {
@@ -30,8 +31,11 @@ Color healthColor(double h) { return h > 0.75 ? kText : h > 0.4 ? kAccent : kBad
 
 void Hud::load() {
     using namespace assets;
-    medium_ = LoadFontFromMemory(".ttf", Rajdhani_Medium_ttf.data, Rajdhani_Medium_ttf.size, 72, nullptr, 0);
-    bold_ = LoadFontFromMemory(".ttf", Rajdhani_Bold_ttf.data, Rajdhani_Bold_ttf.size, 110, nullptr, 0);
+    std::vector<int> letters;             // the usual ones, and the signs that numbers need
+    for (int c = 32; c < 127; ++c) letters.push_back(c);
+    for (int c = 161; c < 256; ++c) if (!std::strchr("\xa4\xaa\xac\xad\xb2\xb3\xb5\xb9\xba\xbc\xbd\xbe", c)) letters.push_back(c);      // the font has no picture for those
+    medium_ = LoadFontFromMemory(".ttf", Rajdhani_Medium_ttf.data, Rajdhani_Medium_ttf.size, 72, letters.data(), int(letters.size()));
+    bold_ = LoadFontFromMemory(".ttf", Rajdhani_Bold_ttf.data, Rajdhani_Bold_ttf.size, 110, letters.data(), int(letters.size()));
     for (Font* f : {&medium_, &bold_}) {
         GenTextureMipmaps(&f->texture);
         SetTextureFilter(f->texture, TEXTURE_FILTER_TRILINEAR);

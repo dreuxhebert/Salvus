@@ -4,6 +4,7 @@
 #pragma once
 #include <deque>
 #include <map>
+#include "seen.hpp"
 #include "salvus/autopilot.hpp"
 #include "synth.hpp"
 
@@ -19,7 +20,8 @@ public:
     explicit Soundscape(Synth& synth) : synth_(&synth) {}
     void reset();                    // a new flight
     // Once per picture. `warp` is flight seconds per real second, `dt` real seconds.
-    void update(const Sim& sim, const Autopilot& pilot, const Listener& ear, double warp, double dt);
+    void update(const Seen& flight, const Listener& ear, double warp, double dt);
+    void update(const Sim& sim, const Autopilot&, const Listener& ear, double warp, double dt) { update(Seen::of(sim), ear, warp, dt); }
     void waiting(const Listener& ear, double dt);   // behind the main menu: the base at rest
     // A line that somebody starts to say, and how well it can be heard from here: in the cabin everything, outside the radio only
     void say(Synth::Speech s) { synth_->speak(std::move(s)); }
@@ -39,11 +41,11 @@ private:
     struct Heard { double gain = 0, cutoff = 18000, pan = 0; };
 
     Heard throughAir(const Vec3& from, const Listener& ear, double reach) const;
-    void engines(const Sim& sim, const Listener& ear, const Body* own, double dt);
-    void events(const Sim& sim, const Listener& ear, const Body* own);
+    void engines(const Seen& flight, const Listener& ear, const Body* own, double dt);
+    void events(const Seen& flight, const Listener& ear, const Body* own);
     void play(const Pending& p, const Listener& ear);
-    void surroundings(const Sim& sim, const Listener& ear, const Body* own, double dt);
-    void warnings(const Sim& sim, const Listener& ear, const Body* crew);
+    void surroundings(const Seen& flight, const Listener& ear, const Body* own, double dt);
+    void warnings(const Seen& flight, const Listener& ear, const Body* crew);
     void place(const Listener& ear);
 
     Synth* synth_;

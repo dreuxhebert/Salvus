@@ -21,6 +21,7 @@ uniform float uPlasma;       // > 0 when drawing the re-entry glow
 uniform float uLamp;
 uniform sampler2D uDepth;     // solid scene, for the glow pass
 uniform float uFrost;         // ice on the cold tanks, 0..1
+uniform vec4 uTint;           // a colour painted over it, and how thick
 out vec4 outColor;
 
 vec3 blackbody(float t) {    // rough glow colour, zero below about 750 K
@@ -190,6 +191,8 @@ void main() {
         emit += vec3(1.0, 0.70, 0.40) * step(0.66, hash3(ivec3(cell, 21))) * uLamp * uLamp * 0.38;
     }
 
+    albedo = mix(albedo, uTint.rgb, uTint.a);
+    metal *= 1.0 - uTint.a; rough = mix(rough, 0.55, uTint.a);
     // Soot creeping up from the engines, and the marks of whatever hit us
     float dirt = noise3(vLocal * vec3(1.2, 0.25, 1.2));
     albedo *= 1.0 - uSoot * smoothstep(14.0, 0.0, vLocal.y) * (0.35 + 0.6 * dirt);

@@ -48,11 +48,11 @@ Soundscape::Heard Soundscape::throughAir(const Vec3& from, const Listener& ear, 
 
 // ---- Engines ---------------------------------------------------------------------------
 
-void Soundscape::engines(const Sim& sim, const Listener& ear, const Body* own, double dt) {
+void Soundscape::engines(const Seen& flight, const Listener& ear, const Body* own, double dt) {
     mix_.engines = {};
     std::vector<Mix::Engine> heard;
     for (auto& [id, track] : tracks_) track.flying = false;
-    for (const Body& b : sim.bodies()) {
+    for (const Body& b : *flight.bodies) {
         if (!b.active()) continue;
         const Module& m = b.modules[0];
         const double pressure = planet::atmosphere(planet::altitude(b.pos)).pressure;
@@ -135,18 +135,18 @@ void Soundscape::engines(const Sim& sim, const Listener& ear, const Body* own, d
 
 // ---- Things that happen ------------------------------------------------------------------
 
-void Soundscape::events(const Sim& sim, const Listener& ear, const Body* own) {
-    const auto& all = sim.events();
+void Soundscape::events(const Seen& flight, const Listener& ear, const Body* own) {
+    const auto& all = *flight.events;
     if (seen_ > all.size()) seen_ = 0;
     for (; seen_ < all.size(); ++seen_) {
         const Event& e = all[seen_];
         // Of a hit nobody saw, only the knock is heard, and only when it was loud enough
-        if (e.secret && (e.type != EventType::Impact || sim.panel().jolt() < e.time - 0.05)) continue;
+        if (e.secret && (e.type != EventType::Impact || !flight.panel || flight.panel->jolt() < e.time - 0.05)) continue;
         if (now_ - e.time > 0.6 + 1.5 * warp_ / 30) continue;       // a recording that starts mid-flight
         const bool wreck = e.type == EventType::Explosion || e.type == EventType::Breakup || e.type == EventType::Crash;
         Pending p{e, -1, false};
         double nearest = 90;                    // m: whose hull this happened to
-        for (const Body& b : sim.bodies()) {
+        for (const Body& b : *flight.bodies) {
             if (b.status == BodyStatus::Destroyed) continue;
             const double d = length(planet::toGround(b.pos, now_) - e.pos);
             if (d < nearest) { nearest = d; p.body = b.id; }
@@ -218,7 +218,7 @@ void Soundscape::place(const Listener& ear) {
     mix_.bed(Bed::Surf).gain = float(0.085 * low / (1 + shore / 350));
 }
 
-void Soundscape::surroundings(const Sim& sim, const Listener& ear, const Body* own, double dt) {
+void Soundscape::surroundings(const Seen& flight, const Listener& ear, const Body* own, double dt) {
     mix_.beds = {};
     place(ear);
     mix_.echo = float(ear.inCabin || ear.onHull ? 0 : 0.42 * (1 - smoothstep(300, 5000, heightOf(ear.pos))));
@@ -227,7 +227,7 @@ void Soundscape::surroundings(const Sim& sim, const Listener& ear, const Body* o
         Mix::Layer& l = mix_.bed(b);
         if (gain > l.gain) l = {float(std::min(gain, 1.0)), float(tone)};
     };
-    for (const Body& b : sim.bodies()) {
+    for (const Body& b : *flight.bodies) {
         if (b.status == BodyStatus::Destroyed) continue;
         const Vec3 at = planet::toGround(b.pos, now_);
         const bool mine = own && own->id == b.id;
@@ -256,7 +256,7 @@ void Soundscape::surroundings(const Sim& sim, const Listener& ear, const Body* o
         if (b.status == BodyStatus::Clamped) add(Bed::Vent, 0.16 * near * muffled, dark);
         if (b.status == BodyStatus::Floating) add(Bed::Surf, 0.20 * near, ear.inCabin ? 0.5 : 1.3);
     }
-    const Body* crew = sim.crewBody();
+    const Body* crew = flight.crew;
     if (ear.inCabin && crew) {
         const Module& cabin = crew->modules[size_t(crew->find(ModuleKind::Capsule))];
         add(Bed::Fans, 0.16 * clamp(cabin.cabinPressure, 0.05, 1));
@@ -276,13 +276,13 @@ void Soundscape::surroundings(const Sim& sim, const Listener& ear, const Body* o
 
 // ---- Alarms and sirens --------------------------------------------------------------------------
 
-void Soundscape::warnings(const Sim& sim, const Listener& ear, const Body* crew) {
+void Soundscape::warnings(const Seen& flight, const Listener& ear, const Body* crew) {
     // In the cabin
     Alarm want = Alarm::None;
-    const bool alive = crew && sim.outcome().crewHealth > 0;
-    if (alive && crew->active()) {
+    const bool alive = crew && flight.alive;
+    if (alive && flight.panel && crew->active()) {
         // The master alarm of the flight deck. It rings until somebody presses the button.
-        const Panel& p = sim.panel();
+        const Panel& p = *flight.panel;
         if (p.ringing()) {
             want = Alarm::Master;
             for (const Alert& a : p.alarms()) if (a.active && !a.acknowledged) {
@@ -306,8 +306,7 @@ void Soundscape::warnings(const Sim& sim, const Listener& ear, const Body* crew)
 
     // The base sounds its siren when a flight is lost. Rescue crews drive or sail to whatever came
     // down within reach of the listener: the wreck, or the capsule that got away.
-    const Outcome& o = sim.outcome();
-    if (o.ship == ShipFate::Lost || o.crew == CrewFate::Lost) for (const Event& e : sim.events()) {
+    if (flight.lost) for (const Event& e : *flight.events) {
         const double ago = now_ - e.time;
         if (ago < 1.5 || ago > 20 + warp_) continue;
         const bool wreck = e.type == EventType::Crash || e.type == EventType::Explosion;
@@ -341,27 +340,27 @@ void Soundscape::warnings(const Sim& sim, const Listener& ear, const Body* crew)
 
 // ---- Putting it together ----------------------------------------------------------------------------
 
-void Soundscape::update(const Sim& sim, const Autopilot&, const Listener& ear, double warp, double dt) {
-    now_ = sim.time();
+void Soundscape::update(const Seen& flight, const Listener& ear, double warp, double dt) {
+    now_ = flight.time;
     clock_ += dt;
     warp_ = warp;
     hurry_ += (smoothstep(1.2, 5, std::log2(std::max(1.0, warp))) - hurry_) * std::min(1.0, dt * 5);
     mix_.speed = float(clamp(warp, 0.35, 1));
     // A jump of the camera is a cut, not a fast move
     cut_ = last_ < 0 || length(ear.pos - lastEar_) > 300 + 9000 * std::max(0.0, now_ - last_);
-    const Body* crew = sim.crewBody();
+    const Body* crew = flight.crew;
     const Body* own = ear.inCabin ? crew : nullptr;
     if (ear.onHull && !ear.inCabin) {
         double nearest = 120;
-        for (const Body& b : sim.bodies()) {
+        for (const Body& b : *flight.bodies) {
             const double d = length(planet::toGround(b.pos, now_) - ear.pos);
             if (b.status != BodyStatus::Destroyed && d < nearest) { nearest = d; own = &b; }
         }
     }
-    engines(sim, ear, own, dt);
-    surroundings(sim, ear, own, dt);
-    events(sim, ear, own);
-    warnings(sim, ear, crew);
+    engines(flight, ear, own, dt);
+    surroundings(flight, ear, own, dt);
+    events(flight, ear, own);
+    warnings(flight, ear, crew);
     for (Mix::Engine& e : mix_.engines) { e.gain *= float(1 - 0.72 * hurry_); e.cutoff *= float(1 - 0.7 * hurry_); }
     for (size_t b = 0; b < mix_.beds.size(); ++b) if (Bed(b) != Bed::Rush) mix_.beds[b].gain *= float(1 - 0.6 * hurry_);
     lastEar_ = ear.pos;

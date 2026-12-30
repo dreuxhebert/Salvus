@@ -311,6 +311,7 @@ void Renderer::bindScene(Shader& s, const Frame& f, const Lens& lens) {
     set(s, "uFire", f.fireColor);
     set(s, "uFirePos", f.firePos - lens.pos);
     set(s, "uFlood", float(f.flood));
+    set(s, "uFloodAt", f.base);
     set(s, "uShadowOn", f.nearBase ? 2.0f : 1.0f);
     // The matrices were made around the real camera
     const Vec3 shift = lens.pos - f.view.pos;
@@ -354,6 +355,8 @@ void Renderer::drawItems(const Frame& f, const Lens& lens, Shader& s, bool shado
             set(s, "uSoot", float(d.soot));
             set(s, "uHeat", float(d.heat));
             set(s, "uFrost", float(d.frost));
+            const float over[4] = {float(d.tint.x), float(d.tint.y), float(d.tint.z), float(d.tinted)};
+            SetShaderValue(s, GetShaderLocation(s, "uTint"), over, SHADER_UNIFORM_VEC4);
             set(s, "uThrottle", float(d.throttle));
             set(s, "uLamp", float(d.lamp));
             set(s, "uPlasma", plasma ? float(d.plasma) : 0.0f);
@@ -512,6 +515,7 @@ void Renderer::drawPlumes(const Frame& f, const Lens& lens, bool useDepth) {
         set(plume_, "uSize", float(p.size));
         set(plume_, "uReach", float(reach));
         set(plume_, "uGround", float(p.ground));
+        set(plume_, "uColor", p.color);
         set(plume_, "uUseDepth", useDepth ? 1.0f : 0.0f);
         const int n = std::min<int>(9, int(p.jets.size()));
         set(plume_, "uJetCount", n);
@@ -582,8 +586,9 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     shadowMatrix_ = sunView(f.shadowCentre, f.shadowRadius, view, proj);
     shadowPass(f, shadowMap_, view, proj, false);
     if (f.nearBase) {
-        wideMatrix_ = sunView({-60, 0, 60}, 760, view, proj);
-        if (length(wideSun_ - f.sun) > 0.0008) {
+        wideMatrix_ = sunView(f.base + Vec3{-60, 0, 60}, 760, view, proj);
+        if (length(wideSun_ - f.sun) > 0.0008 || length(wideAt_ - f.base) > 1) {
+            wideAt_ = f.base;
             shadowPass(f, shadowWide_, view, proj, true);
             wideSun_ = f.sun;
         }
