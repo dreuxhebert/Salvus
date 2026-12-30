@@ -231,6 +231,7 @@ private:
     // Where it comes down: the base, or land under the path when there is no time to wait for that
     Vec3 site_ = planet::kLandingSite;
     double flipHeight_ = 700;
+    bool waited_ = false;               // close to the ground, until the ship stopped sliding
     bool divert_ = false;
     double homeAt_ = 1e18;             // mission seconds of the next chance to head for the base
     bool hands_ = true;                // may press switches. False while a person flies

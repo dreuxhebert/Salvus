@@ -163,3 +163,23 @@ TEST_CASE("floating fuel has to settle before a main engine lights") {
     CHECK(ship.settled > 0.5);
     CHECK(ship.engines[0].throttle + ship.engines[1].throttle + ship.engines[2].throttle > 0.3);
 }
+
+TEST_CASE("the crew lands a rocket that is not quite the one on paper") {
+    auto land = [](const Scenario& s, uint64_t seed) {
+        Sim sim(s, seed);
+        sim.spare();
+        Autopilot crew;
+        while (!sim.outcome().finished && sim.time() < 20000) { crew.update(sim); sim.step(); }
+        CHECK(sim.outcome().crew == CrewFate::Safe);
+        CHECK((sim.outcome().ship == ShipFate::Recovered || sim.outcome().ship == ShipFate::Damaged));
+    };
+    // Bells as slow as those of the 1960s, and engines that take twice as long to light
+    Scenario slow = *findScenario("orbit-strike");
+    slow.guesses[Guess::GimbalRate] = 5;
+    slow.guesses[Guess::EngineStart] = 4;
+    land(slow, 1);
+    // Everything a little different from what was planned
+    Scenario other = *findScenario("orbit-strike");
+    other.vary = true;
+    for (uint64_t seed = 1; seed <= 3; ++seed) { CAPTURE(seed); land(other, seed); }
+}

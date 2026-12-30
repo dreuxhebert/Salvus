@@ -777,7 +777,13 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     const Module& ship = b.modules[0];
     c.thrust = 0;
     c.maxRate = 0.18;  // the flaps are strong but slow, so turn gently
-    c.dumpPropellant = ship.prop > kLandingPropellant + 4000 && alt < 60000;
+    // Both levels have to agree that there is too much: one stuck gauge must not empty the tanks
+    double spare = ship.prop;
+    if (sim.scenario().strike) {
+        const Panel& p = sim.panel();
+        spare = std::min(spare, std::min(p.reading(Read::ShipOxygen).value, p.reading(Read::ShipMethane).value) / 100 * (ship.tanks[0].capacity + ship.tanks[1].capacity));
+    }
+    c.dumpPropellant = spare > kLandingPropellant + 4000 && alt < 60000;
 
     if (t >= nextPredict_) {
         nextPredict_ = t + (alt > 20000 ? 1.0 : 0.25);
@@ -912,29 +918,35 @@ void Autopilot::land(const Sim& sim, const Body& b, Command& c) {
     // Follow the speed profile of a constant, comfortable braking burn.
     const double brake = clamp(0.62 * avail / b.mass - planet::kG0, 0.8, 16);
     // The last metres more softly: engines need a second to throttle down
-    double lag = 3.3;
-    for (const Engine& e : ship.engines) if (e.group == EngineGroup::Main) { lag = e.throttleTime; break; }
+    double lag = 3.3, slow = 1;
+    for (const Engine& e : ship.engines) if (e.group == EngineGroup::Main) { lag = e.throttleTime; slow = std::max(1.0, std::sqrt(15 * kDeg / e.swing)); break; }
     const double soft = std::min(brake, 3.5 * std::min(1.0, 3.3 / lag)), low = std::min(std::max(0.0, height - 3), 14.0);
-    const double wantDown = std::sqrt(2 * soft * low + 2 * brake * std::max(0.0, height - 17)) * 0.94 + 1.1;
+    double wantDown = std::sqrt(2 * soft * low + 2 * brake * std::max(0.0, height - 17)) * 0.94 + 1.1;
+    // Never set down sliding fast: wait just above the ground until it stands still, wherever that is,
+    // and then come down the rest slowly
+    const double sliding = height < 40 ? smoothstep(1.2, 3, length(slide)) : 0;
+    if (height < 25 && length(slide) > 3.5) waited_ = true;
+    if (waited_) wantDown = std::min(wantDown, lerp(1 + 0.2 * height, std::max(0.0, (height - 8) * 0.4), sliding));
     const double down = -dot(vel, up);
     // Close to the ground, count on what the engines will still do before they answer. Otherwise the
     // ship stops too high, and drops the last metres.
-    const double along = height > 17 ? brake : height > 3 ? soft : 0;   // how hard the profile brakes here
-    double push0 = 0;
-    for (const Engine& e : ship.engines) push0 += e.throttle * e.maxThrust(p);
-    const double off = height > 17 ? 0 : push0 / b.mass - planet::kG0 - along * 0.88;
+    const double along = waited_ ? 0 : height > 17 ? brake : height > 3 ? soft : 0;   // how hard the profile brakes here
+    double pushing = 0;
+    for (const Engine& e : ship.engines) pushing += e.throttle * e.maxThrust(p);
+    const double off = height > 17 ? 0 : pushing / b.mass - planet::kG0 - along * 0.88;
     const double comes = off * std::abs(off) * lag * b.mass / (2 * std::max(avail, 1.0));
     double climb = (down - comes - wantDown) * 1.6;
     if (down > wantDown * 0.85) climb += along * 0.88;
     const double vertical = planet::kG0 + climb;
 
+    // Slow bells: correct a drift more gently, or the ship swings from side to side
     const double tgo = std::max(2.2, 2 * height / std::max(down, 3.0));
     // Drift towards the pad, but never faster than a gentle lean can stop again in time.
     // Too far away: just null the drift.
-    const double reachable = length(miss) > 600 ? 0 : 1;
-    const Vec3 drift = normalize(miss) * (reachable * std::min(length(miss) / (0.55 * tgo), 0.6 * tgo));
+    const double reachable = length(miss) > 600 || waited_ ? 0 : 1;
+    const Vec3 drift = normalize(miss) * (reachable / (slow * slow * slow) * std::min(length(miss) / (0.55 * tgo), 0.6 * tgo));
     Vec3 push = (drift - slide) * (3.6 / tgo);
-    const double limit = std::max(vertical, 3.0) * std::tan((height > 40 ? 16.0 : 5.0) * kDeg);
+    const double limit = std::max(vertical, 3.0) * std::tan(lerp(5.0, 16.0 / slow, clamp((height - 12) / 28, 0, 1)) * kDeg);
     if (length(push) > limit) push = normalize(push) * limit;
 
     const Vec3 a = push + up * std::max(vertical, 3.0);
@@ -946,7 +958,8 @@ void Autopilot::land(const Sim& sim, const Body& b, Command& c) {
     const double facing = dot(b.rot.rotate({0, 1, 0}), c.nose);
     // Keep every engine lit until nearly down: they steer, and a restart takes two seconds.
     const bool falling = facing < 0.85 || (height > 25 && down > wantDown * 0.5);
-    c.thrust = clamp(facing > 0.85 ? length(a) * b.mass : 0, avail * (falling ? 0.42 : 0.08), avail);
+    const bool upright = dot(b.rot.rotate({0, 1, 0}), up) > 0.8;           // leaning the wrong way is no reason not to brake
+    c.thrust = clamp(facing > 0.85 || upright ? length(a) * b.mass : 0, avail * (falling ? 0.42 : 0.08), avail);
     c.legs = true;
     c.dumpPropellant = false;
 }

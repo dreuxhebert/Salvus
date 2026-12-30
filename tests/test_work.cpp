@@ -135,7 +135,7 @@ TEST_CASE("a loaded burn that nobody enables does not happen") {
     sim.turnToBurn(Who::You);
     const double high = sim.panel().reading(Read::OrbitHigh).value, end = sim.nav().time + 60;
     while (sim.time() < end) { player.fly(sim, crew, {}); sim.step(); }
-    CHECK(sim.panel().reading(Read::OrbitHigh).value == doctest::Approx(high).epsilon(0.02));
+    CHECK(sim.panel().reading(Read::OrbitHigh).value == doctest::Approx(high).epsilon(0.04));   // the burn would add far more; the bulge alone moves it a few km
 }
 
 TEST_CASE("work that nobody does is asked for, and there is no go without it") {
