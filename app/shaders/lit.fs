@@ -22,6 +22,7 @@ uniform float uLamp;
 uniform sampler2D uDepth;     // solid scene, for the glow pass
 uniform float uFrost;         // ice on the cold tanks, 0..1
 uniform vec4 uTint;           // a colour painted over it, and how thick
+uniform float uFixed;         // 1 for what belongs to the base: plants, roads. None of that grows inside the hall
 uniform vec4 uHall;           // on, height, between lamps, nothing around but lamps
 uniform vec4 uHallBox;        // x from, x to, z from, z to, measured from uHallAt
 uniform vec3 uHallAt;
@@ -29,7 +30,7 @@ uniform vec3 uDoor;           // z from, z to, height, in the wall at x to
 uniform vec3 uKeyDir;         // where most of the lamp light comes from
 out vec4 outColor;
 
-const vec3 LAMPS = vec3(1.0, 0.95, 0.86);
+const vec3 LAMPS = vec3(1.0, 0.93, 0.82);
 // What a shiny thing at p sees of the hall in direction r
 vec3 hallAround(vec3 r, vec3 p, float rough, vec3 daylight) {
     vec3 lo = vec3(uHallBox.x, 0.0, uHallBox.z), hi = vec3(uHallBox.y, uHall.y, uHallBox.w);
@@ -79,6 +80,10 @@ void main() {
     float dist = length(vPos);
     vec3 dir = vPos / dist, v = -dir;
     gl_FragDepth = logDepth(dot(vPos, uForward));
+    if (uFixed > 0.5 && uHall.x > 0.5) {
+        vec3 q = vPos + uCamPos - uHallAt;
+        if (q.x > uHallBox.x - 12.0 && q.x < uHallBox.y + 22.0 && q.z > uHallBox.z - 12.0 && q.z < uHallBox.w + 12.0) discard;
+    }
     vec3 n = normalize(vNormal);
     if (dot(n, v) < 0.0) n = -n;     // seen from inside (engine bells, canopies)
 
@@ -242,12 +247,13 @@ void main() {
     vec3 sun = sunlightAt(h, up), amb = skyAmbient(h, up);
     vec3 inHall = vPos + uCamPos - uHallAt;
     if (uHall.x > 0.5 && (uHall.w > 0.5 || (inHall.x > uHallBox.x - 0.6 && inHall.x < uHallBox.y + 0.4 && inHall.z > uHallBox.z - 0.6 && inHall.z < uHallBox.w + 0.6 && inHall.y < uHall.y + 0.6))) {
+        if (mat == 10) rough = 0.85;
         vec3 f0 = mix(vec3(0.04), albedo, metal), H = normalize(v + uKeyDir), outside = amb * 2.6 + sun * 0.35;
         float a = max(rough * rough, 0.01), nh = max(dot(n, H), 0.0), nv = max(dot(n, v), 0.02), key = max(dot(n, uKeyDir), 0.0);
         if (key > 0.0) key *= shadowSharp(vPos + n * (0.03 + 0.0007 * dist), 0.0004);
         float D = nh * nh * (a * a - 1.0) + 1.0;
         vec3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, H), 0.0), 5.0);
-        vec3 light = LAMPS * (0.95 * key + mix(0.20, 0.52, 0.5 + 0.5 * n.y));       // the lamps, and what floor and walls send back
+        vec3 light = LAMPS * (1.15 * key + mix(0.26, 0.62, 0.5 + 0.5 * n.y));       // the lamps, and what floor and walls send back
         if (uHall.w < 0.5) {                                                        // daylight through the door
             vec3 to = vec3(uHallBox.y, uDoor.z * 0.45, 0.5 * (uDoor.x + uDoor.y)) - inHall;
             float area = uDoor.z * (uDoor.y - uDoor.x), far = dot(to, to);
@@ -258,8 +264,8 @@ void main() {
         vec3 c = (1.0 - metal) * albedo * light + min(a * a / (PI * D * D) * 0.25, 12.0) * F * LAMPS * key;
         vec3 r = reflect(-v, n), Fr = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
         r += vec3(1e-4);
-        c += hallAround(r, inHall, rough, outside * 1.4) * Fr * mix(1.0, 0.6, rough);
-        if (coat > 0.0) c += hallAround(r, inHall, 0.08, outside * 1.4) * (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * 0.6 * coat;
+        c += hallAround(r, inHall, max(rough, 0.28), outside * 1.4) * Fr * mix(1.0, 0.6, rough);
+        if (coat > 0.0) c += hallAround(r, inHall, 0.30, outside * 1.4) * (0.04 + 0.96 * pow(1.0 - nv, 5.0)) * 0.6 * coat;
         c += (albedo * 0.8 + f0 * 0.4) * fireLight(vPos, n, 0.25, 2.0) + emit;
         outColor = vec4(max(c, vec3(0.0)), 1.0);
         return;

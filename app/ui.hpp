@@ -54,6 +54,7 @@ public:
     void line(float x0, float y0, float x1, float y1, Color c, float thick = 1.5f);
     void disc(float x, float y, float r, Color c);
     void text(const std::string& s, float x, float y, float size, Color c, bool bold = false, float align = 0);
+    void picture(const Texture2D& t, const Box& b);      // one that was rendered, so it stands on its head
     float paragraph(const std::string& s, float x, float y, float size, float wide, Color c, bool bold = false);
     float wide(const std::string& s, float size, bool bold = false) const;
     std::string cut(const std::string& s, float size, float wide, bool bold = false) const;      // with ... if it does not fit

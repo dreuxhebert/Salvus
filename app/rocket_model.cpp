@@ -262,7 +262,7 @@ void RocketModel::build(Piece& q, const Rocket& r) {
     q.made = true;
 }
 
-void RocketModel::make(const Rocket& r, const Report& report) {
+void RocketModel::make(const Rocket& r, const Report& report, bool pad) {
     report_ = report;
     const size_t n = r.parts.size();
     while (pieces_.size() > n) { for (Mesh* m : {&pieces_.back().hull, &pieces_.back().open, &pieces_.back().extras, &pieces_.back().guts}) if (m->vertexCount) UnloadMesh(*m); pieces_.pop_back(); }
@@ -291,6 +291,7 @@ void RocketModel::make(const Rocket& r, const Report& report) {
 
     // The pad: a table as wide as the rocket, and a tower with an arm to every tank and the crew
     mount_ = mountHeight(report);
+    if (!pad) return;
     const double R = n ? r.parts.back().d / 2 : 2, height = std::max(8.0, report.height);
     double widest = R;
     for (const Part& p : r.parts) widest = std::max(widest, p.d / 2);
@@ -410,7 +411,10 @@ void RocketModel::add(Frame& f, const Pose& pose, double origin, int first, int 
     for (const TestFlight::Motor& m : motors) {
         if (m.part < first || m.part > last || size_t(m.part) >= report_.parts.size()) continue;
         const rocket::Engine& e = report_.parts[size_t(m.part)].e;
-        const Bell& b = bell(e);
+        const int many = std::max(1, e.chambers);              // nozzles that share one set of pumps
+        rocket::Engine one = e;
+        if (many > 1) one.d = e.d * (many == 2 ? 0.47 : 0.41);
+        const Bell& b = bell(one);
         const Quat swing = axisAngle({1, 0, 0}, m.leanZ) * axisAngle({0, 0, 1}, -m.leanX);
         const Vec3 pivot = m.pos + Vec3{0, e.len, 0};
         DrawItem d;
@@ -422,7 +426,11 @@ void RocketModel::add(Frame& f, const Pose& pose, double origin, int first, int 
         d.scale = Vec3{b.scale, b.scale, b.scale};
         d.soot = m.dead ? 1 : 0;
         d.heat = 288; d.frost = 0; d.throttle = m.throttle;
-        f.items.push_back(d);
+        const Vec3 middle = d.pos;
+        for (int k = 0; k < many; ++k) {
+            if (many > 1) d.pos = middle + d.rot.rotate(ring((k + 0.5) * 2 * kPi / many, (e.d - one.d) / 2, 0));
+            f.items.push_back(d);
+        }
     }
 }
 

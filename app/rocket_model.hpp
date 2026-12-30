@@ -16,7 +16,7 @@ class RocketModel {
 public:
     enum class Look { Painted, Bare, Inside, Strength };
 
-    void make(const rocket::Rocket& r, const rocket::Report& report);     // only builds what has changed
+    void make(const rocket::Rocket& r, const rocket::Report& report, bool pad = true);     // only builds what has changed
     void dress(Look look) { look_ = look; }
     Look look() const { return look_; }
     using Touch = std::function<void(int part, DrawItem& item)>;           // to change a piece just before it is drawn

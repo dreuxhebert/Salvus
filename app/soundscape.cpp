@@ -369,6 +369,10 @@ void Soundscape::update(const Seen& flight, const Listener& ear, double warp, do
     synth_->set(mix_);
 }
 
+void Soundscape::lock(int step) {
+    static constexpr float kScale[] = {1.0f, 1.125f, 1.25f, 1.5f, 1.6667f, 2.0f, 1.6667f, 1.5f, 1.25f, 1.125f};      // up five notes and back down, never a wrong one
+    synth_->strike({Hit::Lock, 0.42f, kScale[step % 10], 9000, float(rng_.range(-0.1, 0.1))});
+}
 void Soundscape::waiting(const Listener& ear, double dt) {
     clock_ += dt;
     mix_.beds = {};

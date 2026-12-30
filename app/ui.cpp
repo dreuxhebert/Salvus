@@ -141,6 +141,7 @@ std::string Ui::cut(const std::string& s, float size, float most, bool bold) con
     while (!t.empty() && wide(t + "...", size, bold) > most) dropLast(t);
     return t + "...";
 }
+void Ui::picture(const Texture2D& t, const Box& b) { DrawTexturePro(t, {0, 0, float(t.width), -float(t.height)}, {b.x * u_, b.y * u_, b.w * u_, b.h * u_}, {0, 0}, 0, WHITE); }
 float Ui::paragraph(const std::string& s, float x, float y, float size, float most, Color c, bool bold) {
     std::string row;
     const float top = y;
@@ -161,7 +162,7 @@ bool Ui::button(const Box& b, const std::string& label, Style style, bool on, fl
     if (style == Style::Main) { back = kActive; ink = kInk; }
     if (style == Style::Bad) { back = {110, 34, 30, 255}; }
     if (style == Style::Quiet) { back = {0, 0, 0, 0}; ink = kDim; }
-    if (over) { back = style == Style::Main ? WHITE : kHover; if (style != Style::Main) ink = kText; }
+    if (over) { back = style == Style::Main ? WHITE : style == Style::Bad ? Color{176, 48, 40, 255} : kHover; if (style != Style::Main) ink = kText; }
     if (!on) { back.a = (unsigned char)(back.a / 3); ink = kFaint; }
     if (back.a) rect(b, back, 6);
     text(label, b.x + b.w / 2, b.y + b.h / 2 - size * 0.54f, size, ink, style == Style::Main, 0.5f);

@@ -361,8 +361,10 @@ void Renderer::drawItems(const Frame& f, const Lens& lens, Shader& s, bool shado
     for (const DrawItem& d : f.items) {
         if (shadow && !d.castsShadow) continue;
         if (fixedOnly && !d.fixed) continue;
+        if (shadow && !fixedOnly && f.hall.on && d.fixed) continue;
         if (plasma && d.plasma <= 0.01) continue;
         if (!shadow) {
+            set(s, "uFixed", d.fixed ? 1.0f : 0.0f);
             set(s, "uSoot", float(d.soot));
             set(s, "uHeat", float(d.heat));
             set(s, "uFrost", float(d.frost));

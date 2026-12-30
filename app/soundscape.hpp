@@ -22,6 +22,7 @@ public:
     // Once per picture. `warp` is flight seconds per real second, `dt` real seconds.
     void update(const Seen& flight, const Listener& ear, double warp, double dt);
     void update(const Sim& sim, const Autopilot&, const Listener& ear, double warp, double dt) { update(Seen::of(sim), ear, warp, dt); }
+    void lock(int step);                            // a part of the builder's rocket snaps on. Steps climb a friendly scale
     void waiting(const Listener& ear, double dt);   // behind the main menu: the base at rest
     // A line that somebody starts to say, and how well it can be heard from here: in the cabin everything, outside the radio only
     void say(Synth::Speech s) { synth_->speak(std::move(s)); }

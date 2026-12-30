@@ -7,7 +7,7 @@ namespace salvus {
 namespace {
 const Paint kSheet{{186, 190, 195, 255}, 0.1f, 0.55f, kCladding}, kSheetLow{{74, 84, 96, 255}, 0.1f, 0.55f, kCladding}, kRoofing{{120, 124, 130, 255}, 0.1f, 0.7f, kCladding};
 const Paint kBeam{{92, 100, 110, 255}, 0.25f, 0.55f, kSteelwork}, kYellowSteel{{222, 166, 30, 255}, 0.05f, 0.5f, kSteelwork}, kOrange{{204, 92, 28, 255}, 0.05f, 0.5f, kSteelwork};
-const Paint kConcreteFloor{{150, 150, 148, 255}, 0, 0.42f, kConcrete}, kApron{{150, 146, 138, 255}, 0, 0.9f, kConcrete}, kLineYellow{{216, 170, 34, 255}, 0, 0.55f, kPlain}, kLineWhite{{214, 216, 218, 255}, 0, 0.55f, kPlain};
+const Paint kConcreteFloor{{104, 107, 110, 255}, 0, 0.30f, kConcrete}, kApron{{126, 123, 117, 255}, 0, 0.9f, kConcrete}, kLineYellow{{216, 170, 34, 255}, 0, 0.55f, kPlain}, kLineWhite{{214, 216, 218, 255}, 0, 0.55f, kPlain};
 const Paint kDark{{42, 45, 50, 255}, 0.4f, 0.5f, kPlain}, kSteel{{176, 180, 186, 255}, 0.9f, 0.35f, kPlain}, kGrate{{104, 108, 114, 255}, 0.6f, 0.6f, kPlain}, kRubber{{20, 20, 22, 255}, 0, 0.9f, kPlain};
 const Paint kLampGlass{{255, 244, 226, 255}, 0, 0.4f, kLamp}, kRedPaint{{176, 36, 30, 255}, 0.05f, 0.45f, kPlain}, kBluePaint{{42, 82, 134, 255}, 0.05f, 0.45f, kPlain}, kCrate{{208, 210, 212, 255}, 0.05f, 0.5f, kPlain}, kWood{{150, 112, 72, 255}, 0, 0.85f, kPlain};
 
@@ -160,7 +160,7 @@ void Hall::walls() {
     for (double sx : {-1.1, 1.1}) for (double sz : {-0.4, 0.4}) b.box(bench + axisAngle({0, 1, 0}, -0.9).rotate({sx, 0.45, sz}), {0.05, 0.45, 0.05}, kDark, 0.9);
     b.box(bench + Vec3{0.2, 1.05, 0.1}, {0.25, 0.1, 0.16}, kSteel, 0.5);
     // Lamps on wheels that light the rocket from below
-    for (double a : {2.1, 0.2}) {
+    for (double a : {3.35, 0.2}) {
         const Vec3 at = ring(a, r + 5.5, y), in = -ring(a, 1, 0), side{-in.z, 0, in.x};
         for (int k = 0; k < 3; ++k) b.tube(at + Vec3{0, 0.7, 0}, at + ring(a + k * 2.1, 0.7, 0), 0.03, kDark, 6);
         b.tube(at + Vec3{0, 0.6, 0}, at + Vec3{0, 3.0, 0}, 0.035, kDark, 6);
@@ -197,8 +197,8 @@ void Hall::walls() {
     auto put = [&](Job j, Vec3 at, Vec3 to, int look, double offset) { at.y = y; crew_.push_back({j, at, facing(at, to), look, {}, 1.35, offset}); };
     crew_.clear();
     const Vec3 mid{};
-    put(Job::Tablet, ring(1.9, r + 1.9, 0), mid, 0, 0);
-    put(Job::Point, ring(2.02, r + 2.2, 0), mid, 3, 1);
+    put(Job::Tablet, ring(2.86, r + 1.7, 0), mid, 0, 0);
+    put(Job::Point, ring(3.02, r + 2.1, 0), mid, 3, 1);
     put(Job::Lean, ring(1.18, q - 0.75, 0), ring(1.15, q, 0), 1, 0.5);
     put(Job::Talk, ring(0.72, r + 2.4, 0), ring(0.6, r + 3, 0), 2, 2);
     put(Job::Talk, ring(0.55, r + 2.9, 0), ring(0.72, r + 2.4, 0), 1, 0);
