@@ -291,8 +291,12 @@ void RocketModel::make(const Rocket& r, const Report& report, bool pad) {
 
     // The pad: a table as wide as the rocket, and a tower with an arm to every tank and the crew
     mount_ = mountHeight(report);
+    const double body = n ? r.parts.back().d / 2 : 2;
+    stand_ = body;
+    for (const TestFlight::Motor& m : motors_) if (m.part == int(n) - 1) stand_ = std::max(stand_, std::hypot(m.pos.x, m.pos.z) + report.parts[size_t(m.part)].e.d / 2 + 0.1);
+    if (stand_ < body + 0.25) stand_ = body;
     if (!pad) return;
-    const double R = n ? r.parts.back().d / 2 : 2, height = std::max(8.0, report.height);
+    const double R = stand_, height = std::max(8.0, report.height);
     double widest = R;
     for (const Part& p : r.parts) widest = std::max(widest, p.d / 2);
     std::vector<double> at;
@@ -315,6 +319,7 @@ void RocketModel::make(const Rocket& r, const Report& report, bool pad) {
         b.tube(ring(a, rim + 1.2 + 0.2 * R, 0), ring(a, rim - 0.2, top - deep), 0.10 + 0.05 * R, kGantry, 8);
         b.box(ring(a, R + 0.25 + 0.06 * R, top + 0.16 + 0.05 * R), {0.14 + 0.05 * R, 0.18 + 0.06 * R, 0.10 + 0.04 * R}, kDark, -a);       // clamps
     }
+    if (R > body) for (int i = 0; i < 4; ++i) { const double a = (i + 0.5) * kPi / 2; b.box(ring(a, (R + body) / 2 + 0.3, top - 0.18), {(R - body) / 2 + 0.4, 0.18, 0.16 + 0.03 * R}, kGantry, -a); }     // beams in to the hull
     const double wedge = std::max(0.8, (top - deep) * 0.45);                                    // splits the flame east and west
     for (double s : {1.0, -1.0}) {
         b.quad({0, wedge, -R}, {0, wedge, R}, {s * R * 1.5, 0.05, R}, {s * R * 1.5, 0.05, -R}, kDark);

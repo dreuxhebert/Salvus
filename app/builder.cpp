@@ -222,7 +222,7 @@ void Builder::build(Scene& scene, const HomeScene& people, double dt, Frame& f) 
     for (const Part& p : design_.parts) most = std::max(most, p.d + (p.fins.n > 0 ? 2 * p.fins.span : 0));
     for (const Built& o : report_.parts) most = std::max(most, o.wide * 2);
     const double high = std::max(report_.height, n ? 6.0 : 3.0) + mountNow_;
-    hall_.fit(high + (held_.on && held_.slot >= 0 ? held_.height : 0), most / 2, n ? design_.parts.back().d / 2 : 1.6, mountNow_);
+    hall_.fit(high + (held_.on && held_.slot >= 0 ? held_.height : 0), most / 2, n ? model_.stand() : 1.6, n ? design_.parts.back().d / 2 : 1.6, mountNow_);
     hall_.pass(dt);
     settleDown(dt);
 

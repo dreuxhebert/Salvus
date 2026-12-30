@@ -46,7 +46,7 @@ void wall(MeshBuilder& b, const Side& s) {
 }
 }  // namespace
 
-void Hall::fit(double top, double widest, double foot, double mount) {
+void Hall::fit(double top, double widest, double foot, double body, double mount) {
     // The building comes in sizes, each a quarter larger, so it does not change with every part
     double need = 20;
     while (need < top) need *= 1.28;
@@ -65,7 +65,7 @@ void Hall::fit(double top, double widest, double foot, double mount) {
     double steps = 3;
     while (steps * 5.2 + 1 < std::max(top, 14.0)) ++steps;
     if (reach_ != wide_ || tall_ != steps) { reach_ = wide_; tall_ = steps; tower(); }
-    if (std::abs(foot - foot_) > 0.02 || std::abs(mount - mount_) > 0.04) { foot_ = foot; mount_ = mount; stand(); }
+    if (std::abs(foot - foot_) > 0.02 || std::abs(body - body_) > 0.02 || std::abs(mount - mount_) > 0.04) { foot_ = foot; body_ = body; mount_ = mount; stand(); }
 }
 
 void Hall::walls() {
@@ -227,6 +227,7 @@ void Hall::stand() {                    // a round table on legs that lets the e
         b.box(ring(a, foot, 0.05), {0.3 + 0.05 * R, 0.05, 0.3 + 0.05 * R}, kDark, -a);
         b.box(ring(a, R + 0.16, top + 0.12), {0.12, 0.13, 0.1 + 0.03 * R}, kDark, -a);
     }
+    if (R > body_) for (int i = 0; i < 4; ++i) { const double a = (i + 0.5) * kPi / 2; b.box(ring(a, (R + body_) / 2 + 0.2, top - 0.16), {(R - body_) / 2 + 0.3, 0.16, 0.14 + 0.02 * R}, kOrange, -a); }
     b.place();
     stand_ = b.upload();
 }

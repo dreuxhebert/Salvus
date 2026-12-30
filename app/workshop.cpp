@@ -614,7 +614,7 @@ bool Builder::card(const Ui::Box& b, const std::string& id, const std::string& n
     if (lit) ui_.frame(b, kBlue, 8, 2.5f);
     const float ph = (b.w - 12) / 1.5f;
     picture(id, {b.x + 6, b.y + 6, b.w - 12, ph});
-    if (!tag.empty()) { const float tw = ui_.wide(tag, 16, true) + 16; ui_.rect({b.x + 12, b.y + 12, tw, 24}, {12, 14, 17, 225}, 5); ui_.text(tag, b.x + 20, b.y + 15, 16, tone, true); }
+    if (!tag.empty()) { const float tw = ui_.wide(tag, 16, true) + 16; ui_.rect({b.x + 6, b.y + ph - 18, tw, 24}, {12, 14, 17, 225}, 4); ui_.text(tag, b.x + 14, b.y + ph - 15, 16, tone, true); }
     float y = b.y + ph + 12;
     ui_.text(ui_.cut(name, 20, b.w - 22, true), b.x + 12, y, 20, kText, true);
     y += 24;
