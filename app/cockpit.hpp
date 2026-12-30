@@ -57,7 +57,7 @@ private:
         bool lit = true;
         std::vector<Hit> hits;
     };
-    struct Running { AlarmId id{}; int step = 0; std::vector<std::pair<std::string, std::string>> done; bool started = false; };
+    struct Running { AlarmId id{}; int step = 0; std::vector<std::pair<std::string, std::string>> done; double since = 0; };
     struct Drawing;                                       // helpers for one half of a display
     friend struct Drawing;
 

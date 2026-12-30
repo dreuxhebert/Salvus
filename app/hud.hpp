@@ -28,6 +28,7 @@ public:
     // The rocket as a small diagram, `h` tall. Also used on the displays in the cabin.
     void vehicle(const Body& b, float x, float y, float h);
     Flier flier = Flier::Crew;
+    bool seat = false;        // looking at the displays: buttons stay off them
     bool inside = false;      // in the cabin the crew says what is going on, so leave the panels out
 
 private:

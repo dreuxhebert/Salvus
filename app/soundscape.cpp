@@ -339,7 +339,7 @@ void Soundscape::warnings(const Sim& sim, const Listener& ear, const Body* crew)
 
 // ---- Putting it together ----------------------------------------------------------------------------
 
-void Soundscape::update(const Sim& sim, const Autopilot& pilot, const Listener& ear, double warp, double dt) {
+void Soundscape::update(const Sim& sim, const Autopilot&, const Listener& ear, double warp, double dt) {
     now_ = sim.time();
     clock_ += dt;
     warp_ = warp;

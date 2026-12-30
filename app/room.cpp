@@ -661,7 +661,7 @@ void Room::console(MeshBuilder& b, MeshBuilder& text) {
         } else {
             const bool brow = m.at.y > 0.5;
             bevel(b, m, {0, 0, 0.001}, {0.0165, 0.0165, 0.0035}, 0.002, kBlackPart);
-            sign(text, k.label, on(m, 0, brow ? -0.0215 : -0.0265, brow ? 0.0068 : 0.0012), brow ? 0.0098 : 0.0112, {236, 240, 244, 255});
+            sign(text, k.label, on(m, 0, brow ? -0.0215 : -0.0302, brow ? 0.0068 : 0.0012), brow ? 0.0098 : 0.0112, {236, 240, 244, 255});
         }
         if (k.guarded) for (double s : {-1.0, 1.0}) bevel(b, m, {s * 0.0178, 0.0205, 0.004}, {0.0016, 0.0035, 0.006}, 0.0008, kSatin);     // hinge of the cover
     }
@@ -681,7 +681,7 @@ void Room::build(Interior& in) const {
             in.items.push_back({&handle_, m.out(0, 0, 0.055 * s.thrown), m.rot * axisAngle({0, 0, 1}, -0.5 * s.thrown), 0.03f + s.glow, true});
             continue;
         }
-        if (k.kind == KnobInfo::Toggle) in.items.push_back({&lever_, m.out(0, 0, 0.005), m.rot * axisAngle({1, 0, 0}, lerp(0.42, -0.42, s.thrown)), s.glow, false});
+        if (k.kind == KnobInfo::Toggle) in.items.push_back({&lever_, m.out(0, 0, 0.005), m.rot * axisAngle({1, 0, 0}, lerp(0.50, -0.50, s.thrown)), s.glow, false});
         else in.items.push_back({k.does == KnobInfo::Acknowledges ? &red_ : &button_, m.out(0, 0, 0.004 - 0.0045 * s.thrown), m.rot, s.glow, false});
         if (k.guarded) in.items.push_back({&cover_, m.out(0, 0.0215, 0), m.rot * axisAngle({1, 0, 0}, -1.85 * s.cover), 0.02f, false});
     }

@@ -421,6 +421,7 @@ public:
                 pilot_.update(sim_);
             }
             sim_.step();
+            if (sim_.time() - logged_ >= 2 || sim_.time() < logged_) { logged_ = sim_.time(); cabin_.cockpit.update(sim_, 0, !byHand()); }     // the graphs also need the minutes that nobody watched
             scene_.afterStep(sim_, Sim::kStep);
             owed_ -= Sim::kStep;
             if (fast_ && !quiet()) { fast_ = false; owed_ = std::min(owed_, Sim::kStep); }   // something to see: back to normal at once
@@ -663,6 +664,7 @@ public:
         if (voyage_.on()) { if (opt_.hud && !menu_.isOpen()) voyage_.draw(hud_, flier_ == Flier::You, paused_); }
         else if (opt_.hud && !atHome_ && !menu_.isOpen()) {
             hud_.inside = inCabin();
+            hud_.seat = inSeat();
             hud_.flier = flier_;
             if (!inSeat()) hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());        // in the seat the displays say it all
             if (!inSeat() && byHand() && !help_) hud_.drawFlying(sim_, player_);
@@ -758,7 +760,7 @@ private:
     Scene scene_;
     Renderer renderer_, small_;    // the second one only for the displays' live pictures
     RenderTexture2D feed_{};
-    double filmed_ = -1;
+    double filmed_ = -1, logged_ = 0;
     Vector2 mouse_{};
     double dragged_ = 0;           // how far the mouse has gone since it was pressed, pixels
     Director director_;

@@ -401,7 +401,7 @@ void Cabin::lean(const Cockpit::Spot& s) {
         const Mount& m = kKnobs[size_t(s.index)].mount;
         closer_ = 5 + s.index;
         leanTo_ = m.at;
-        leanAt_ = m.out(0, 0.05, 0.34);
+        leanAt_ = m.out(0, -0.045, 0.36);
     } else {
         const Mount& m = kDisplayAt[size_t(s.index)];
         closer_ = s.index;

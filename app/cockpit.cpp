@@ -122,7 +122,9 @@ struct Cockpit::Drawing {
             fill(r, kKey);
             fill({r.x, r.y, r.width * share, r.height}, {24, 74, 96, 255});
             frame(r, kCyan);
-            text(print("%.0f s left", std::max(0.0, s.ends - sim.time())), r.x + r.width / 2, r.y + r.height / 2 - 20, 36, kInk, 0.5f);
+            const float size = std::min(26.0f, r.height * 0.36f);
+            text(info(k).label, r.x + r.width / 2, r.y + r.height * 0.08f, std::min(size, size * (r.width - 16) / wideOf(info(k).label, size)), kDim, 0.5f, false);
+            text(print("%.0f s left", std::max(0.0, s.ends - sim.time())), r.x + r.width / 2, r.y + r.height * 0.44f, size * 1.3f, kInk, 0.5f);
         } else button(r, info(k).label, [k](Sim& sm) { sm.run(k, Who::You); }, kInk, kKey, std::min(36.0f, r.height * 0.6f), info(k).about);
     }
     void result(float px, float py, float wide, Check k) const {
@@ -164,9 +166,10 @@ struct Cockpit::Drawing {
                 fill(box, chosen ? Color{26, 42, 56, 255} : kNight);
                 frame(box, hovered(box) ? kInk : chosen ? kCyan : kLine, 3);
                 text(show(r, v), box.x + box.width / 2, py + 1, 42, v.health != Health::Good || differ ? kWarm : chosen ? colorOf(r) : kDim, 0.5f);
+                if (p.suspect(r) == k) { line(box.x + 8, py + 24, box.x + box.width - 8, py + 24, kBad, 4); text("WRONG", box.x + box.width / 2, box.y - 20, 22, kBad, 0.5f); }
                 touch(box, [r, k, chosen, from](Sim& sm) { sm.choose(r, chosen && from >= 0 ? -1 : k); }, std::string("Believe sensor ") + (k ? "2" : "1"));
             }
-            text(i.unit, right - 316, py + 10, 28, kDim, 1, false);
+            if (wide > 440) text(i.unit, right - 316, py + 10, 28, kDim, 1, false);
             line(px, py + 56, right, py + 56, Fade(kLine, 0.5f), 2);
             return;
         }
@@ -213,7 +216,7 @@ void Cockpit::flight(Drawing& d) {
     const Body* home = d.sim.crewBody();
     if (!home) return;
     const Panel& p = d.p;
-    const bool brain = p.computer(0) == State::On || p.computer(1) == State::On || p.computer(2) == State::On || d.sim.scenario().id != "orbit-strike";
+    const bool brain = p.computer(0) == State::On || p.computer(1) == State::On || p.computer(2) == State::On;
     const Vector2 c{512, 330};
     const float r = 218;
     const Vector2 mid{d.x + c.x, d.y + c.y};
@@ -467,14 +470,14 @@ void Cockpit::power(Drawing& d) {
     d.line(464, bus, 560, bus, p.isOn(Switch::BusTie) ? kGood : kLine, 5);
     d.flip({412, 440, 200, 88}, Switch::BusTie, "JOIN A + B");
     if (!p.isOn(Switch::BusTie)) d.fill({494, bus - 14, 34, 28}, kBack);
-    d.text("CAPSULE", 24, 440, 34, kCyan);
-    d.flip({24, 484, 210, 88}, Switch::CapsuleBattery, "BATTERY");
-    d.value(Read::Battery, 250, 500, 54);
-    d.flip({24, 584, 340, 50}, Switch::PowerSaver);
-    d.flip({640, 484, 210, 88}, Switch::Computer3);
-    d.text(name(p.computer(2)), 870, 506, 36, stateColor(p.computer(2)));
-    d.trend(Read::AmpsA, {380, 540, 310, 94}, "CELL A, AMPS", 40);
-    d.trend(Read::AmpsB, {702, 582, 310, 52}, "CELL B, AMPS", 40);
+    d.text("CAPSULE", 24, 438, 34, kCyan);
+    d.flip({24, 480, 210, 80}, Switch::CapsuleBattery, "BATTERY");
+    d.value(Read::Battery, 250, 494, 54);
+    d.flip({24, 570, 370, 64}, Switch::PowerSaver);
+    d.flip({650, 440, 210, 88}, Switch::Computer3);
+    d.text(name(p.computer(2)), 876, 464, 36, stateColor(p.computer(2)));
+    d.trend(Read::AmpsA, {412, 540, 292, 94}, "CELL A, AMPS", 40);
+    d.trend(Read::AmpsB, {720, 540, 292, 94}, "CELL B, AMPS", 40);
 }
 
 void Cockpit::cooling(Drawing& d) {
@@ -533,13 +536,14 @@ void Cockpit::thrusters(Drawing& d) {
         // Seen from behind: two groups forward, two aft
         const Vector2 at[] = {{150, 176}, {410, 176}, {150, 436}, {410, 436}};
         const char* const words[] = {"FRONT LEFT", "FRONT RIGHT", "AFT LEFT", "AFT RIGHT"};
-        d.frame({224, 100, 112, 420}, kLine, 4);
-        d.text("NOSE", 280, 106, 28, kDim, 0.5f, false);
+        d.frame({224, 76, 112, 452}, kLine, 4);
+        d.text("NOSE", 280, 84, 28, kDim, 0.5f, false);
         d.text("TAIL", 280, 484, 28, kDim, 0.5f, false);
         for (int i = 0; i < 4; ++i) {
             const Vector2 c = at[i];
             d.flip({c.x - 116, c.y - 52, 232, 92}, Switch(int(Switch::PodA) + i), std::string("GROUP ") + char('A' + i));
             d.text(words[i], c.x, c.y - 84, 26, kDim, 0.5f, false);
+            if (const double busy = d.sim.working(i); busy > 0.05) d.text(print("%.0f%%", busy * 100), c.x + 78, c.y + 52, 32, busy > 0.6 ? kWarm : kDim);
             for (int k = 0; k < 3; ++k) {
                 const bool on = d.p.jet(i * 3 + k);
                 const Vector2 j{d.x + c.x - 60 + float(k) * 60, d.y + c.y + 70};
@@ -549,7 +553,7 @@ void Cockpit::thrusters(Drawing& d) {
         }
         d.row(Read::ThrusterFuel, 560, 24, 500, "Fuel");
     }
-    d.text("TURNING", 580, 70, 34, kCyan);
+    d.text("TURNING, deg/s", 580, 70, 34, kCyan);
     d.row(Read::SpinX, 112, 580, 420, "Pitch");
     d.row(Read::SpinY, 176, 580, 420, "Roll");
     d.row(Read::SpinZ, 240, 580, 420, "Yaw");
@@ -636,9 +640,8 @@ void Cockpit::book(Drawing& d) {
         const Rectangle r{tab, 64, 244, 46};
         d.fill(r, here ? levelColor(a.level) : kKey);
         d.frame(r, d.hovered(r) ? kInk : kLine);
-        std::string s = a.text;
-        while (s.size() > 3 && d.wideOf(s, 28) > 228) s.pop_back();
-        d.text(s, tab + 122, 70, 28, here ? kNight : levelColor(a.level), 0.5f);
+        const float size = std::min(28.0f, 28.0f * 228 / std::max(1.0f, d.wideOf(a.text, 28)));
+        d.text(a.text, tab + 122, 87 - size * 0.6f, size, here ? kNight : levelColor(a.level), 0.5f);
         d.touch(r, [this, id = a.id](Sim&) { read(id); }, a.text);
         tab += 252; ++shown;
     }
@@ -669,6 +672,11 @@ void Cockpit::book(Drawing& d) {
     auto next = [this](const char* word, int to) { return [this, word, to](Sim& sm) { go(sm, to, word); }; };
     switch (s.kind) {
         case Step::Question:
+            if (const double left_ = b.since + s.wait - d.sim.time(); left_ > 0) {        // some things only show after a while
+                d.fill({36, 446, 950, 50}, kKey);
+                d.fill({36, 446, 950 * float(clamp(1 - left_ / s.wait, 0, 1)), 50}, {24, 74, 96, 255});
+                d.text(print("Watch the numbers for %.0f s first", std::ceil(left_)), 511, 451, 36, kInk, 0.5f);
+            }
             d.button(left, "YES", next("YES", s.yes), kNight, kGood, 50);
             d.button(right, "NO", next("NO", s.no), kNight, kWarm, 50);
             break;
@@ -745,7 +753,7 @@ Cockpit::Running* Cockpit::running(AlarmId id) {
 }
 
 void Cockpit::read(AlarmId id) {
-    if (!running(id)) books_.push_back({id, 0, {}, false});
+    if (!running(id)) books_.push_back({id, 0, {}, 0});
     book_ = int(running(id) - books_.data());
 }
 
@@ -755,10 +763,9 @@ void Cockpit::go(const Sim& sim, int next, const std::string& answer) {
     const Checklist& list = checklist(r.id);
     r.done.push_back({list.steps[size_t(r.step)].text, answer});
     r.step = next >= 0 && next < int(list.steps.size()) ? next : int(list.steps.size()) - 1;
-    r.started = true;
+    r.since = sim.time();
     // A guided checklist opens the page that its next question is about, next to itself
     const Step& s = list.steps[size_t(r.step)];
-    (void)sim;
     for (int i = 0; i < kDisplays; ++i) for (int h = 0; h < 2; ++h)
         if (screens_[size_t(i)].sheet[h] == Sheet::Checklist && s.page != Page::Alarms) { screens_[size_t(i)].sheet[1 - h] = Sheet(int(s.page)); return; }
 }
@@ -1017,7 +1024,7 @@ void Cockpit::draw(Hud& hud, const Sim& sim, const Autopilot& pilot, const Playe
             for (int k = 0; k < 3; ++k) d.fill({20, 18 + float(k) * 9, 28, 4}, d.hovered(title) ? kInk : kDim);
             d.text(s.menu == h ? "PAGES" : name(s.sheet[h]), 64, 6, 42, kInk);
             d.text(clockText(sim.scenario().start != StartPoint::Pad ? sim.time() : liftoff_ >= 0 ? sim.time() - liftoff_ : std::min(0.0, sim.time() - Autopilot::kLaunchTime)), 1006, 10, 36, kDim, 1);
-            if (loud) {
+            if (loud && h == 0) {                       // once per display is enough
                 const Color col = levelColor(loud->level);
                 const bool flash = std::fmod(clock_, 0.8) < 0.45;
                 const Rectangle r{322, 6, 480, 44};
@@ -1026,7 +1033,7 @@ void Cockpit::draw(Hud& hud, const Sim& sim, const Autopilot& pilot, const Playe
                 d.touch(title, [this, i, h](Sim&) { Display& me = screens_[size_t(i)]; me.menu = me.menu == h ? -1 : h; }, "All pages");
                 d.touch(r, [this, i, h, id = loud->id](Sim& sm) { sm.acknowledge(id, Who::You); read(id); open(i, h, Sheet::Checklist); }, "Seen, and open its checklist");
             } else {
-                if (fresh) d.text("OPENED BY THE CREW", 562, 12, 32, kCyan, 0.5f, false);
+                if (fresh && !loud) d.text("OPENED BY THE CREW", 562, 12, 32, kCyan, 0.5f, false);
                 d.touch(title, [this, i, h](Sim&) { Display& me = screens_[size_t(i)]; me.menu = me.menu == h ? -1 : h; }, "All pages");
             }
             EndScissorMode();
