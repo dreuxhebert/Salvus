@@ -68,6 +68,13 @@ struct Sticks {
     bool byHand = false;        // the pilot flies, not the computer
 };
 
+// Where the ship should be brought to near the station, as the port sees it: x right, y up, z out in front.
+struct Goal {
+    bool on = false;
+    Vec3 at;
+    double within = 0, slower = 0;      // m and m/s that count as there
+};
+
 struct Decision { double time = 0; std::string text; };
 
 // The ending in words: what decided it, and when.
@@ -101,6 +108,11 @@ public:
     const Burn& burn() const { return burn_; }
     const std::vector<Poll>& polls() const { return polls_; }   // oldest first
     const Sticks& sticks() const { return sticks_; }
+    void show(const Sticks& hands) { sticks_ = hands; }         // while a person flies: what their hands do
+    const Goal& goal() const { return goal_; }
+    const Vec3& burnLeft() const { return trip_.left; }         // m/s of burn() still to come, inertial
+    double undockAt() const { return trip_.undockAt; }          // mission seconds, huge until that is planned
+    bool fitForHome(const Sim& sim, const Body& b, std::string& why) const;     // would the ship bring everybody home and land?
     Verdict explain(const Sim& sim) const;      // once the flight is over
 
     Plan plan = Plan::Judge;                    // kept by reset()
@@ -148,24 +160,25 @@ private:
     static Near nearStation(const Station& s, const Vec3& pos, const Vec3& vel);
     void flyStation(Sim& sim, const Body& b, Command& c);
     void go(const Sim& sim, Leg leg, Phase phase);
-    void planBurn(const Sim& sim, const Body& b, const std::string& name, double when, const Vec3& speed);
+    void planBurn(const Body& b, const std::string& name, double when, const Vec3& speed);
     bool flyBurn(const Sim& sim, const Body& b, Command& c);
     Vec3 aimAt(const Sim& sim, Vec3 pos, Vec3 vel, double t, double arrive, const Vec3& target, Vec3* speedThere = nullptr) const;
     void planBoost(const Sim& sim, const Body& b);
     void slide(const Sim& sim, const Body& b, Command& c, const Vec3& wanted, bool byHand);
     // Is it still wise? In choices.cpp
     void judgeStation(Sim& sim, const Body& b, Command& c);
-    void judgeVisit(Sim& sim, const Body& b);
-    bool fitForHome(const Sim& sim, const Body& b, std::string& why) const;
+    void judgeVisit(Sim& sim);
     int lastOnes(const Sim& sim, std::string& what) const;     // how many things have no spare left
     double dockAt(const Sim& sim) const;                       // mission seconds of the first touch, if all goes well
     void depart(const Sim& sim, const Body& b);
+    void burnMissed(const Sim& sim, const Trip& before, Phase phase);
     void turnBack(Sim& sim, const Body& b, const std::string& why);
     bool travelling() const { return phase_ >= Phase::Phasing && phase_ <= Phase::Departing; }
     bool circling() const { return travelling() || phase_ == Phase::Orbit; }
     bool atPort() const { return phase_ == Phase::Docked || phase_ == Phase::Undocking; }
     int ask(const Sim& sim, Gate g);       // 1 go, 0 still waiting for the answer, -1 no go
     bool fit(const Sim& sim, Gate g, std::string& why) const;
+    bool portDoubt(const Sim& sim) const;
     void secure(Sim& sim);
     double asideAt(const Body& b, double t) const;
     double passHome(const Body& b, double next, double descent) const;
@@ -217,6 +230,9 @@ private:
     AlarmId firstAlarm_ = AlarmId::Count;
     int nextCheck_ = 0;
     double sorted_ = -1;               // the last comparison of sensors they acted on
+    double heldAt_ = 0, pickedAt_ = 0; // when the nose last was where it should be, and when they last picked a gyro
+    double starsAt_ = -1e9;            // a look at the stars, to compare the gyros with
+    Quat stars_;
     double nextJudge_ = 0;
     Switch trial_ = Switch::Count;     // the thruster group that is shut to see whether it was the one
     std::string shortOf_;              // what runs out first, once they have said so
@@ -225,6 +241,7 @@ private:
     Burn burn_;
     std::vector<Poll> polls_;
     Sticks sticks_;
+    Goal goal_;
 
     Command advice_[2];
     bool wouldEscape_ = false;

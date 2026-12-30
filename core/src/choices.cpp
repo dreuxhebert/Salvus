@@ -91,7 +91,7 @@ void Autopilot::judgeStation(Sim& sim, const Body& b, Command& c) {
     const bool near = trip_.leg >= Leg::Below && trip_.leg <= Leg::BackOut;
     const double pause = near ? 2 : 10;
     trip_.nextLook = t + pause;
-    if (atPort()) { judgeVisit(sim, b); return; }
+    if (atPort()) { judgeVisit(sim); return; }
     if (uneasy_ < 0) return;
 
     const Panel& p = sim.panel();
@@ -122,7 +122,11 @@ void Autopilot::judgeStation(Sim& sim, const Body& b, Command& c) {
     trip_.unfit = fits ? 0 : trip_.unfit + pause;
     const bool committed = trip_.leg == Leg::Last && sim.seenPort().ahead < 2;
     const bool moving = trip_.leg == Leg::Around || trip_.leg == Leg::In || trip_.leg == Leg::Last;
-    if (!committed && trip_.unfit > (moving ? 12 : 200)) { turnBack(sim, b, why + " The ship stays away from the station and turns back."); return; }
+    // Two sensors that differ are no reason to run: stop, and find out which one is wrong
+    const bool doubt = near && portDoubt(sim);
+    const CheckState& compared = p.check(Check::Sensors);
+    if (doubt && hands_ && plan != Plan::CarryOn && trip_.unfit > 8 && !compared.running && t - compared.ends > 60) sim.run(Check::Sensors, Who::Crew);
+    if (!committed && trip_.unfit > (moving && !doubt ? 12 : 200)) { turnBack(sim, b, why + " The ship stays away from the station and turns back."); return; }
     if (t - uneasy_ < 60 || committed) return;
 
     // Does everything last until the hatch opens? If not, is the base sooner?
@@ -157,7 +161,7 @@ void Autopilot::judgeStation(Sim& sim, const Body& b, Command& c) {
 
 // ---- At the port --------------------------------------------------------------------------------
 
-void Autopilot::judgeVisit(Sim& sim, const Body& b) {
+void Autopilot::judgeVisit(Sim& sim) {
     const Station& s = *sim.station();
     const Panel& p = sim.panel();
     const double t = sim.time();
@@ -180,7 +184,6 @@ void Autopilot::judgeVisit(Sim& sim, const Body& b) {
     const double home = trip_.undockAt + kGoHome;
     const double until = lastsUntil(sim, what);
     if (until < home - 60) stay("The " + what + " will not last until the base comes round in " + howLong(home - t) + ". The crew stays on the station and leaves the ship at the port.");
-    (void)b;
 }
 
 }  // namespace salvus

@@ -17,6 +17,7 @@ public:
     void drawSkip(bool on, bool hovered);
     // The dial, the throttle and the next step, for a person at the controls
     void drawFlying(const Sim& sim, const Player& player);
+    void drawSliding(const Player::Guide& g, float x, float y);        // next to the station: the way to go and the drift
     void note(const std::string& s);   // a short message in the middle of the screen
     int width = 1280, height = 720;    // of the picture it is drawn on
     static Texture2D loadLogo();
@@ -34,7 +35,8 @@ public:
 private:
     void alarms(const Sim& sim, float x, float y);
     void emergency(const Sim& sim, const Emergency& e, float x, float y);
-    void views(const Director& director);
+    void trip(const Sim& sim, const Autopilot& pilot, float x, float y);      // the station, and what comes next
+    void views(const Director& director, const Sim& sim);
     void ending(const Sim& sim, const Autopilot& pilot);
     Font medium_{}, bold_{};
     double finishedAt_ = -1;

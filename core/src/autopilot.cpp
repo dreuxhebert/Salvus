@@ -173,6 +173,12 @@ void Autopilot::catchUp(const Sim& sim) {
         endEmergency(sim);
         enter(sim, hurt ? Phase::Return : Phase::ShipBurn);
     }
+    if (travelling()) {
+        // Docked, or on the way down, whatever the plan was
+        if (s->status == BodyStatus::Docked || perigee > 100000) return;
+        trip_.leg = Leg::Free;
+        enter(sim, Phase::Orbit);
+    } else if (s->status == BodyStatus::Docked) { trip_.leg = Leg::Secure; trip_.since = sim.time(); enter(sim, Phase::Docked); return; }
     if (perigee > 120000 && phase_ != Phase::Orbit && phase_ != Phase::Deorbit && phase_ != Phase::ShipBurn) enter(sim, Phase::Orbit);
     if (phase_ == Phase::Deorbit && perigee > 150000 && sim.time() - phaseStart_ > 60) { lastMiss_ = 0; enter(sim, Phase::Orbit); }  // missed it: next time round
     if (phase_ == Phase::Orbit && perigee < 100000) { fromOrbit_ = true; enter(sim, Phase::Entry); }
@@ -184,7 +190,9 @@ void Autopilot::advise(Sim& sim) {
     const bool purges[2] = {sim.controls.boosterPurge, sim.controls.shipPurge};
     catchUp(sim);
     const Emergency before = emergency_;
-    const bool free = sim.capsule() != nullptr;
+    const Trip trip = trip_;
+    const Phase phase = phase_;
+    const bool burnt = burn_.over, free = sim.capsule() != nullptr;
     sim.command[kStack] = sim.command[kCapsule] = {};
     hands_ = shareWork;
     update(sim);
@@ -195,6 +203,8 @@ void Autopilot::advise(Sim& sim) {
     sim.command[kCapsule] = held[kCapsule];
     sim.controls.boosterPurge = purges[0];
     sim.controls.shipPurge = purges[1];
+
+    if (burn_.over && !burnt && length(trip_.left) > std::max(0.5, 0.15 * burn_.wanted)) burnMissed(sim, trip, phase);
 
     // It believes that its own orders were carried out. Take back what has not happened.
     const Body* s = sim.stack();
@@ -384,12 +394,14 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
 
     auto abandon = [&](const std::string& why) { this->abandon(sim, b, c, why); };
 
+    const double inTanks = strike ? std::min(sim.panel().reading(Read::ShipOxygen).value, sim.panel().reading(Read::ShipMethane).value) / 100
+                                  : std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level);
     if (crewAboard && !abandoned_) {
         const bool landing = phase_ == Phase::Landing;
         if (shipHot_ > 7) abandon("Fire is spreading: getting the crew off");
         else if (hull < 0.3) abandon("Hull is failing: getting the crew off");
         else if (spinning_ > 2.5) abandon("Tumbling out of control: getting the crew off");
-        else if (!boosting && orbit.perigee > 90000 && !(travelling() && trip_.leg >= Leg::Approach) && std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level) < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
+        else if (!boosting && orbit.perigee > 90000 && !(travelling() && trip_.leg >= Leg::Approach) && inTanks < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
         else if (phase_ == Phase::Ascent && alt < 50000 && dot(b.vel, normalize(b.pos)) < (alt < 3000 ? -4 : -25)) abandon("Falling back: getting the crew off");
         else if (!landing && !boosting && phase_ != Phase::ShipBurn && phase_ != Phase::Orbit && phase_ != Phase::Return && alt < 9000 && alt > 2500) {
             // Last calm moment: would the ship land safely?

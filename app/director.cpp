@@ -11,10 +11,10 @@ const std::vector<ViewKey> kViews = {
     {'4', Shot::Engines, "engines", "On a fin, at the engines"},
     {'5', Shot::Staging, "staging", "Inside the joint, where the stages come apart"},
     {'6', Shot::Flap, "flap", "Beside a flap, along the edge of the heat shield"},
-    {'7', Shot::Tracking, "tracking", "Long lens on the ground"},
-    {'8', Shot::Pad, "pad", "Standing by the launch pad"},
+    {'7', Shot::Tracking, "tracking", "Long lens on the ground, or on the station"},
+    {'8', Shot::Pad, "pad", "Standing by the launch pad, or at the docking port"},
     {'9', Shot::Cabin, "cabin", "Inside with the crew. 9 again: another camera"},
-    {'K', Shot::Seat, "cockpit", "Your seat, with every screen and switch. K again: the next seat"},
+    {'K', Shot::Seat, "cockpit", "Your seat and its screens. K again: the next seat"},
     {'0', Shot::Auto, "auto", "Cuts between shots by itself, like a film"},
     {'N', Shot::Free, "free", "Fly the camera yourself: W A S D, Q E"}};
 
@@ -198,6 +198,28 @@ bool Director::crewMatters(const Sim& sim, const Autopilot& pilot) {
     return !ship || (!cap->atRest() && !(!ship->atRest() && pilot.phase() == Phase::Landing));
 }
 
+// Metres from the ship to the space station, huge when there is none
+double Director::toStation(const Sim& sim) {
+    const Body* b = sim.crewBody();
+    return b && sim.station() ? length(b->pos - sim.station()->pos) : 1e12;
+}
+
+const char* Director::label(Shot s, const Sim& sim) {
+    const bool there = toStation(sim) < kThere;
+    return there && s == Shot::Tracking ? "Station truss" : there && s == Shot::Pad ? "Docking port" : name(s);
+}
+
+// On the way to the station, at it, and away again
+Shot Director::chooseTrip(const Sim& sim, const Autopilot& pilot) const {
+    const double far = toStation(sim), beat = std::fmod(clock_, 36);
+    if (pilot.burn().burning && pilot.burn().engines) return beat < 18 ? Shot::Engines : Shot::Chase;
+    if (far > 2500) return beat < 24 ? Shot::Chase : beat < 30 ? Shot::BodyDown : Shot::Flap;
+    if (sim.station()->link != Link::Free) return sim.time() - sim.station()->linkedAt < 15 ? Shot::Pad : beat < 22 ? Shot::Chase : Shot::Tracking;
+    if (pilot.phase() == Phase::Undocking || (pilot.phase() == Phase::Departing && far < 90)) return Shot::Pad;
+    if (far < 75) return beat < 20 ? Shot::Pad : Shot::Chase;
+    return beat < 14 ? Shot::Tracking : Shot::Chase;
+}
+
 Shot Director::choose(const Sim& sim, const Autopilot& pilot) {
     const Body* ship = sim.stack();
     const Body* cap = sim.capsule();
@@ -236,6 +258,8 @@ Shot Director::choose(const Sim& sim, const Autopilot& pilot) {
             if (alt < 34000) return Shot::Chase;
             if (alt < 50000) return Shot::BodyDown;
             return Shot::Chase;
+        case Phase::Phasing: case Phase::Rendezvous: case Phase::Approach: case Phase::Hold: case Phase::FinalApproach:
+        case Phase::Docked: case Phase::Undocking: case Phase::Departing: return chooseTrip(sim, pilot);
         case Phase::Landing:
         case Phase::Down:
             return length(planet::toGround(ship->pos, t) - planet::kLandingSite) < 5000 ? Shot::Tracking : Shot::Chase;
@@ -322,6 +346,11 @@ void Director::update(const Sim& sim, const Autopilot& pilot, double blend, doub
             const Vec3 lit = normalize(reject(sun, up), {1, 0, 0}), side = cross(up, lit) * (cuts_ % 2 ? 1.0 : -1.0);
             lookFrom(lit * 0.62 + side * 0.78);
             autoPitch_ = cuts_ % 2 ? 0.10 : -0.06;
+            if (toStation(sim) < 2500) {        // the station belongs in the picture, behind the ship
+                const Vec3 away = normalize(reject(pose.pos - Scene::stationPose(sim, blend).pos, up), {1, 0, 0}), across = cross(up, away);
+                lookFrom(away * 0.72 + across * (dot(across, sun) < 0 ? -0.70 : 0.70));
+                autoPitch_ = 0.16;
+            }
         }
         if (b->heatFlux < 30000) entry_ = false;
         else if (!entry_ && b->heatFlux > 60000 && sim.incoming().empty()) {   // side-on, so the wake shows
@@ -354,6 +383,15 @@ void Director::update(const Sim& sim, const Autopilot& pilot, double blend, doub
     View v;
     switch (current_) {
         case Shot::Tracking: {
+            if (toStation(sim) < kThere) {        // on the station's truss
+                const Pose s = Scene::stationPose(sim, blend);
+                v.pos = s.pos + s.rot.rotate({-11.4, 8.0, 17.0});
+                v.forward = normalize(middle - v.pos);
+                v.up = s.rot.rotate({0, 1, 0});
+                v.fov = clamp(2 * std::atan((len * 1.9 + 6) / 2 / length(middle - v.pos)) / kDeg, 0.6, 58);
+                if (shot != Shot::Auto) turn(v);
+                break;
+            }
             const Vec3 near = length(pose.pos) < 1200 && pose.pos.y > 0 && pilot.phase() != Phase::Landing && pilot.phase() != Phase::Down
                                   ? Vec3{-250, 9, 620} : planet::kLandingSite + Vec3{-95, 4.5, 150};
             if (newSubject || cutTime_ == clock_ || length(station_) < 1) station_ = near;
@@ -395,6 +433,15 @@ void Director::update(const Sim& sim, const Autopilot& pilot, double blend, doub
             break;
         }
         case Shot::Pad:
+            if (toStation(sim) < kThere) {        // next to the station's docking port, looking out
+                const Pose s = Scene::stationPose(sim, blend);
+                v.pos = s.pos + s.rot.rotate({22.6, 2.7, 5.4});
+                v.forward = normalize(middle + axis * (len * 0.25) - v.pos);
+                v.up = s.rot.rotate({0, 1, 0});
+                v.fov = clamp(2 * std::atan(len * 0.8 / length(middle - v.pos)) / kDeg, 4, 68);
+                if (shot != Shot::Auto) turn(v);
+                break;
+            }
             v.pos = {-50, 1.8, 104};
             if (length(pose.pos) > 6000 || pilot.phase() == Phase::Landing || pilot.phase() == Phase::Down) v.pos = planet::kLandingSite + Vec3{62, 2.0, 48};
             v.forward = normalize(middle - axis * (len * 0.06) - v.pos);
@@ -502,6 +549,7 @@ void Director::update(const Sim& sim, const Autopilot& pilot, double blend, doub
             const Vec3 look = middle - axis * (len * 0.20 * aim_);   // leave room for the flame
             const Vec3 dir = (east * -std::cos(slow) + south * std::sin(slow)) * std::cos(autoPitch_) + up * std::sin(autoPitch_);
             double d = kDistance * (small ? 0.30 : len > 40 ? 1.35 : 0.72);
+            if (sim.station() && sim.station()->link != Link::Free) d *= 1.8;      // the station too
             if (small && b->modules[0].chutes.back().deployed) d *= 4.4;
             v.pos = middle + dir * d;
             if (small && b->modules[0].chutes.back().deployed && b->active()) v.pos += up * 16, v.forward = normalize(middle + up * 25 - v.pos);

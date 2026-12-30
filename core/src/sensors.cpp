@@ -315,7 +315,7 @@ void Sim::updateAlarms() {
             case AlarmId::SpinCreeping: return coasting && steady && *std::max_element(podDuty_.begin(), podDuty_.end()) > 0.55;
             case AlarmId::ThrusterFuelFalling: return coasting && (steady || scenario_.station) && falling(Read::ThrusterFuel) > 0.08;
             case AlarmId::SensorsDisagree: {
-                for (int r = 0; r < int(Read::Count); ++r) if (p.source(Read(r)) < 0 && (p.disagree(Read(r)) || (time_ - parted_[size_t(r)] < 90 && p.alarm(AlarmId::SensorsDisagree)))) return true;
+                for (int r = 0; r < int(Read::Count); ++r) if (p.source(Read(r)) < 0 && time_ - parted_[size_t(r)] < (p.alarm(AlarmId::SensorsDisagree) ? 90 : 3)) return true;
                 return false;
             }
             case AlarmId::SignalLost: {
