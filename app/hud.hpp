@@ -20,6 +20,7 @@ public:
     void note(const std::string& s);   // a short message in the middle of the screen
     int width = 1280, height = 720;    // of the picture it is drawn on
     static Texture2D loadLogo();
+    const Font& font(bool bold) const { return bold ? bold_ : medium_; }
     // Sizes are for a 1080 line screen. `align` 0.5 centres on x, 1 ends there.
     void text(const std::string& s, float x, float y, float size, Color c, bool bold = false, float align = 0);
     // Wraps at `width`, returns the height used. A clear colour only measures.

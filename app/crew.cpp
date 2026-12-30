@@ -31,7 +31,6 @@ double melt(double a, double b, double k) {
     const double h = std::max(k - std::abs(a - b), 0.0) / k;
     return std::min(a, b) - h * h * k * 0.25;
 }
-double carve(double a, double b, double k) { return -melt(-a, b, k); }     // a without b
 Vec3 mirrored(Vec3 p) { p.x = std::abs(p.x); return p; }
 
 Color mix(Color a, Color b, double t) {
@@ -39,75 +38,9 @@ Color mix(Color a, Color b, double t) {
     return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), 255};
 }
 
-// ---- Who they are ----------------------------------------------------------------------
-
-struct Face { Color skin, lips, brows, eyes; double wide, jaw, nose, age, stubble; };
-const Face kFaces[CrewModels::kPeople] = {
-    {{152, 114, 95, 255}, {132, 84, 74, 255}, {26, 20, 17, 255}, {74, 46, 26, 255}, 1.04, 1.24, 1.16, 0.7, 0.50},     // commander
-    {{226, 182, 158, 255}, {186, 112, 104, 255}, {104, 72, 48, 255}, {70, 112, 142, 255}, 0.96, 0.92, 0.92, 0.1, 0},  // pilot
-    {{206, 164, 132, 255}, {168, 114, 100, 255}, {24, 20, 20, 255}, {52, 34, 24, 255}, 1.05, 1.17, 1.08, 0.4, 0.28},  // engineer
-    {{104, 74, 58, 255}, {102, 60, 56, 255}, {16, 12, 12, 255}, {48, 30, 20, 255}, 0.98, 0.95, 1.10, 0.2, 0}};        // specialist
-
-constexpr double kEyeX = 0.0315, kEyeY = 0.006, kEyeZ = -0.0705, kEyeR = 0.0125;
-
-double headShape(Vec3 p, const Face& f) {
-    const Vec3 q = mirrored(p);
-    double d = egg(p, {0, 0.034, 0.012}, {0.074 * f.wide, 0.083, 0.094});
-    d = melt(d, egg(p, {0, -0.034, -0.022}, {0.055 * f.wide * f.jaw, 0.066, 0.064}), 0.045);
-    d = melt(d, ball(p, {0, -0.090, -0.064}, 0.0175 * f.jaw), 0.030);                                  // chin
-    d = melt(d, ball(q, {0.038 * f.wide, -0.016, -0.054}, 0.026), 0.028);                             // cheekbones
-    d = melt(d, limb(q, {0.012, 0.026, -0.080}, {0.044, 0.026, -0.066}, 0.0085, 0.006), 0.014);       // brow
-    d = carve(d, ball(q, {kEyeX, kEyeY - 0.002, -0.097}, 0.0165), 0.016);                             // sockets
-    d = melt(d, ball(q, {kEyeX, kEyeY, kEyeZ}, 0.0150), 0.006);
-    d = carve(d, egg(q, {kEyeX, kEyeY, -0.0865}, {0.0128, 0.0058, 0.0130}), 0.0015);                  // between the lids
-    d = melt(d, limb(p, {0, 0.014, -0.081}, {0, -0.020, -0.0985}, 0.0058, 0.0090 * f.nose), 0.010);   // nose
-    d = melt(d, ball(p, {0, -0.0245, -0.1005}, 0.0092 * f.nose), 0.007);
-    d = melt(d, ball(q, {0.0098 * f.nose, -0.0275, -0.0915}, 0.0066 * f.nose), 0.006);
-    d = carve(d, egg(q, {0.0055 * f.nose, -0.0345, -0.0945}, {0.0030, 0.0036, 0.0048}), 0.002);
-    d = melt(d, egg(p, {0, -0.0565, -0.0800}, {0.026, 0.017, 0.0120}), 0.012);                        // mouth
-    d = melt(d, limb(q, {0.004, -0.0515, -0.0905}, {0.021, -0.0555, -0.0815}, 0.0040, 0.0018), 0.004);
-    d = melt(d, limb(q, {0.0, -0.0625, -0.0895}, {0.019, -0.0580, -0.0815}, 0.0050, 0.0020), 0.004);
-    d = carve(d, limb(q, {0, -0.0572, -0.0965}, {0.0215, -0.0572, -0.0855}, 0.0020, 0.0012), 0.0025);
-    if (f.age > 0) d = carve(d, limb(q, {0.0165, -0.030, -0.0935}, {0.029, -0.055, -0.080}, 0.0012, 0.0010), 0.006 * f.age + 0.001);
-    d = melt(d, limb(p, {0, -0.06, 0.010}, {0, -0.17, 0.020}, 0.050, 0.055), 0.03);                   // neck
-    // The cap with the earphones, all round the face
-    const double edge = std::hypot(p.x / 0.92, (p.y + 0.012) / 1.18) - 0.0605 * (0.5 + 0.5 * f.wide);
-    const double rim = std::max(-edge, p.z + 0.012);
-    const double cap = std::max(d - 0.0048, std::min(rim, 0.05));
-    d = std::min(d, cap);
-    d = melt(d, egg(q, {0.074 * f.wide, -0.006, 0.006}, {0.016, 0.034, 0.030}), 0.006);
-    return d;
-}
-double capEdge(Vec3 p, const Face& f) { return std::max(std::hypot(p.x / 0.92, (p.y + 0.012) / 1.18) - 0.0605 * (0.5 + 0.5 * f.wide), p.z + 0.012); }   // > 0 under the cap
-Paint headLook(Vec3 p, const Face& f) {
-    const Color cap{34, 36, 41, 255};
-    if (p.z > -0.004 || p.y < -0.115) return paint(cap.r, cap.g, cap.b, kCloth, 0.85f);
-    const double x = std::abs(p.x);
-    Color c = f.skin;
-    const Color red{(unsigned char)std::min(255, f.skin.r + 14), (unsigned char)(f.skin.g * 0.80), (unsigned char)(f.skin.b * 0.78), 255};
-    c = mix(c, red, 0.28 * smoothstep(0.034, 0.006, length(Vec3{x - 0.040, p.y + 0.022, 0})) + 0.25 * smoothstep(0.018, 0.006, length(Vec3{x, p.y + 0.026, p.z + 0.100})));
-    c = mix(c, f.brows, f.stubble * smoothstep(-0.030, -0.052, p.y - 0.25 * std::max(0.0, x - 0.02)) * (0.75 + 0.25 * std::sin(p.x * 9000) * std::sin(p.y * 8000)));
-    // Lips, and the dark line between them that opens when they speak
-    const double lip = length(Vec3{x / 0.0235, (p.y + 0.0572) / (0.0098 * (1 - 0.55 * std::pow(clamp(x / 0.0235, 0, 1), 2))), 0});
-    if (p.z < -0.070) {
-        c = mix(c, f.lips, smoothstep(1.12, 0.86, lip) * 0.85);
-        c = mix(c, {46, 16, 16, 255}, smoothstep(0.0026, 0.0010, std::abs(p.y + 0.0572)) * smoothstep(0.0235, 0.0200, x));
-    }
-    // Brows
-    const double arch = 0.0268 + 0.0045 * std::sin(clamp((x - 0.012) / 0.036, 0, 1) * 2.4);
-    c = mix(c, f.brows, 0.88 * smoothstep(f.stubble > 0 ? 0.0058 : 0.0044, 0.0022, std::abs(p.y - arch)) * smoothstep(0.010, 0.015, x) * smoothstep(0.050, 0.043, x));
-    // Lashes along the opening of the eye
-    const double eye = length(Vec3{(x - kEyeX) / 0.0138, (p.y - kEyeY) / 0.0068, 0});
-    if (p.z < -0.066) c = mix(c, {34, 22, 18, 255}, 0.8 * smoothstep(0.24, 0.05, std::abs(eye - 1.0)) * (p.y > kEyeY ? 1.0 : 0.35));
-    // Nostrils
-    if (length(Vec3{x - 0.0058, p.y + 0.0340, 0}) < 0.0030 && p.z < -0.088) c = mix(c, {30, 14, 12, 255}, 0.8);
-    c = mix(c, cap, smoothstep(-0.0015, 0.0015, capEdge(p, f)));      // blended, so the edge is clean
-    return paint(c.r, c.g, c.b, kSkin, 0.46f);
-}
-
 // ---- The suit --------------------------------------------------------------------------
 
-const Paint kSuit = paint(62, 76, 100, kCloth, 0.82f), kYoke = paint(206, 209, 212, kCloth, 0.80f), kGlove = paint(40, 43, 49, kCloth, 0.75f);
+const Paint kSuit = paint(74, 79, 88, kCloth, 0.82f), kYoke = paint(206, 209, 212, kCloth, 0.80f), kGlove = paint(40, 43, 49, kCloth, 0.75f);
 const Paint kStrap = paint(118, 123, 131, kCloth, 0.8f), kMetal = paint(150, 154, 160, kPart, 0.30f, 0.9f), kShell = paint(222, 224, 226, kPart, 0.26f);
 const Paint kBuckle = paint(70, 73, 78, kPart, 0.35f, 0.8f);
 
@@ -243,24 +176,7 @@ void softBox(MeshBuilder& b, Vec3 c, Vec3 h, double r, const Paint& p, Quat turn
 // ---- Models --------------------------------------------------------------------------------
 
 void CrewModels::load() {
-    for (int i = 0; i < kPeople; ++i) {
-        const Face& f = kFaces[i];
-        head_[i] = sculpt({-0.105, -0.160, -0.122}, {0.105, 0.130, 0.120}, 0.0028, [&](Vec3 p) { return headShape(p, f); }, [&](Vec3 p) { return headLook(p, f); });
-        MeshBuilder b;
-        b.sphere({}, kEyeR, {f.eyes, 0, 0.06f, Surface(kEye)}, 20);
-        eye_[i] = b.upload();
-        // Upper lid: a quarter of a slightly larger ball, hinged on the corners of the eye
-        const Color c = mix(f.skin, {60, 30, 24, 255}, 0.18);
-        const Paint lid = paint(c.r, c.g, c.b, kPart, 0.5f);
-        auto at = [](int u, int v) {
-            const double a = kPi * u / 16, e = kPi * 0.62 * v / 8;
-            return Vec3{std::cos(a), std::sin(a) * std::sin(e), -std::sin(a) * std::cos(e)};
-        };
-        for (int u = 0; u < 16; ++u) for (int v = 0; v < 8; ++v)
-            for (const Vec3& n : {at(u, v), at(u + 1, v), at(u + 1, v + 1), at(u, v), at(u + 1, v + 1), at(u, v + 1)}) b.vertexAt(n * (kEyeR + 0.0009), n, 0, 0, lid);
-        lid_[i] = b.upload();
-    }
-    // Helmet: a shell with a wide opening, and the clear visor over it
+    // Helmet: a shell with a wide opening, and the black visor over it
     auto outer = [](Vec3 p) { return melt(egg(p, {0, 0.012, 0.012}, {0.148, 0.160, 0.160}), limb(p, {0, -0.10, 0.004}, {0, -0.165, 0.0}, 0.105, 0.100), 0.05); };
     auto opening = [](Vec3 p) { return block(p, {0, -0.002, -0.15}, {0.118, 0.094, 0.125}, 0.070); };
     helmet_ = sculpt({-0.17, -0.19, -0.175}, {0.17, 0.19, 0.19}, 0.0055,
@@ -306,7 +222,7 @@ void CrewModels::load() {
         band(b, path, away, 0.0215, 0.0045, kStrap);
         harness_ = b.upload();
     }
-    {   // The visor is a single clear skin stretched over the opening
+    {   // The visor is a single dark skin stretched over the opening
         MeshBuilder b;
         constexpr int kAcross = 40, kUp = 32;
         auto at = [&](int i, int j) {
@@ -316,7 +232,7 @@ void CrewModels::load() {
             return onto(outer, {u * k * 0.117, -0.002 + v * k * 0.093, 0}, {0, 0, -1});
         };
         for (int i = 0; i < kAcross; ++i) for (int j = 0; j < kUp; ++j)
-            for (const Vec3& p : {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)}) b.vertexAt(p, slopeOf(outer, p), 0, 0, paint(255, 255, 255, kVisor, 0.02f));
+            for (const Vec3& p : {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)}) b.vertexAt(p, slopeOf(outer, p), 0, 0, paint(12, 12, 14, kVisor, 0.05f));
         visor_ = b.upload();
     }
 
@@ -404,12 +320,8 @@ void Person::update(double dt, const Vec3& weight) {
     double toYaw, toPitch;
     aims(*this, toYaw, toPitch);
     const double awake = 1 - limp;
-    // Eyes jump there first, the head follows most of the way
-    const double quick = 1 - std::exp(-dt * 22);
     spring(yaw, yawSpeed, clamp(toYaw * 0.82, -0.95, 0.95) * awake, 6.5, dt);
     spring(pitch, pitchSpeed, clamp(toPitch * 0.75, -0.55, 0.45) * awake - 0.45 * limp, 6.5, dt);
-    eyeYaw += (clamp(toYaw - yaw, -0.55, 0.55) - eyeYaw) * quick;
-    eyePitch += (clamp(toPitch - pitch, -0.40, 0.35) - eyePitch) * quick;
     roll += (limp * 0.35 - roll) * (1 - std::exp(-dt * 2));
     leaning += (lean - leaning) * (1 - std::exp(-dt * 3.5));
     worry += (tension - worry) * (1 - std::exp(-dt * 2.5));
@@ -439,19 +351,10 @@ void Person::update(double dt, const Vec3& weight) {
         fingers[i] = normalize(lerp(fingers[i], hand[i].fingers, turn));
         palm[i] = normalize(lerp(palm[i], hand[i].palm, turn), {0, -1, 0});
     }
-
-    // Blinking and speech
-    nextBlink -= dt * (1 + tension);
-    if (nextBlink < 0) nextBlink = 2.2 + 2.4 * std::abs(std::sin(clock * 12.9898 + seat.x * 78.233));
-    const double shut = nextBlink < 0.16 ? std::sin(kPi * nextBlink / 0.16) : 0;
-    blink = std::max({shut, limp, 0.12 * smoothstep(3, 7, length(weight))});
-    const double syllables = 0.5 + 0.5 * std::sin(clock * 21 + 2.2 * std::sin(clock * 6.3));
-    const double open = talking * (0.18 + 0.82 * syllables * (0.55 + 0.45 * std::sin(clock * 8.7))) + 0.12 * worry * (0.5 + 0.5 * std::sin(clock * 3.6));
-    jaw += (clamp(open, 0, 1) - jaw) * (1 - std::exp(-dt * 30));
 }
 
-void CrewModels::add(const Person& p, int who, double rattle, Interior& room) const {
-    auto item = [&](const Mesh& m, Vec3 at, Quat q) -> Interior::Item& { room.items.push_back({&m, at, q, 0, true, {}}); return room.items.back(); };
+void CrewModels::add(const Person& p, int who, double rattle, bool eyesIn, Interior& room) const {
+    auto item = [&](const Mesh& m, Vec3 at, Quat q) { room.items.push_back({&m, at, q, 0, true}); };
     auto shiver = [&](double k) { const double t = p.clock * 71 + k * 7 + who * 13; return Vec3{std::sin(t), std::sin(t * 1.31 + 1), std::sin(t * 0.83 + 2)} * (rattle * 0.0016); };
     const double breath = 0.5 + 0.5 * std::sin(p.clock * lerp(1.4, 3.6, p.worry) + who * 1.7);
     const Quat body = torsoTurn(p) * axisAngle({1, 0, 0}, 0.008 * breath);
@@ -463,18 +366,11 @@ void CrewModels::add(const Person& p, int who, double rattle, Interior& room) co
     const Quat turn = body * axisAngle({0, 0, 1}, -p.roll - p.sway.x * 3.0) * axisAngle({0, 1, 0}, p.yaw) * axisAngle({1, 0, 0}, p.pitch + p.sway.z * 2.2 + p.sway.y * 1.2);
     const Vec3 neck = hips + body.rotate(kNeck);
     const Vec3 head = neck + body.rotate(kHeadUp * 0.45) + turn.rotate(kHeadUp * 0.55) + p.sway * 0.5 + shiver(1);
-    Interior::Item& face = item(head_[who], head, turn);
-    face.face = {p.jaw, clamp(p.worry * 1.1 - 0.1, 0, 1) + p.talking * 0.25, p.worry * 0.9};
-    for (double s : {-1.0, 1.0}) {
-        const Vec3 at = head + turn.rotate({s * kEyeX, kEyeY, kEyeZ});
-        item(eye_[who], at, turn * axisAngle({0, 1, 0}, p.eyeYaw) * axisAngle({1, 0, 0}, p.eyePitch)).castsShadow = false;
-        // Wide open when worried, nearly shut in a blink
-        const double lift = lerp(0.24 + 0.12 * p.worry + p.eyePitch * 0.5, -0.30, p.blink);
-        item(lid_[who], at, turn * axisAngle({1, 0, 0}, lift)).castsShadow = false;
+    if (!eyesIn) {                 // whoever we look out of does not see their own helmet
+        item(helmet_, head, turn);
+        item(trim_, head, turn);
+        item(visor_, head, turn);
     }
-    item(helmet_, head, turn);
-    item(trim_, head, turn);
-    room.glass.push_back({&visor_, head, turn, 0, false, {}});
 
     constexpr double kUpper = 0.285, kFore = 0.250;
     for (int i = 0; i < 2; ++i) {
@@ -487,7 +383,7 @@ void CrewModels::add(const Person& p, int who, double rattle, Interior& room) co
         const Vec3 d = normalize(to);
         wrist = shoulder + d * far;
         const double x = (far * far + kUpper * kUpper - kFore * kFore) / (2 * far), h = std::sqrt(std::max(0.0, kUpper * kUpper - x * x));
-        const Vec3 pole = normalize(reject(Vec3{s * 0.55, -1, 0.15}, d));
+        const Vec3 pole = normalize(reject(Vec3{s * 0.16, -1, 0.10}, d));
         const Vec3 elbow = shoulder + d * x + pole * h;
         item(upperArm_, shoulder, facing(normalize(elbow - shoulder), {0, 0, 1}));
         item(foreArm_, elbow, facing(normalize(wrist - elbow), {0, 0, 1}));

@@ -18,13 +18,16 @@ uniform float uLamps;            // ceiling lamps, 0..1
 uniform float uGlow;             // this part's own light
 uniform float uPlasma;           // re-entry fire outside, 0..1
 uniform float uGlass;            // 1 in the see-through pass
-uniform vec3 uScreenLight[3];
-uniform vec3 uScreenAt;          // middle of the centre screen
+uniform vec3 uScreenLight[5];
+uniform vec3 uScreenAt[5];       // middle of each display
+uniform vec3 uScreenX[5];        // from there to its right edge, and to its top edge
+uniform vec3 uScreenY[5];
 uniform vec3 uFaceDown;          // room direction of the planet, for light from below
 out vec4 outColor;
 
 const vec3 LAMP = vec3(1.0, 0.965, 0.90);
 const vec3 RED = vec3(1.0, 0.055, 0.03);
+const float SCREENS = 1280.0 / 2304.0;   // share of the picture that is displays, the rest is printed words
 
 float keyShade(vec3 p) {
     vec3 s = (uKeyMat * vec4(p, 1.0)).xyz * 0.5 + 0.5;
@@ -56,13 +59,13 @@ vec3 roomSeen(vec3 p, vec3 r, float rough, vec3 lamp, vec3 sky) {
         vec3 q = p + r * ((1.38 - p.y) / r.y);
         for (float s = -1.0; s < 2.0; s += 2.0) c += lamp * 2.6 * smoothstep(soft, 0.0, stripe(q, s)) * (0.03 / (0.022 + soft));
     }
-    if (r.z < -0.05) {
-        float t = (uScreenAt.z - p.z) / r.z;
-        vec3 q = p + r * t - uScreenAt;
-        if (t > 0.0 && abs(q.y) < 0.155 && abs(q.x) < 0.79) {
-            float k = clamp(floor((q.x + 0.79) / 0.5267), 0.0, 2.0);
-            vec2 at = vec2((k + clamp((q.x + 0.79 - k * 0.5267) / 0.5267, 0.0, 1.0)) / 3.0, 0.375 + (q.y / 0.31 + 0.5) * 0.625);
-            vec3 s = textureLod(uScreens, at, 1.0 + rough * 8.0).rgb;
+    if (r.z < -0.05) for (int i = 0; i < 5; ++i) {
+        vec3 n = normalize(cross(uScreenX[i], uScreenY[i]));
+        float t = dot(uScreenAt[i] - p, n) / dot(r, n);
+        vec3 q = p + r * t - uScreenAt[i];
+        vec2 k = vec2(dot(q, uScreenX[i]) / dot(uScreenX[i], uScreenX[i]), dot(q, uScreenY[i]) / dot(uScreenY[i], uScreenY[i]));
+        if (t > 0.01 && dot(r, n) < 0.0 && max(abs(k.x), abs(k.y)) < 1.0) {
+            vec3 s = textureLod(uScreens, vec2((float(i) + 0.5 + 0.5 * k.x) / 5.0, 1.0 - SCREENS * (0.5 - 0.5 * k.y)), 1.0 + rough * 8.0).rgb;
             c += s * s * 0.9;
         }
     }
@@ -98,43 +101,40 @@ void main() {
         n = bumpBy(n, folds * 0.0085 + weave * 0.00012 * seen);
         albedo *= (0.84 + 0.30 * folds) * (1.0 + 0.10 * weave * seen);
         wrap = 0.18; sheen = 0.35;
-    } else if (mat == 2) {                   // quilted padding on the walls
-        vec2 q = vUv / 0.17, w = abs(fract(vec2(q.x + q.y, q.x - q.y) * 0.5) - 0.5);
-        float edge = 0.5 - max(w.x, w.y);
-        n = bumpBy(n, 0.010 * sqrt(clamp(edge * 2.2, 0.0, 1.0)) + 0.0015 * noise2(vUv * 24.0));
-        albedo *= 0.62 + 0.38 * smoothstep(0.0, 0.05, edge);
-        wrap = 0.12; sheen = 0.15;
+    } else if (mat == 2) {                   // fireproof blankets on the walls, sewn along the edges and held by snaps
+        vec2 size = vec2(0.46, 0.36), q = vUv / size;
+        q.x += 0.5 * mod(floor(q.y), 2.0);
+        vec2 cell = floor(q), f = (fract(q) - 0.5) * size, e = size * 0.5 - abs(f);
+        float edge = min(e.x, e.y), own = hash3(ivec3(cell, 7));
+        float near = smoothstep(0.004, 0.001, fwidth(vUv.x) + fwidth(vUv.y));
+        float puff = 0.010 * (1.0 - exp(-edge * 34.0));
+        float creases = noise3(vec3(vUv * 9.0, own * 40.0)) * 0.55 + noise3(vec3(vUv * vec2(26.0, 18.0), own * 90.0)) * 0.30;
+        float stitch = smoothstep(0.0012, 0.0004, abs(edge - 0.016)) * step(0.35, fract((e.x < e.y ? f.y : f.x) * 130.0));
+        n = bumpBy(n, puff + creases * 0.0045 * smoothstep(0.0, 0.06, edge) - stitch * 0.0008 * near);
+        albedo *= (0.90 + 0.12 * own) * (0.92 + 0.12 * creases) * (0.45 + 0.55 * smoothstep(0.0, 0.010, edge)) * (1.0 - 0.35 * stitch * near);
+        albedo *= 1.0 + 0.07 * near * sin(vUv.x * 2600.0) * sin(vUv.y * 2600.0);
+        float snap = length(e - vec2(0.030));
+        if (snap < 0.0075) { albedo = vec3(0.30, 0.31, 0.33) * (0.7 + 0.5 * smoothstep(0.0075, 0.004, snap)); metal = 0.9; rough = 0.30; }
+        else { wrap = 0.12; sheen = 0.15; }
     } else if (mat == 3) {                   // moulded panels, slightly worn
         float k = noise3(room * 5.0);
         rough = clamp(rough + (k - 0.5) * 0.12, 0.05, 1.0);
         albedo *= 0.93 + 0.10 * k;
         n = bumpBy(n, noise3(vLocal * 700.0) * 0.00006);
     } else if (mat == 4) {
-        vec3 s = pow(texture(uScreens, vUv).rgb, vec3(2.0));
+        vec3 s = pow(texture(uScreens, vUv, -0.6).rgb, vec3(2.0));
         emit = s * 1.15;
         albedo = vec3(0.006); rough = 0.10;
     } else if (mat == 5) {
         emit = LAMP * mix(0.25, 3.4, uLamps);
-    } else if (mat == 6) {
-        albedo *= 0.94 + 0.12 * noise3(vLocal * 260.0);
-        n = bumpBy(n, noise3(vLocal * 1400.0) * 0.00005);
-        wrap = 0.35; rough = 0.46;
-        emit = albedo * (vec3(0.20, 0.194, 0.187) * (0.6 + 0.4 * uLamps));      // small lamps in the helmet
-    } else if (mat == 7) {                   // eyeball: looks along its own -z
-        vec3 d = normalize(vLocal);
-        float r = length(d.xy) / max(-d.z, 0.001);
-        if (d.z > 0.0) r = 9.0;
-        vec3 iris = pow(vColor.rgb, vec3(2.2)) * (0.6 + 0.8 * noise2(vec2(atan(d.y, d.x) * 9.0, r * 9.0)));
-        albedo = mix(vec3(0.004), iris, smoothstep(0.17, 0.21, r));
-        albedo = mix(albedo, vec3(0.012), smoothstep(0.38, 0.44, r));
-        albedo = mix(albedo, vec3(0.62, 0.58, 0.55), smoothstep(0.44, 0.50, r));
-        rough = 0.06;
+    } else if (mat == 8) {                   // black visor: a dark mirror
+        albedo = vec3(0.002); rough = 0.03;
     } else if (mat == 11) {                  // printed labels, ink from the screen texture
-        float ink = texture(uScreens, vUv).r;
+        float ink = texture(uScreens, vUv, -0.4).r;
         if (ink < 0.25) discard;
         emit = vColor.rgb * uGlow * 1.2;
     } else if (mat == 12) {                  // alarm lights
-        emit = RED * (0.05 + uAlarm * 6.0);
+        emit = RED * (0.012 + uAlarm * 6.0);
     } else if (mat == 13) {                  // buttons that light up
         emit = albedo * (0.10 + uGlow * 5.0);
     } else if (mat == 14) {                  // hazard stripes
@@ -145,22 +145,16 @@ void main() {
     float nv = max(dot(n, v), 0.02);
     vec3 toRoomN = mat3(uToRoom) * n, toRoomR = mat3(uToRoom) * r, toRoomV = mat3(uToRoom) * v;
 
-    if (uGlass > 0.5) {                      // visors and window panes
+    if (uGlass > 0.5) {                      // window panes
         if (texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r < gl_FragDepth) discard;
         float f = 0.035 + 0.965 * pow(1.0 - nv, 5.0);
-        if (mat == 9) {
-            float streaks = noise3(vec3(room.x * 7.0, room.y * 7.0, room.z * 2.0 + uTime * 14.0));
-            vec3 c = plasma * (0.12 + 0.75 * streaks * streaks) * 1.2 + roomSeen(room, toRoomR, 0.05, lamp, vec3(0.0)) * f * 0.5;
-            outColor = vec4(c / uExposure, 0.06);
-        } else {
-            vec3 c = roomSeen(room, toRoomR, 0.02, lamp, sky) * f * 1.35;
-            float glint = pow(max(dot(r, uSun), 0.0), 900.0) * shadowAt(vPos + n * 0.01, 0.0008);
-            outColor = vec4(c / uExposure + sun * glint * 14.0, 0.05 + 0.35 * f);
-        }
+        float streaks = noise3(vec3(room.x * 7.0, room.y * 7.0, room.z * 2.0 + uTime * 14.0));
+        vec3 c = plasma * (0.12 + 0.75 * streaks * streaks) * 1.2 + roomSeen(room, toRoomR, 0.05, lamp, vec3(0.0)) * f * 0.5;
+        outColor = vec4(c / uExposure, 0.06);
         return;
     }
 
-    vec3 f0 = mix(vec3(0.04), albedo, metal), diff = albedo * (1.0 - metal), sum = vec3(0.0);
+    vec3 f0 = mix(vec3(mat == 8 ? 0.11 : 0.04), albedo, metal), diff = albedo * (1.0 - metal), sum = vec3(0.0);
     float shade = keyShade(vPos + n * 0.012);
     // Ceiling lamps, two long tubes standing in for eight small ones
     for (int i = 0; i < 6; ++i) {
@@ -175,8 +169,8 @@ void main() {
         sum += (diff + spec * f0 * 1.2) * on * nl;
     }
     // Screens light faces, hands and laps
-    for (int i = 0; i < 3; ++i) {
-        vec3 L = uScreenAt + vec3(float(i - 1) * 0.5267, 0.0, 0.02) - room;
+    for (int i = 0; i < 5; ++i) {
+        vec3 L = uScreenAt[i] + vec3(0.0, 0.0, 0.02) - room;
         float d2 = dot(L, L), d = sqrt(d2);
         L /= d;
         float nl = max((dot(toRoomN, L) + 0.15 + wrap) / (1.15 + wrap), 0.0) * smoothstep(-0.1, 0.5, -L.z);
@@ -207,8 +201,7 @@ void main() {
         float lit = shadowAt(vPos + n * 0.008, 0.0006);
         vec3 H = normalize(v + uSun);
         float a = max(rough * rough, 0.01), nh = max(dot(n, H), 0.0), D = nh * nh * (a * a - 1.0) + 1.0;
-        vec3 skin = mat == 6 ? vec3(1.0, 0.86, 0.80) : vec3(1.0);
-        color += (diff * skin + min(a * a / (PI * D * D) * 0.25, 20.0) * f0) * sun * ndl * lit * 3.6;
+        color += (diff + min(a * a / (PI * D * D) * 0.25, 20.0) * f0) * sun * ndl * lit * 3.6;
     }
     // Engine fire and explosions flash in through the windows
     color += diff * fireLight(vPos, n, 0.5, 500.0) * 0.10 * w1;

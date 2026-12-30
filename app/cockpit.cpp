@@ -1,0 +1,1038 @@
+#include "cockpit.hpp"
+
+#include <algorithm>
+#include <cstdio>
+
+namespace salvus {
+namespace {
+
+const Color kInk{232, 238, 243, 255}, kDim{134, 151, 166, 255}, kLine{58, 74, 90, 255}, kGood{98, 226, 144, 255}, kWarm{255, 194, 66, 255}, kBad{255, 72, 58, 255};
+const Color kCyan{104, 208, 255, 255}, kGuide{240, 118, 255, 255}, kBack{3, 6, 10, 255}, kKey{20, 30, 41, 255}, kNight{8, 12, 18, 255};
+constexpr float kHalf = kDisplayPxH / 2, kTitle = 56, kWide = kDisplayPxW;
+constexpr float kSpan = 600;                  // seconds shown in the small graphs
+
+std::string print(const char* f, double a) { char b[96]; std::snprintf(b, sizeof b, f, a); return b; }
+std::string number(double v, int digits) { char b[48]; std::snprintf(b, sizeof b, "%.*f", digits, v); return b; }
+std::string clockText(double m) {
+    const int s = int(std::floor(std::abs(m)));
+    char b[32];
+    std::snprintf(b, sizeof b, "T%c%02d:%02d:%02d", m < 0 ? '-' : '+', s / 3600, s / 60 % 60, s % 60);
+    return b;
+}
+Color levelColor(Level l) { return l <= Level::Warning ? kBad : l == Level::Caution ? kWarm : kInk; }
+const char* name(Who w) { return w == Who::Computer ? "COMPUTER" : w == Who::Crew ? "CREW" : w == Who::You ? "YOU" : "SALVUS"; }
+
+// The readings an alarm is about, so that the number on the page turns the colour of the alarm
+std::vector<Read> readingsOf(AlarmId id) {
+    switch (id) {
+        case AlarmId::Fire: return {Read::BoosterBayTemp, Read::ShipBayTemp};
+        case AlarmId::CabinFalling: case AlarmId::CabinLow: return {Read::CabinPressure};
+        case AlarmId::AirSupplyFalling: return {Read::AirSupply};
+        case AlarmId::AirFlowHigh: return {Read::CabinAirFlow};
+        case AlarmId::SuitLow: return {Read::SuitOxygen};
+        case AlarmId::CabinHot: return {Read::CabinTemp};
+        case AlarmId::ShipOxygenFalling: return {Read::ShipOxygen};
+        case AlarmId::ShipMethaneFalling: return {Read::ShipMethane};
+        case AlarmId::ShipOxygenPressure: return {Read::ShipOxygenPressure};
+        case AlarmId::ShipMethanePressure: return {Read::ShipMethanePressure};
+        case AlarmId::BoosterOxygen: return {Read::BoosterOxygen};
+        case AlarmId::BusA: return {Read::VoltsA};
+        case AlarmId::BusB: return {Read::VoltsB};
+        case AlarmId::BatteryLow: return {Read::Battery};
+        case AlarmId::CoolantAFalling: return {Read::CoolantA};
+        case AlarmId::CoolantBFalling: return {Read::CoolantB};
+        case AlarmId::ElectronicsHot: return {Read::BayElectronics};
+        case AlarmId::SpinHigh: case AlarmId::SpinCreeping: return {Read::SpinX, Read::SpinY, Read::SpinZ};
+        case AlarmId::ThrusterFuelFalling: return {Read::ThrusterFuel};
+        case AlarmId::ShieldHot: return {Read::ShieldTemp};
+        default: return {};
+    }
+}
+
+Color stateColor(State s) { return s == State::On ? kGood : s == State::Starting ? kCyan : s == State::Failed ? kBad : s == State::Unknown ? kWarm : kDim; }
+
+// Which side of the planet is which, for the map: x to the pad, y east along the equator, z the poles
+struct Globe {
+    Vec3 pole = normalize(planet::spinVector()), pad = normalize(reject(Vec3{0, 1, 0}, pole)), east = cross(pole, pad);
+    Vec3 out(double lat, double lon) const { return pole * std::sin(lat) + (pad * std::cos(lon) + east * std::sin(lon)) * std::cos(lat); }
+    Vector2 place(const Vec3& ground) const {              // 0..1 across and down the map
+        const Vec3 d = normalize(ground + Vec3{0, planet::kRadius, 0});
+        return {float(0.5 + std::atan2(dot(d, east), dot(d, pad)) / (2 * kPi)), float(0.5 - std::asin(clamp(dot(d, pole), -1, 1)) / kPi)};
+    }
+};
+
+}  // namespace
+
+const char* name(Sheet s) {
+    static const char* const names[] = {"FLIGHT", "ALARMS", "ENGINES", "TANKS", "POWER", "COOLING", "CABIN AIR", "THRUSTERS", "HEAT SHIELD", "PARACHUTES", "ORBIT", "CHECKLIST", "CAMERAS"};
+    return names[size_t(s) % std::size(names)];
+}
+
+// ---- Drawing one half of a display --------------------------------------------------------------------
+
+struct Cockpit::Drawing {
+    Cockpit& c;
+    Hud& hud;
+    const Sim& sim;
+    const Autopilot& pilot;
+    const Player::Guide* guide;
+    Texture2D feed;
+    int display, half;
+    float x, y;                                            // where this half starts on the shared picture
+    const Panel& p = sim.panel();
+
+    void text(const std::string& s, float px, float py, float size, Color col, float align = 0, bool bold = true) const { hud.text(s, x + px, y + py, size, col, bold, align); }
+    void line(float x0, float y0, float x1, float y1, Color col, float thick = 3) const { DrawLineEx({x + x0, y + y0}, {x + x1, y + y1}, thick, col); }
+    void frame(Rectangle r, Color col, float thick = 3) const { DrawRectangleLinesEx({x + r.x, y + r.y, r.width, r.height}, thick, col); }
+    void fill(Rectangle r, Color col) const { DrawRectangleRec({x + r.x, y + r.y, r.width, r.height}, col); }
+    void touch(Rectangle r, std::function<void(Sim&)> go, const std::string& hint = "") const {
+        c.screens_[size_t(display)].hits.push_back({{r.x, y + r.y, r.width, r.height}, std::move(go), hint});
+    }
+    bool hovered(Rectangle r) const {
+        const Spot& o = c.over_;
+        return o.kind == Spot::Glass && o.index == display && CheckCollisionPointRec(o.at, {r.x, y + r.y, r.width, r.height});
+    }
+    // Something to touch: always the same look, so that it is clear what can be pressed
+    void button(Rectangle r, const std::string& s, std::function<void(Sim&)> go, Color ink = kInk, Color body = kKey, float size = 38, const std::string& hint = "") const {
+        fill(r, body);
+        frame(r, hovered(r) ? kInk : ColorLerp(body, kInk, 0.35f), hovered(r) ? 5.0f : 3.0f);
+        const float wide = MeasureTextEx(hud.font(true), s.c_str(), size, size * 0.03f).x;
+        size = std::min(size, size * (r.width - 20) / std::max(wide, 1.0f));
+        text(s, r.x + r.width / 2, r.y + (r.height - size) / 2 - 2, size, ink, 0.5f);
+        touch(r, std::move(go), hint);
+    }
+    // A switch, with the position it is in
+    void flip(Rectangle r, Switch s, const std::string& label = "") const {
+        const SwitchInfo& i = info(s);
+        const bool on = p.isOn(s), sure = c.sure(s), done = i.once && on;
+        const double ago = c.clock_ - c.touched_[size_t(s)];
+        const Color ink = on ? kGood : i.once ? kInk : kWarm;
+        fill(r, sure ? Color{92, 22, 16, 255} : kKey);
+        frame(r, sure ? kBad : hovered(r) ? kInk : ago < 4 ? kCyan : ColorLerp(kKey, kInk, 0.30f), hovered(r) || ago < 4 || sure ? 5.0f : 3.0f);
+        const float size = std::min(34.0f, r.height * 0.40f);
+        text(sure ? "PRESS AGAIN" : label.empty() ? i.label : label, r.x + r.width / 2, r.y + r.height * 0.08f, size, sure ? kInk : kDim, 0.5f, false);
+        text(on ? i.on : i.off, r.x + r.width / 2, r.y + r.height * 0.45f, size * 1.18f, ink, 0.5f);
+        if (ago < 4) text(name(c.toucher_[size_t(s)]), r.x + r.width - 8, r.y - 26, 24, kCyan, 1);
+        if (!done) touch(r, [this_ = &c, s](Sim& sm) { this_->flip(sm, s); }, std::string(i.label) + (i.guarded ? ": press twice" : on ? std::string(": set to ") + i.off : std::string(": set to ") + i.on));
+    }
+    void test(Rectangle r, Check k) const {
+        const CheckState& s = p.check(k);
+        if (s.running) {
+            const float share = float(clamp((sim.time() - s.started) / std::max(1.0, s.ends - s.started), 0, 1));
+            fill(r, kKey);
+            fill({r.x, r.y, r.width * share, r.height}, {24, 74, 96, 255});
+            frame(r, kCyan);
+            text(print("%.0f s left", std::max(0.0, s.ends - sim.time())), r.x + r.width / 2, r.y + r.height / 2 - 20, 36, kInk, 0.5f);
+        } else button(r, info(k).label, [k](Sim& sm) { sm.run(k, Who::You); }, kInk, kKey, std::min(36.0f, r.height * 0.6f), info(k).about);
+    }
+    void result(float px, float py, float wide, Check k) const {
+        const CheckState& s = p.check(k);
+        if (s.done) hud.paragraph(s.result, x + px, y + py, 32, wide, kInk);
+        else if (!s.running) hud.paragraph(info(k).about, x + px, y + py, 30, wide, kDim);
+    }
+
+    Color colorOf(Read r) const {
+        for (const Alert& a : p.alarms()) if (a.active) for (Read q : readingsOf(a.id)) if (q == r) return levelColor(a.level);
+        return kInk;
+    }
+    static std::string show(Read r, const Reading& v) { return v.health == Health::Dead ? "- - -" : number(v.value, info(r).digits); }
+    // One number with its unit. A dead sensor shows dashes, one at the end of its scale is marked.
+    void value(Read r, float px, float py, float size, float align = 0, bool unit = true) const {
+        const Reading v = p.reading(r);
+        const std::string s = show(r, v);
+        const Color col = v.health == Health::Good ? colorOf(r) : kWarm;
+        const float u = size * 0.55f, gap = 8, wide = unit ? wideOf(info(r).unit, u) + gap : 0;
+        const float at = align > 0 ? px - wide * align : px;
+        text(s, at, py, size, col, align);
+        if (unit) text(info(r).unit, align >= 1 ? px : at + wideOf(s, size) * (1 - align) + gap, py + size * 0.36f, u, kDim, align >= 1 ? 1.0f : 0.0f, false);
+        if (v.health == Health::OffScale) text("OFF SCALE", px, py - 24, 24, kWarm, align);
+    }
+    float wideOf(const std::string& s, float size) const { return MeasureTextEx(hud.font(true), s.c_str(), size, size * 0.03f).x; }
+    // A line in a table: name, the sensors one can choose between, and how fast it changes
+    void row(Read r, float py, float px = 24, float wide = 976, const char* label = nullptr) const {
+        const ReadInfo& i = info(r);
+        const float right = px + wide;
+        text(label ? label : i.label, px, py + 6, 36, kDim, 0, false);
+        if (i.channels < 2) value(r, right, py, 46, 1);
+        else {
+            const int from = p.source(r);
+            const bool differ = p.disagree(r);
+            for (int k = 0; k < 2; ++k) {
+                const Reading v = p.reading(r, k);
+                const Rectangle box{right - 300 + float(k) * 156, py - 2, 144, 50};
+                const bool chosen = from == k || (from < 0 && k == (p.reading(r, 0).health == Health::Good || p.reading(r, 1).health != Health::Good ? 0 : 1));
+                fill(box, chosen ? Color{26, 42, 56, 255} : kNight);
+                frame(box, hovered(box) ? kInk : chosen ? kCyan : kLine, 3);
+                text(show(r, v), box.x + box.width / 2, py + 1, 42, v.health != Health::Good || differ ? kWarm : chosen ? colorOf(r) : kDim, 0.5f);
+                touch(box, [r, k, chosen, from](Sim& sm) { sm.choose(r, chosen && from >= 0 ? -1 : k); }, std::string("Believe sensor ") + (k ? "2" : "1"));
+            }
+            text(i.unit, right - 316, py + 10, 28, kDim, 1, false);
+            line(px, py + 56, right, py + 56, Fade(kLine, 0.5f), 2);
+            return;
+        }
+        line(px, py + 56, right, py + 56, Fade(kLine, 0.5f), 2);
+    }
+    // The last ten minutes of a reading
+    void trend(Read r, Rectangle box, const char* label, double least) const {
+        fill(box, kNight);
+        frame(box, kLine, 2);
+        text(label, box.x + 12, box.y + 6, 26, kDim, 0, false);
+        const double now = sim.time();
+        double low = 1e18, high = -1e18;
+        for (const Past& q : c.past_) if (now - q.time < kSpan) { low = std::min(low, double(q.value[size_t(r)])); high = std::max(high, double(q.value[size_t(r)])); }
+        if (low > high) return;
+        if (high - low < least) { const double m = (high + low) / 2; low = m - least / 2; high = m + least / 2; }
+        const float top = box.y + 42, tall = box.height - 54, left = box.x + 12, wide = box.width - 110;
+        auto at = [&](const Past& q) { return Vector2{x + left + wide * float(1 - (now - q.time) / kSpan), y + top + tall * float(1 - (q.value[size_t(r)] - low) / (high - low))}; };
+        for (int i = 0; i <= 2; ++i) line(left, top + tall * float(i) / 2, left + wide, top + tall * float(i) / 2, Fade(kLine, 0.6f), 2);
+        const Past* before = nullptr;
+        for (const Past& q : c.past_) {
+            if (now - q.time >= kSpan) continue;
+            if (before) DrawLineEx(at(*before), at(q), 4, colorOf(r));
+            before = &q;
+        }
+        const int digits = high - low < 3 ? 2 : high - low < 30 ? 1 : 0;
+        text(number(high, digits), box.x + box.width - 10, top - 12, 24, kDim, 1, false);
+        text(number(low, digits), box.x + box.width - 10, top + tall - 16, 24, kDim, 1, false);
+        text("10 min", left + 2, top + tall - 24, 20, Fade(kDim, 0.7f), 0, false);
+    }
+    void bar(Rectangle r, double share, Color col) const {
+        fill(r, {18, 26, 36, 255});
+        fill({r.x, r.y, r.width * float(clamp(share, 0, 1)), r.height}, col);
+        frame(r, kLine, 2);
+    }
+    void feedBox(Rectangle r) const {
+        if (feed.id) DrawTexturePro(feed, {0, 0, float(feed.width), -float(feed.height)}, {x + r.x, y + r.y, r.width, r.height}, {0, 0}, 0, WHITE);
+        frame(r, kLine, 3);
+    }
+};
+
+// ---- The pages -------------------------------------------------------------------------------------------
+
+void Cockpit::flight(Drawing& d) {
+    const Body* home = d.sim.crewBody();
+    if (!home) return;
+    const Panel& p = d.p;
+    const bool brain = p.computer(0) == State::On || p.computer(1) == State::On || p.computer(2) == State::On || d.sim.scenario().id != "orbit-strike";
+    const Vector2 c{512, 330};
+    const float r = 218;
+    const Vector2 mid{d.x + c.x, d.y + c.y};
+    // Attitude: a ball that stays level while the ship turns round it
+    const Vec3 up = normalize(home->pos), X = home->rot.rotate({1, 0, 0}), Y = home->rot.rotate({0, 0, 1}), Z = home->rot.rotate({0, 1, 0});
+    auto seen = [&](const Vec3& v) { return Vec3{dot(v, X), dot(v, Y), dot(v, Z)}; };
+    auto at = [&](const Vec3& v) { return Vector2{mid.x + r * float(v.x), mid.y - r * float(v.y)}; };
+    if (brain) {
+        const Vec3 u = seen(up);
+        const double flat = std::hypot(u.x, u.y);
+        const Vec3 G = flat > 1e-4 ? Vec3{-u.x / flat, -u.y / flat, 0} : Vec3{0, -1, 0}, A{-G.y, G.x, 0};
+        Vec3 H = normalize(cross(u, A));
+        if (H.z < 0) H = -H;
+        DrawCircleV(mid, r, {30, 92, 156, 255});
+        for (int i = 0; i < 40; ++i) {
+            const double t0 = kPi * i / 40, t1 = kPi * (i + 1) / 40;
+            const Vector2 q[4] = {at(A * std::cos(t0) + H * std::sin(t0)), at(A * std::cos(t1) + H * std::sin(t1)), at(A * std::cos(t1) + G * std::sin(t1)), at(A * std::cos(t0) + G * std::sin(t0))};
+            const Color earth{92, 66, 42, 255};
+            for (auto [a, b, e] : {std::array{0, 1, 2}, std::array{0, 2, 3}, std::array{2, 1, 0}, std::array{3, 2, 0}}) DrawTriangle(q[a], q[b], q[e], earth);
+        }
+        if (u.z < -0.9999) DrawCircleV(mid, r, {92, 66, 42, 255});
+        const Vec3 north = normalize(reject(planet::spinVector(), up)), east = cross(north, up);
+        auto dir = [&](double tilt, double head) { return seen((north * std::cos(head) + east * std::sin(head)) * std::cos(tilt) + up * std::sin(tilt)); };
+        auto arc = [&](auto point, int n, Color col, float thick) {
+            Vec3 last = point(0);
+            for (int i = 1; i <= n; ++i) { const Vec3 q = point(double(i) / n); if (q.z > 0 && last.z > 0) DrawLineEx(at(last), at(q), thick, col); last = q; }
+        };
+        for (int deg = -80; deg <= 80; deg += 20) arc([&](double t) { return dir(deg * kDeg, t * 2 * kPi); }, 72, Fade(WHITE, deg ? 0.32f : 1.0f), deg ? 2.0f : 5.0f);
+        for (int h = 0; h < 12; ++h) arc([&](double t) { return dir(lerp(-80, 80, t) * kDeg, h * kPi / 6); }, 24, Fade(WHITE, h % 3 ? 0.18f : 0.42f), 2);
+        const char* const points[] = {"N", "E", "S", "W"};
+        for (int h = 0; h < 4; ++h) { const Vec3 q = dir(0, h * kPi / 2); if (q.z > 0.25) d.text(points[h], at(q).x - d.x, at(q).y - d.y - 40, 34, kInk, 0.5f); }
+        for (int deg = -60; deg <= 60; deg += 20) for (int h = 0; h < 4; ++h) if (const Vec3 q = dir(deg * kDeg, h * kPi / 2 + 0.05); deg && q.z > 0.45) d.text(std::to_string(std::abs(deg)), at(q).x - d.x, at(q).y - d.y - 14, 24, Fade(WHITE, 0.8f), 0, false);
+        // Where it is really going, and where the program wants the nose
+        const Vec3 way = home->vel - (length(home->pos) - planet::kRadius < 100000 ? planet::airVelocity(home->pos) : Vec3{});
+        if (length(way) > 15) {
+            const Vec3 q = seen(normalize(way));
+            const bool ahead = q.z >= 0;
+            const Vec3 s = ahead ? q : -q;
+            const Vector2 a = at(s * 0.97);
+            DrawRing(a, 13, 18, 0, 360, 24, kGood);
+            if (ahead) { DrawLineEx({a.x - 32, a.y}, {a.x - 16, a.y}, 5, kGood); DrawLineEx({a.x + 16, a.y}, {a.x + 32, a.y}, 5, kGood); DrawLineEx({a.x, a.y - 30}, {a.x, a.y - 16}, 5, kGood); }
+            else { DrawLineEx({a.x - 12, a.y - 12}, {a.x + 12, a.y + 12}, 5, kGood); DrawLineEx({a.x + 12, a.y - 12}, {a.x - 12, a.y + 12}, 5, kGood); }
+        }
+        if (home->active()) {
+            const Vec3 want = home == d.sim.stack() ? d.guide ? d.pilot.advice(kStack).nose : d.sim.command[kStack].nose : d.guide ? d.pilot.advice(kCapsule).nose : d.sim.command[kCapsule].nose;
+            Vec3 q = seen(normalize(want, {0, 1, 0}));
+            if (q.z < 0) { const double l = std::hypot(q.x, q.y); q = l > 1e-3 ? Vec3{q.x / l, q.y / l, 0} : Vec3{0, 1, 0}; }
+            const Vector2 a = at(q * 0.97);
+            DrawLineEx({a.x - 30, a.y}, {a.x + 30, a.y}, 6, kGuide); DrawLineEx({a.x, a.y - 30}, {a.x, a.y + 30}, 6, kGuide);
+        }
+    } else {
+        DrawCircleV(mid, r, {26, 8, 6, 255});
+        DrawLineEx({mid.x - r * 0.7f, mid.y - r * 0.7f}, {mid.x + r * 0.7f, mid.y + r * 0.7f}, 8, kBad);
+        DrawLineEx({mid.x + r * 0.7f, mid.y - r * 0.7f}, {mid.x - r * 0.7f, mid.y + r * 0.7f}, 8, kBad);
+        d.fill({c.x - 150, c.y - 30, 300, 60}, kBack);
+        d.text("NO ATTITUDE", c.x, c.y - 24, 48, kBad, 0.5f);
+    }
+    DrawRing(mid, r, r + 9, 0, 360, 72, kLine);
+    for (int i = 0; i < 36; ++i) { const float a = float(i * 10 * kDeg), k = i % 9 ? 12.0f : 26.0f; DrawLineEx({mid.x + (r + 9) * std::cos(a), mid.y + (r + 9) * std::sin(a)}, {mid.x + (r + 9 + k) * std::cos(a), mid.y + (r + 9 + k) * std::sin(a)}, 3, kDim); }
+    for (float s : {-1.0f, 1.0f}) { DrawLineEx({mid.x + s * 34, mid.y}, {mid.x + s * 104, mid.y}, 9, kWarm); DrawLineEx({mid.x + s * 34, mid.y}, {mid.x + s * 34, mid.y + 20}, 9, kWarm); }
+    DrawCircleV(mid, 7, kWarm);
+
+    auto stat = [&](Read what, float py, const char* label, bool right = false) {
+        d.text(label, right ? 1000.0f : 24.0f, py, 30, kDim, right ? 1.0f : 0.0f, false);
+        d.value(what, right ? 1000.0f : 24.0f, py + 26, 62, right ? 1.0f : 0.0f);
+    };
+    stat(Read::Speed, 76, "SPEED");
+    stat(Read::GForce, 190, "G-FORCE");
+    stat(Read::AirPressure, 304, "AIR ON HULL");
+    stat(Read::Altitude, 76, "ALTITUDE", true);
+    stat(Read::ClimbRate, 190, "CLIMB", true);
+    stat(Read::OrbitHigh, 304, "HIGH POINT", true);
+    stat(Read::OrbitLow, 418, "LOW POINT", true);
+    // Turn rates, as bars from the middle
+    const Read spins[] = {Read::SpinX, Read::SpinY, Read::SpinZ};
+    const char* const words[] = {"PITCH", "ROLL", "YAW"};
+    for (int i = 0; i < 3; ++i) {
+        const float py = 432 + float(i) * 42;
+        const Reading v = p.reading(spins[i]);
+        d.text(words[i], 24, py, 28, kDim, 0, false);
+        d.fill({104, py + 6, 120, 20}, {18, 26, 36, 255});
+        const float k = float(clamp(v.value / 6, -1, 1)) * 60;
+        d.fill({k < 0 ? 164 + k : 164, py + 6, std::abs(k), 20}, d.colorOf(spins[i]).g < 100 ? kBad : kCyan);
+        d.line(164, py + 2, 164, py + 30, kInk);
+        d.text(Drawing::show(spins[i], v), 292, py - 2, 32, v.health == Health::Good ? d.colorOf(spins[i]) : kWarm, 1);
+    }
+    // What the program does, or what the person at the stick should do next
+    if (d.guide) {
+        const Player::Guide& g = *d.guide;
+        const Rectangle box{300, 572, 560, 58};
+        if (!g.step.empty()) d.button(box, g.step, [this](Sim&) { stepAsked = true; }, g.ready ? kNight : kInk, g.ready ? kGuide : kKey, 36, "The next step");
+        else d.text(g.title, 512, 582, 36, kGuide, 0.5f);
+        d.bar({880, 590, 130, 22}, g.throttle, kInk);
+        d.fill({880 + 130 * float(clamp(g.wanted, 0, 1)) - 3, 580, 6, 42}, kGuide);
+    } else {
+        const std::string phase = home == d.sim.stack() ? name(d.pilot.phase()) : name(d.pilot.capsulePhase());
+        d.text(phase, 512, 584, 40, kCyan, 0.5f);
+    }
+}
+
+void Cockpit::orbit(Drawing& d) {
+    const Body* home = d.sim.crewBody();
+    if (!home) return;
+    static const Globe globe;
+    const Rectangle box{12, 68, 1000, 440};
+    if (map_.id) DrawTexturePro(map_, {0, 0, float(map_.width), float(map_.height)}, {d.x + box.x, d.y + box.y, box.width, box.height}, {0, 0}, 0, WHITE);
+    for (int i = 1; i < 12; ++i) d.line(box.x + box.width * float(i) / 12, box.y, box.x + box.width * float(i) / 12, box.y + box.height, Fade(kInk, 0.10f), 2);
+    for (int i = 1; i < 6; ++i) d.line(box.x, box.y + box.height * float(i) / 6, box.x + box.width, box.y + box.height * float(i) / 6, Fade(kInk, i == 3 ? 0.28f : 0.10f), 2);
+    auto spot = [&](const Vector2& q) { return Vector2{d.x + box.x + q.x * box.width, d.y + box.y + q.y * box.height}; };
+    // The way ahead for one and a half rounds: coasting, no air
+    Vec3 pos = home->pos, vel = home->vel;
+    double t = d.sim.time(), pass = -1;
+    constexpr double h = 15;
+    Vector2 last = globe.place(planet::toGround(pos, t));
+    const bool aloft = planet::altitude(pos) > 60000;
+    for (int i = 0; aloft && i < 560; ++i) {
+        vel += planet::gravity(pos) * (h / 2); pos += vel * h; vel += planet::gravity(pos) * (h / 2); t += h;
+        if (planet::altitude(pos) < 0) break;
+        const Vector2 q = globe.place(planet::toGround(pos, t));
+        if (std::abs(q.x - last.x) < 0.5f && i % 3 != 2) DrawLineEx(spot(last), spot(q), 4, Fade(kGuide, float(1 - i / 640.0)));
+        if (pass < 0 && i > 30 && last.x < 0.5f && q.x >= 0.5f && q.x - last.x < 0.5f) pass = t - d.sim.time();
+        last = q;
+    }
+    const Vector2 base = spot({0.5f, globe.place({0, 0, 0}).y}), here = spot(globe.place(planet::toGround(home->pos, d.sim.time())));
+    DrawRectangleLinesEx({base.x - 11, base.y - 11, 22, 22}, 4, kGood);
+    d.text("BASE", base.x - d.x + 18, base.y - d.y - 30, 28, kGood);
+    const float beat = float(std::fmod(clock_, 1.6) / 1.6);
+    DrawRing(here, 12 + 26 * beat, 15 + 26 * beat, 0, 360, 32, Fade(kInk, 1 - beat));
+    DrawCircleV(here, 10, kInk);
+    d.frame(box, kLine);
+    auto stat = [&](Read r, float px, const char* label) { d.text(label, px, 518, 28, kDim, 0, false); d.value(r, px, 544, 54); };
+    stat(Read::OrbitLow, 24, "LOW POINT");
+    stat(Read::OrbitHigh, 270, "HIGH POINT");
+    d.text("OVER THE BASE IN", 520, 518, 28, kDim, 0, false);
+    d.text(pass < 0 ? "- - -" : print("%.0f min", pass / 60), 520, 544, 54, kInk);
+    d.flip({772, 522, 240, 104}, Switch::ComeHomeNow, "COME HOME");
+}
+
+void Cockpit::engines(Drawing& d) {
+    const Body* stack = d.sim.stack();
+    const bool booster = stack && stack->has(ModuleKind::Booster), ship = d.p.ship();
+    auto engine = [&](float px, float py, float r, int i, Switch s, const std::string& label, double pressure) {
+        const State st = d.p.engine(i);
+        const Vector2 c{d.x + px, d.y + py};
+        const Rectangle area{px - r, py - r, 2 * r, 2 * r};
+        DrawCircleV(c, r, {14, 22, 31, 255});
+        if (pressure > 0.02) DrawCircleV(c, r * float(0.35 + 0.60 * clamp(pressure, 0, 1)), Fade(kGood, 0.55f));
+        if (st == State::Failed) { DrawLineEx({c.x - r * 0.6f, c.y - r * 0.6f}, {c.x + r * 0.6f, c.y + r * 0.6f}, 6, kBad); DrawLineEx({c.x + r * 0.6f, c.y - r * 0.6f}, {c.x - r * 0.6f, c.y + r * 0.6f}, 6, kBad); }
+        DrawRing(c, r - (d.hovered(area) ? 7.0f : 4.0f), r, 0, 360, 40, !d.p.isOn(s) ? kWarm : stateColor(st));
+        d.text(label, px, py - 19, 36, kInk, 0.5f);
+        d.touch(area, [this, s](Sim& sm) { flip(sm, s); }, std::string(info(s).label) + ", " + (d.p.isOn(s) ? "armed. Press to shut it off" : "off. Press to arm it"));
+    };
+    const Gauges& g = d.sim.gauges();
+    d.text(booster ? "BOOSTER" : ship ? "SHIP" : "CAPSULE", 24, 70, 34, kCyan);
+    const Vector2 mid{270, 335};
+    if (booster) {
+        engine(mid.x, mid.y, 52, 0, Switch::Booster1, "1", g.booster[0].chamberPressure);
+        for (int i = 1; i < 9; ++i) { const float a = float((i - 1) * kPi / 4 - kPi / 2); engine(mid.x + 176 * std::cos(a), mid.y + 176 * std::sin(a), 52, i, Switch(int(Switch::Booster1) + i), std::to_string(i + 1), g.booster[size_t(i)].chamberPressure); }
+    } else if (ship) {
+        for (int i = 0; i < 3; ++i) { const float a = float(i * 2 * kPi / 3 - kPi / 2); engine(mid.x + 92 * std::cos(a), mid.y + 92 * std::sin(a), 74, 9 + i, Switch(int(Switch::Main1) + i), std::to_string(i + 1), g.shipMain[size_t(i)].chamberPressure); }
+        for (int i = 0; i < 4; ++i) { const float a = float(i * kPi / 2 + kPi / 4); engine(mid.x + 222 * std::cos(a), mid.y + 222 * std::sin(a), 40, 12 + i, Switch(int(Switch::Backup1) + i), "B" + std::to_string(i + 1), g.shipBackup[size_t(i)].chamberPressure); }
+    } else {
+        for (int i = 0; i < 8; ++i) { const float a = float((i / 2) * kPi / 2 + (i % 2 ? 0.28 : -0.28) + kPi / 4); const Vector2 c{d.x + mid.x + 170 * std::cos(a), d.y + mid.y + 170 * std::sin(a)}; DrawCircleV(c, 38, {14, 22, 31, 255}); DrawCircleV(c, 34 * float(g.escape[size_t(i)].chamberPressure), Fade(kGood, 0.6f)); DrawRing(c, 34, 38, 0, 360, 32, kDim); }
+    }
+    // State of each, in words, and the bay
+    float py = 76;
+    if (ship && !booster) for (int i = 0; i < 7; ++i) {
+        const State st = d.p.engine(9 + i);
+        d.text(i < 3 ? "Main " + std::to_string(i + 1) : "Backup " + std::to_string(i - 2), 540, py, 34, kDim, 0, false);
+        d.text(name(st), 1000, py - 2, 36, stateColor(st), 1);
+        py += 39;
+    } else if (booster) for (int i = 0; i < 9; ++i) {
+        const State st = d.p.engine(i);
+        d.text("Engine " + std::to_string(i + 1), 540, py, 30, kDim, 0, false);
+        d.text(name(st), 1000, py - 2, 32, stateColor(st), 1);
+        py += 31;
+    } else d.row(Read::CapsuleFuel, 90, 540, 460, "Fuel");
+    if (ship) {
+        d.row(booster ? Read::BoosterBayTemp : Read::ShipBayTemp, 366, 540, 460, "Bay");
+        d.trend(booster ? Read::BoosterBayTemp : Read::ShipBayTemp, {540, 432, 460, 104}, "BAY TEMPERATURE", 40);
+        d.flip({540, 546, 222, 86}, booster ? Switch::BoosterBottle : Switch::ShipBottle, "Fire bottle");
+        d.test({778, 546, 222, 86}, Check::Engines);
+    }
+    if (d.p.check(Check::Engines).done && !booster) d.hud.paragraph(d.p.check(Check::Engines).result, d.x + 24, d.y + 584, 26, 500, kInk);
+}
+
+void Cockpit::tanks(Drawing& d) {
+    const Body* stack = d.sim.stack();
+    const bool booster = stack && stack->has(ModuleKind::Booster);
+    if (!d.p.ship()) { d.text("SHIP NOT CONNECTED", 512, 300, 48, kDim, 0.5f); return; }
+    d.text(booster ? "BOOSTER" : "SHIP", 24, 586, 34, kCyan);
+    const Read level[] = {booster ? Read::BoosterOxygen : Read::ShipOxygen, booster ? Read::BoosterMethane : Read::ShipMethane};
+    const Read press[] = {booster ? Read::BoosterOxygenPressure : Read::ShipOxygenPressure, booster ? Read::BoosterMethanePressure : Read::ShipMethanePressure};
+    const char* const names[] = {"OXYGEN", "METHANE"};
+    for (int i = 0; i < 2; ++i) {
+        const float cx = 150 + float(i) * 230;
+        const Rectangle tank{cx - 80, 200, 160, 270};
+        const Reading v = d.p.reading(level[i]);
+        const float share = float(clamp(v.value / 100, 0, 1));
+        // Pressure gas comes in at the top through a valve, the engines drink at the bottom
+        const bool open = booster || d.p.isOn(i ? Switch::MethaneGas : Switch::OxygenGas);
+        d.line(cx, 124, cx, 200, open ? kCyan : kLine, 6);
+        d.line(cx, 470, cx, 540, kInk, 6); d.line(cx, 540, 265, 540, kInk, 6);
+        DrawRectangleRounded({d.x + tank.x, d.y + tank.y, tank.width, tank.height}, 0.55f, 12, {12, 19, 27, 255});
+        BeginScissorMode(int(d.x + tank.x), int(d.y + tank.y + tank.height * (1 - share)), int(tank.width), int(tank.height * share) + 1);
+        DrawRectangleRounded({d.x + tank.x + 5, d.y + tank.y + 5, tank.width - 10, tank.height - 10}, 0.55f, 12, i ? Color{120, 92, 34, 255} : Color{32, 96, 136, 255});
+        EndScissorMode();
+        DrawRectangleRoundedLinesEx({d.x + tank.x, d.y + tank.y, tank.width, tank.height}, 0.55f, 12, 4, kDim);
+        d.text(names[i], cx, 214, 30, kInk, 0.5f, false);
+        d.value(level[i], cx + 6, 296, 54, 0.5f);
+        d.value(press[i], cx + 6, 384, 40, 0.5f);
+        if (!booster) d.flip({cx - 96, 92, 192, 74}, i ? Switch::MethaneGas : Switch::OxygenGas, "Gas in");
+    }
+    d.line(265, 540, 265, 580, kInk, 6);
+    d.text("ENGINES", 265, 582, 32, kDim, 0.5f, false);
+    d.row(level[0], 76, 540, 460, "Oxygen");
+    d.row(level[1], 140, 540, 460, "Methane");
+    d.row(press[0], 204, 540, 460, "Ox. gas");
+    d.row(press[1], 268, 540, 460, "Me. gas");
+    d.trend(level[0], {540, 338, 460, 102}, "OXYGEN LEVEL", 0.6);
+    d.trend(level[1], {540, 446, 460, 102}, "METHANE LEVEL", 0.6);
+    if (!booster) d.flip({540, 556, 222, 78}, Switch::DumpFuel);
+    d.test({778, 556, 222, 78}, Check::Sensors);
+}
+
+void Cockpit::power(Drawing& d) {
+    const Panel& p = d.p;
+    const Read volts[] = {Read::VoltsA, Read::VoltsB}, amps[] = {Read::AmpsA, Read::AmpsB};
+    const Switch cells[] = {Switch::FuelCellA, Switch::FuelCellB};
+    const float bus = 262;
+    for (int i = 0; i < 2; ++i) {
+        const float left = i ? 560.0f : 24.0f, mid = left + 220;
+        const Color wire = p.powered(i) ? kGood : kLine;
+        if (p.ship()) {
+            d.flip({left, 76, 210, 88}, cells[i], i ? "FUEL CELL B" : "FUEL CELL A");
+            d.value(amps[i], left + 440, 92, 54, 1);
+            d.line(left + 105, 164, left + 105, bus, p.isOn(cells[i]) ? kGood : kLine, 7);
+        }
+        d.line(left, bus, left + 440, bus, wire, 14);
+        d.text(i ? "BUS B" : "BUS A", left + 140, bus - 52, 36, kInk);
+        d.value(volts[i], left + 440, bus - 64, 54, 1);
+        // What hangs on it
+        const Switch comp = i ? Switch::Computer2 : Switch::Computer1, pump = i ? Switch::PumpB : Switch::PumpA;
+        d.line(left + 100, bus, left + 100, 300, wire, 5); d.line(mid + 110, bus, mid + 110, 300, wire, 5);
+        d.flip({left, 300, 210, 88}, comp);
+        const State st = p.computer(i);
+        d.text(name(st), left + 105, 392, 32, stateColor(st), 0.5f);
+        d.flip({left + 230, 300, 210, 88}, pump);
+        d.text(i ? "RIGHT SCREENS" : "LEFT SCREENS", left + 335, 392, 28, p.powered(i) ? kGood : kBad, 0.5f, false);
+    }
+    d.line(464, bus, 560, bus, p.isOn(Switch::BusTie) ? kGood : kLine, 5);
+    d.flip({412, 440, 200, 88}, Switch::BusTie, "JOIN A + B");
+    if (!p.isOn(Switch::BusTie)) d.fill({494, bus - 14, 34, 28}, kBack);
+    d.text("CAPSULE", 24, 440, 34, kCyan);
+    d.flip({24, 484, 210, 88}, Switch::CapsuleBattery, "BATTERY");
+    d.value(Read::Battery, 250, 500, 54);
+    d.flip({24, 584, 340, 50}, Switch::PowerSaver);
+    d.flip({640, 484, 210, 88}, Switch::Computer3);
+    d.text(name(p.computer(2)), 870, 506, 36, stateColor(p.computer(2)));
+    d.trend(Read::AmpsA, {380, 540, 310, 94}, "CELL A, AMPS", 40);
+    d.trend(Read::AmpsB, {702, 582, 310, 52}, "CELL B, AMPS", 40);
+}
+
+void Cockpit::cooling(Drawing& d) {
+    const Panel& p = d.p;
+    for (int i = 0; i < 2; ++i) {
+        const float left = i ? 536.0f : 24.0f;
+        const Switch valve = i ? Switch::CoolantValveB : Switch::CoolantValveA, pump = i ? Switch::PumpB : Switch::PumpA;
+        const Read level = i ? Read::CoolantB : Read::CoolantA;
+        const bool flows = p.isOn(valve) && p.isOn(pump) && p.reading(level).value > 3;
+        d.text(i ? "LOOP B" : "LOOP A", left, 70, 34, kCyan);
+        // A closed ring: radiator outside, pump, valve, electronics
+        const Rectangle ring{left + 40, 136, 384, 176};
+        d.frame(ring, flows ? kCyan : kLine, 7);
+        if (flows) for (int k = 0; k < 8; ++k) {     // drops that move with the flow
+            float s = float(std::fmod(clock_ * 0.12 + k / 8.0, 1.0)) * 2 * (ring.width + ring.height);
+            Vector2 q{ring.x, ring.y};
+            if (s < ring.width) q.x += s; else if ((s -= ring.width) < ring.height) { q.x += ring.width; q.y += s; }
+            else if ((s -= ring.height) < ring.width) { q.x += ring.width - s; q.y += ring.height; } else q.y += ring.height - (s - ring.width);
+            DrawCircleV({d.x + q.x, d.y + q.y}, 8, kInk);
+        }
+        d.fill({left + 132, 112, 200, 48}, kNight); d.frame({left + 132, 112, 200, 48}, kDim); d.text("RADIATOR", left + 232, 118, 34, kDim, 0.5f, false);
+        d.value(level, left + 232, 196, 58, 0.5f);
+        d.flip({left, 276, 200, 84}, pump, "PUMP");
+        d.flip({left + 264, 276, 200, 84}, valve, "VALVE");
+        d.trend(level, {left, 376, 464, 100}, i ? "LOOP B COOLANT" : "LOOP A COOLANT", 4);
+    }
+    d.row(Read::BayElectronics, 492, 24, 610);
+    d.trend(Read::BayElectronics, {24, 552, 610, 82}, "ELECTRONICS BAY", 6);
+    d.text("Computers stop at 70 C", 1000, 496, 30, kDim, 1, false);
+    d.flip({660, 540, 340, 94}, Switch::PowerSaver);
+}
+
+void Cockpit::cabin(Drawing& d) {
+    d.row(Read::CabinPressure, 74, 24, 560, "Pressure");
+    d.row(Read::CabinTemp, 136, 24, 560, "Temperature");
+    d.row(Read::CabinAirFlow, 198, 24, 560, "Air going in");
+    d.row(Read::AirSupply, 260, 24, 560, "Air supply left");
+    d.row(Read::SuitPressure, 322, 24, 560, "Suit pressure");
+    d.row(Read::SuitOxygen, 384, 24, 560, "Suit oxygen");
+    d.trend(Read::CabinPressure, {612, 72, 400, 178}, "CABIN PRESSURE", 2);
+    d.trend(Read::CabinAirFlow, {612, 260, 400, 178}, "AIR GOING IN", 1);
+    d.flip({24, 456, 270, 88}, Switch::SuitsSealed);
+    d.flip({314, 456, 270, 88}, Switch::CabinAir, "Air supply");
+    d.test({24, 560, 270, 72}, Check::FindHole);
+    d.test({314, 560, 270, 72}, Check::PatchHole);
+    const Check last = d.p.check(Check::PatchHole).done || d.p.check(Check::PatchHole).running ? Check::PatchHole : Check::FindHole;
+    d.result(612, 456, 396, last);
+}
+
+void Cockpit::thrusters(Drawing& d) {
+    if (!d.p.ship()) {
+        d.text("CAPSULE", 24, 70, 34, kCyan);
+        for (int i = 0; i < 4; ++i) d.flip({24 + float(i % 2) * 260, 130 + float(i / 2) * 130, 240, 104}, Switch(int(Switch::CapsulePod1) + i));
+        d.row(Read::CapsuleThrusterFuel, 420, 24, 500, "Fuel");
+    } else {
+        // Seen from behind: two groups forward, two aft
+        const Vector2 at[] = {{150, 176}, {410, 176}, {150, 436}, {410, 436}};
+        const char* const words[] = {"FRONT LEFT", "FRONT RIGHT", "AFT LEFT", "AFT RIGHT"};
+        d.frame({224, 100, 112, 420}, kLine, 4);
+        d.text("NOSE", 280, 106, 28, kDim, 0.5f, false);
+        d.text("TAIL", 280, 484, 28, kDim, 0.5f, false);
+        for (int i = 0; i < 4; ++i) {
+            const Vector2 c = at[i];
+            d.flip({c.x - 116, c.y - 52, 232, 92}, Switch(int(Switch::PodA) + i), std::string("GROUP ") + char('A' + i));
+            d.text(words[i], c.x, c.y - 84, 26, kDim, 0.5f, false);
+            for (int k = 0; k < 3; ++k) {
+                const bool on = d.p.jet(i * 3 + k);
+                const Vector2 j{d.x + c.x - 60 + float(k) * 60, d.y + c.y + 70};
+                DrawCircleV(j, 17, on ? kGood : Color{16, 24, 33, 255});
+                DrawRing(j, 17, 21, 0, 360, 28, on ? kInk : kLine);
+            }
+        }
+        d.row(Read::ThrusterFuel, 560, 24, 500, "Fuel");
+    }
+    d.text("TURNING", 580, 70, 34, kCyan);
+    d.row(Read::SpinX, 112, 580, 420, "Pitch");
+    d.row(Read::SpinY, 176, 580, 420, "Roll");
+    d.row(Read::SpinZ, 240, 580, 420, "Yaw");
+    d.trend(d.p.ship() ? Read::ThrusterFuel : Read::CapsuleThrusterFuel, {580, 312, 420, 116}, "FUEL", 2);
+    if (d.p.ship()) { d.test({580, 442, 420, 70}, Check::Thrusters); d.result(580, 524, 420, Check::Thrusters); }
+}
+
+void Cockpit::shield(Drawing& d) {
+    d.row(Read::ShieldTemp, 74, 24, 470, "Behind it");
+    d.row(Read::HullTemp, 138, 24, 470, "Hull");
+    d.trend(Read::ShieldTemp, {24, 214, 470, 190}, "BEHIND THE SHIELD", 30);
+    d.test({24, 420, 470, 80}, Check::Shield);
+    d.result(24, 514, 470, Check::Shield);
+    const CheckState& s = d.p.check(Check::Shield);
+    const Rectangle box{520, 76, 492, 280};
+    if (s.running) { d.feedBox(box); d.text("LIVE", 536, 84, 30, kBad); }
+    else { d.fill(box, kNight); d.frame(box, kLine); d.text("CAMERA OFF", 766, 196, 38, kDim, 0.5f); }
+    if (d.p.shieldSeen() >= 0) {
+        d.text("LOOKED GOOD", 520, 380, 34, kDim, 0, false);
+        d.text(print("%.0f%%", d.p.shieldSeen() * 100), 1008, 370, 58, d.p.shieldSeen() > 0.97 ? kGood : d.p.shieldSeen() > 0.8 ? kWarm : kBad, 1);
+        d.bar({520, 440, 492, 26}, d.p.shieldSeen(), kInk);
+    } else d.text("NOBODY HAS LOOKED YET", 766, 390, 36, kDim, 0.5f);
+    d.button({520, 520, 492, 80}, "OPEN THE HULL CAMERAS", [this, k = d.display, h = d.half](Sim&) { open(k, h, Sheet::Cameras); });
+}
+
+void Cockpit::chutes(Drawing& d) {
+    const float at[] = {250, 390, 150, 320, 490};
+    for (int i = 0; i < 5; ++i) {
+        const State s = d.p.chute(i);
+        const float r = i < 2 ? 44.0f : 72.0f, py = i < 2 ? 170.0f : 350.0f;
+        const Vector2 c{d.x + at[i], d.y + py};
+        DrawCircleSector(c, r, 180, 360, 28, Fade(stateColor(s), 0.45f));
+        DrawCircleSectorLines(c, r, 180, 360, 28, stateColor(s));
+        for (int k = -2; k <= 2; ++k) DrawLineEx({c.x + r * float(k) / 2, c.y}, {c.x, c.y + r * 0.9f}, 2, kDim);
+        d.text(name(s), at[i], py + r + 2, 28, stateColor(s), 0.5f);
+    }
+    d.text("SMALL", 24, 140, 32, kDim, 0, false);
+    d.text("MAIN", 24, 320, 32, kDim, 0, false);
+    d.flip({620, 90, 380, 104}, Switch::Drogues);
+    d.flip({620, 216, 380, 104}, Switch::Mains);
+    d.test({620, 350, 380, 80}, Check::Chutes);
+    d.result(620, 446, 390, Check::Chutes);
+    d.row(Read::Altitude, 520, 24, 540);
+    d.row(Read::ClimbRate, 578, 24, 540);
+}
+
+void Cockpit::cameras(Drawing& d) {
+    d.feedBox({12, 64, 1000, 484});
+    d.text(clockText(d.sim.time() - std::max(0.0, liftoff_)), 1000, 72, 30, kInk, 1);
+    const std::pair<Shot, const char*> all[] = {{Shot::BodyDown, "DOWN"}, {Shot::BodyUp, "UP"}, {Shot::Engines, "ENGINES"}, {Shot::Flap, "SHIELD"}, {Shot::Staging, "JOINT"}};
+    const Shot now = feedShot(d.sim);
+    for (int i = 0; i < 5; ++i) d.button({12 + float(i) * 201, 560, 192, 70}, all[i].second, [this, s = all[i].first](Sim&) { feed_ = s; }, now == all[i].first ? kNight : kInk, now == all[i].first ? kCyan : kKey, 38);
+}
+
+void Cockpit::alarms(Drawing& d) {
+    const std::vector<Alert>& all = d.p.alarms();
+    if (all.empty()) d.text("NO ALARMS", 512, 280, 60, kGood, 0.5f);
+    constexpr int kRows = 8;
+    for (int i = 0; i < std::min(kRows, int(all.size())); ++i) {
+        const Alert& a = all[size_t(i)];
+        const Rectangle r{12, 68 + float(i) * 58, 1000, 52};
+        const Color col = levelColor(a.level);
+        const bool flash = a.active && !a.acknowledged && std::fmod(clock_, 0.8) < 0.45;
+        d.fill(r, flash ? ColorLerp(kBack, col, 0.45f) : d.hovered(r) ? kKey : kNight);
+        d.fill({r.x, r.y, 10, r.height}, a.active ? col : kLine);
+        d.text(clockText(a.since - std::max(0.0, liftoff_)), 36, r.y + 9, 32, kDim, 0, false);
+        d.text(a.text, 232, r.y + 4, 42, a.active ? col : kDim);
+        d.text(!a.active ? "OVER" : a.acknowledged ? "SEEN" : "NEW", 1000, r.y + 9, 32, a.active && !a.acknowledged ? kInk : kDim, 1);
+        d.touch(r, [this, id = a.id, k = d.display, h = d.half](Sim& sm) { sm.acknowledge(id, Who::You); read(id); open(k, 1 - h, Sheet::Checklist); }, "Seen, and open its checklist");
+    }
+    if (int(all.size()) > kRows) d.text("+" + std::to_string(all.size() - kRows) + " older", 512, 532, 28, kDim, 0.5f, false);
+    d.button({12, 562, 322, 70}, "SEEN, ALL", [](Sim& sm) { sm.acknowledge(Who::You); });
+    d.button({351, 562, 322, 70}, "SILENCE", [](Sim& sm) { sm.silence(Who::You); });
+    d.test({690, 562, 322, 70}, Check::Sensors);
+}
+
+void Cockpit::book(Drawing& d) {
+    // One tab for every alarm that is still on
+    float tab = 12;
+    int shown = 0;
+    for (const Alert& a : d.p.alarms()) {
+        if (!a.active || shown >= 4) continue;
+        const bool here = book_ >= 0 && books_[size_t(book_)].id == a.id;
+        const Rectangle r{tab, 64, 244, 46};
+        d.fill(r, here ? levelColor(a.level) : kKey);
+        d.frame(r, d.hovered(r) ? kInk : kLine);
+        std::string s = a.text;
+        while (s.size() > 3 && d.wideOf(s, 28) > 228) s.pop_back();
+        d.text(s, tab + 122, 70, 28, here ? kNight : levelColor(a.level), 0.5f);
+        d.touch(r, [this, id = a.id](Sim&) { read(id); }, a.text);
+        tab += 252; ++shown;
+    }
+    if (book_ < 0) {
+        d.text(shown ? "PICK AN ALARM" : "NOTHING TO DO", 512, 280, 56, kDim, 0.5f);
+        return;
+    }
+    const Running& b = books_[size_t(book_)];
+    const Checklist& list = checklist(b.id);
+    d.text(list.title, 24, 118, 48, kInk);
+    // What has been done, the last three
+    float py = 178;
+    for (size_t i = b.done.size() > 3 ? b.done.size() - 3 : 0; i < b.done.size(); ++i) {
+        std::string s = b.done[i].first;
+        bool cut = false;
+        while (d.wideOf(s, 28) > 760) { s.pop_back(); cut = true; }
+        d.text(cut ? s + "..." : s, 24, py, 30, kDim, 0, false);
+        d.text(b.done[i].second, 1000, py, 30, kGood, 1);
+        py += 38;
+    }
+    const Step& s = list.steps[size_t(b.step)];
+    const Rectangle box{12, 300, 1000, 330};
+    d.fill(box, kNight);
+    d.frame(box, s.kind == Step::End ? kLine : kCyan, 4);
+    const float tall = d.hud.paragraph(s.text, d.x + 36, d.y + 316, 46, 950, kInk, true);
+    (void)tall;
+    const Rectangle left{36, 530, 300, 84}, right{356, 530, 300, 84}, wide{36, 530, 620, 84}, page{756, 530, 232, 84};
+    auto next = [this](const char* word, int to) { return [this, word, to](Sim& sm) { go(sm, to, word); }; };
+    switch (s.kind) {
+        case Step::Question:
+            d.button(left, "YES", next("YES", s.yes), kNight, kGood, 50);
+            d.button(right, "NO", next("NO", s.no), kNight, kWarm, 50);
+            break;
+        case Step::Flip: d.flip(wide, s.flip); break;
+        case Step::Test:
+            if (d.p.check(s.test).done) d.button(wide, "NEXT", next("DONE", s.yes), kInk, kKey, 46);
+            else d.test(wide, s.test);
+            break;
+        case Step::Wait: d.button(wide, "NEXT", next("DONE", s.yes), kInk, kKey, 46); break;
+        case Step::End: d.button(wide, "START AGAIN", [this](Sim&) { if (book_ >= 0) { Running& r = books_[size_t(book_)]; r.step = 0; r.done.clear(); } }, kDim); break;
+    }
+    if (s.kind == Step::Test && d.p.check(s.test).done) d.hud.paragraph(d.p.check(s.test).result, d.x + 36, d.y + 440, 32, 950, kCyan);
+    d.button(page, "SHOW", [this, k = d.display, h = d.half, pg = s.page](Sim& sm) { open(k, 1 - h, Sheet(int(pg))); sm.look(pg, Who::You); }, kInk, kKey, 44, std::string("Open ") + salvus::name(Sheet(int(s.page))));
+}
+
+// The list of pages, over the page that was there
+void Cockpit::pages(Drawing& d) {
+    d.fill({0, 0, kWide, kHalf}, kBack);
+    for (int i = 0; i < kSheets; ++i) {
+        const Sheet s = kPageKeyOrder[size_t(i)];
+        const Rectangle r{12 + float(i % 4) * 252, 66 + float(i / 4) * 144, 244, 134};
+        const bool here = screens_[size_t(d.display)].sheet[d.half] == s;
+        Color ink = kInk;
+        for (const Alert& a : d.p.alarms()) if (a.active && int(a.page) == int(s)) { ink = levelColor(a.level); break; }
+        d.button(r, name(s), [this, k = d.display, h = d.half, s](Sim& sm) { open(k, h, s); if (int(s) < int(Page::Count)) sm.look(Page(int(s)), Who::You); }, here ? kNight : ink, here ? kCyan : kKey, 38);
+    }
+}
+
+// ---- Keeping up with the flight -----------------------------------------------------------------------------
+
+void Cockpit::load() {
+    // The map: the same land and sea that go by outside
+    const Globe globe;
+    Image img = GenImageColor(720, 360, BLACK);
+    for (int y = 0; y < img.height; ++y) for (int x = 0; x < img.width; ++x) {
+        const Vec3 at = globe.out((0.5 - (y + 0.5) / img.height) * kPi, ((x + 0.5) / img.width - 0.5) * 2 * kPi) * planet::kRadius - Vec3{0, planet::kRadius, 0};
+        ImageDrawPixel(&img, x, y, planet::isWater(at) ? Color{7, 20, 33, 255} : Color{34, 58, 56, 255});
+    }
+    map_ = LoadTextureFromImage(img);
+    SetTextureFilter(map_, TEXTURE_FILTER_BILINEAR);
+    UnloadImage(img);
+    reset();
+}
+
+void Cockpit::reset() {
+    const Sheet first[kDisplays][2] = {{Sheet::Cabin, Sheet::Cameras}, {Sheet::Flight, Sheet::Alarms}, {Sheet::Engines, Sheet::Checklist}, {Sheet::Orbit, Sheet::Tanks}, {Sheet::Power, Sheet::Cooling}};
+    for (int i = 0; i < kDisplays; ++i) { screens_[size_t(i)] = {}; for (int k = 0; k < 2; ++k) screens_[size_t(i)].sheet[k] = first[i][k]; }
+    over_ = {};
+    clock_ = 0; drawn_ = -1; liftoff_ = -1;
+    armed_ = -1; armedAt_ = -10;
+    cover_.assign(kKnobs.size(), 0); pressed_.assign(kKnobs.size(), 100);
+    touched_.fill(-100);
+    books_.clear(); book_ = -1;
+    seen_ = 0; alertsSeen_ = 0;
+    past_.clear();
+    stepAsked = escapeAsked = false;
+}
+
+bool Cockpit::lit(const Panel& p, int display) const {
+    const bool battery = p.isOn(Switch::CapsuleBattery) && p.reading(Read::Battery).value > 0;
+    return p.powered(display < 3 ? 0 : 1) || (display == 2 && battery) || !p.ship();
+}
+
+void Cockpit::open(int display, int half, Sheet s) {
+    Display& d = screens_[size_t(display)];
+    d.sheet[half] = s;
+    d.active = half;
+    d.menu = -1;
+}
+
+Cockpit::Running* Cockpit::running(AlarmId id) {
+    for (Running& r : books_) if (r.id == id) return &r;
+    return nullptr;
+}
+
+void Cockpit::read(AlarmId id) {
+    if (!running(id)) books_.push_back({id, 0, {}, false});
+    book_ = int(running(id) - books_.data());
+}
+
+void Cockpit::go(const Sim& sim, int next, const std::string& answer) {
+    if (book_ < 0) return;
+    Running& r = books_[size_t(book_)];
+    const Checklist& list = checklist(r.id);
+    r.done.push_back({list.steps[size_t(r.step)].text, answer});
+    r.step = next >= 0 && next < int(list.steps.size()) ? next : int(list.steps.size()) - 1;
+    r.started = true;
+    // A guided checklist opens the page that its next question is about, next to itself
+    const Step& s = list.steps[size_t(r.step)];
+    (void)sim;
+    for (int i = 0; i < kDisplays; ++i) for (int h = 0; h < 2; ++h)
+        if (screens_[size_t(i)].sheet[h] == Sheet::Checklist && s.page != Page::Alarms) { screens_[size_t(i)].sheet[1 - h] = Sheet(int(s.page)); return; }
+}
+
+// Somebody did something: mark the switch, open the page they opened, tick off the step
+void Cockpit::follow(const Sim& sim, const Action& a) {
+    if (a.what == Action::Flipped) {
+        touched_[size_t(a.flip)] = clock_;
+        toucher_[size_t(a.flip)] = a.who;
+        for (size_t i = 0; i < kKnobs.size(); ++i) if (kKnobs[i].does == KnobInfo::Flips && kKnobs[i].flips == a.flip) { pressed_[i] = 0; if (kKnobs[i].guarded) cover_[i] = std::max(cover_[i], 0.02f); }
+    }
+    if (a.who != Who::You) {
+        if (a.what == Action::Looked) {
+            const Sheet s = Sheet(int(a.page));
+            for (int i : {2, 1, 3, 0, 4}) for (int h = 0; h < 2; ++h) if (screens_[size_t(i)].sheet[h] == s) { screens_[size_t(i)].since[h] = clock_; return; }
+            screens_[2].sheet[0] = s;
+            screens_[2].since[0] = clock_;
+        }
+        // Did this belong to a checklist? Then it has moved on to there.
+        if (a.what == Action::Flipped || a.what == Action::Tested) for (const Alert& al : sim.panel().alarms()) {
+            const Checklist& list = checklist(al.id);
+            const Running* r = running(al.id);
+            for (size_t k = r ? size_t(r->step) : 0; k < list.steps.size(); ++k) {
+                const Step& s = list.steps[k];
+                const bool match = a.what == Action::Flipped ? s.kind == Step::Flip && s.flip == a.flip && s.on == a.on : s.kind == Step::Test && s.test == a.test;
+                if (!match) continue;
+                read(al.id);
+                books_[size_t(book_)].step = int(k);
+                go(sim, s.yes, name(a.who));
+                return;
+            }
+        }
+        return;
+    }
+    if (book_ < 0) return;
+    const Running& r = books_[size_t(book_)];
+    const Step& s = checklist(r.id).steps[size_t(r.step)];
+    if (a.what == Action::Flipped && s.kind == Step::Flip && s.flip == a.flip && s.on == a.on) go(sim, s.yes, "DONE");
+}
+
+void Cockpit::update(const Sim& sim, double dt, bool watching) {
+    clock_ += dt;
+    const Panel& p = sim.panel();
+    if (liftoff_ < 0) for (const Event& e : sim.events()) if (e.type == EventType::Liftoff && !e.secret) { liftoff_ = e.time; break; }
+    for (; seen_ < p.log().size(); ++seen_) follow(sim, p.log()[seen_]);
+    // The first alarm opens its own checklist. Later ones wait, so that nothing is pulled away under a finger.
+    if (book_ < 0 || (watching && p.alarms().size() > alertsSeen_)) {
+        const Alert* worst = nullptr;
+        for (const Alert& a : p.alarms()) if (a.active && (!worst || a.level < worst->level)) worst = &a;
+        if (worst) read(worst->id);
+    }
+    alertsSeen_ = p.alarms().size();
+    for (int i = 0; i < kDisplays; ++i) {
+        Display& d = screens_[size_t(i)];
+        const bool on = lit(p, i);
+        if (on && !d.lit) d.booted = clock_;
+        d.lit = on;
+    }
+    for (size_t i = 0; i < kKnobs.size(); ++i) {
+        pressed_[i] += float(dt);
+        const bool wanted = kKnobs[i].guarded && ((sure(kKnobs[i].flips)) || pressed_[i] < 1.2f);
+        cover_[i] += ((wanted ? 1.0f : 0.0f) - cover_[i]) * float(1 - std::exp(-dt * 11));
+    }
+    if (past_.empty() || sim.time() - past_.back().time >= 2 || sim.time() < past_.back().time) {
+        if (!past_.empty() && sim.time() < past_.back().time) past_.clear();
+        Past q;
+        q.time = float(sim.time());
+        for (size_t i = 0; i < size_t(Read::Count); ++i) q.value[i] = float(p.reading(Read(i)).value);
+        past_.push_back(q);
+        while (!past_.empty() && sim.time() - past_.front().time > kSpan) past_.pop_front();
+    }
+}
+
+// ---- Touching things ---------------------------------------------------------------------------------------------
+
+Cockpit::Spot Cockpit::aim(Vec3 from, Vec3 way) const {
+    Spot best;
+    double nearest = 1e9;
+    for (int i = 0; i < kDisplays; ++i) {
+        const Mount& m = kDisplayAt[size_t(i)];
+        const Vec3 o = m.rot.unrotate(from - m.at), d = m.rot.unrotate(way);
+        if (d.z > -1e-6) continue;
+        const double t = -o.z / d.z, x = o.x + d.x * t, y = o.y + d.y * t;
+        if (t > nearest || t < 0) continue;
+        if (std::abs(x) < kDisplayW && std::abs(y) < kDisplayH) {
+            nearest = t;
+            best = {Spot::Glass, i, 0, {float((x / kDisplayW + 1) / 2 * kDisplayPxW), float((1 - y / kDisplayH) / 2 * kDisplayPxH)}, from + way * t};
+        } else if (std::abs(y - kKeyY) < kKeyH + 0.004 && std::abs(x) < kDisplayW) {
+            const int k = int(std::floor(x / kKeyPitch + kSheets / 2.0));
+            if (k >= 0 && k < kSheets) { nearest = t; best = {Spot::Key, i, k, {}, from + way * t}; }
+        }
+    }
+    for (size_t i = 0; i < kKnobs.size(); ++i) {
+        const Mount& m = kKnobs[i].mount;
+        const bool handle = kKnobs[i].kind == KnobInfo::Handle;
+        const Vec3 at = m.out(0, handle ? 0 : -0.002, handle ? 0.030 : 0.010);
+        const double t = dot(at - from, way);
+        const Vec3 off = m.rot.unrotate(from + way * t - at);
+        if (t > 0 && t < nearest + 0.03 && std::abs(off.x) < (handle ? 0.055 : 0.022) && std::abs(off.y) < (handle ? 0.030 : 0.022)) { nearest = t; best = {Spot::Knob, int(i), 0, {}, at}; }
+    }
+    return best;
+}
+
+void Cockpit::flip(Sim& sim, Switch s) {
+    const SwitchInfo& i = info(s);
+    if (i.once && sim.panel().isOn(s)) return;
+    if ((i.guarded || i.once) && !sure(s)) { armed_ = int(s); armedAt_ = clock_; return; }
+    armed_ = -1;
+    sim.press(s, i.once || !sim.panel().isOn(s), Who::You);
+}
+
+bool Cockpit::click(Sim& sim, const Spot& s) {
+    if (s.kind == Spot::Glass) {
+        Display& d = screens_[size_t(s.index)];
+        if (!d.lit) return false;
+        d.active = s.at.y >= kHalf;
+        for (size_t i = d.hits.size(); i-- > 0;) if (CheckCollisionPointRec(s.at, d.hits[i].area)) {
+            const auto go = d.hits[i].go;       // a copy: it may open another page
+            go(sim);
+            drawn_ = -1;
+            return true;
+        }
+        return false;
+    }
+    if (s.kind == Spot::Key) {
+        const Sheet page = kPageKeyOrder[size_t(s.key)];
+        open(s.index, screens_[size_t(s.index)].active, page);
+        if (int(page) < int(Page::Count)) sim.look(Page(int(page)), Who::You);
+        return true;
+    }
+    if (s.kind == Spot::Knob) {
+        const KnobInfo& k = kKnobs[size_t(s.index)];
+        pressed_[size_t(s.index)] = 0;
+        switch (k.does) {
+            case KnobInfo::Acknowledges: sim.acknowledge(Who::You); break;
+            case KnobInfo::Silences: sim.silence(Who::You); break;
+            case KnobInfo::Lamps: brightLamps = !brightLamps; break;
+            case KnobInfo::Flips: if (k.guarded && !sure(k.flips)) pressed_[size_t(s.index)] = 100; flip(sim, k.flips); break;
+        }
+        return true;
+    }
+    return false;
+}
+
+std::string Cockpit::hint(const Sim& sim, const Spot& s) const {
+    if (s.kind == Spot::Glass) {
+        const Display& d = screens_[size_t(s.index)];
+        if (!d.lit) return "No power";
+        for (size_t i = d.hits.size(); i-- > 0;) if (CheckCollisionPointRec(s.at, d.hits[i].area)) return d.hits[i].hint;
+    }
+    if (s.kind == Spot::Key) return std::string("Page: ") + name(kPageKeyOrder[size_t(s.key)]);
+    if (s.kind == Spot::Knob) {
+        const KnobInfo& k = kKnobs[size_t(s.index)];
+        if (k.does != KnobInfo::Flips) return k.about();
+        const SwitchInfo& i = info(k.flips);
+        const bool on = sim.panel().isOn(k.flips);
+        std::string h = std::string(i.label) + ": " + (on ? i.on : i.off);
+        if (i.once && on) return h;
+        if (sure(k.flips)) return h + ". Press again to do it";
+        return k.guarded || i.once ? h + (k.kind == KnobInfo::Handle ? ". Press twice to pull" : ". Lift the cover") : h;
+    }
+    return "";
+}
+
+void Cockpit::dress(Room& room, const Sim& sim) const {
+    const Panel& p = sim.panel();
+    const bool flash = std::fmod(clock_, 0.8) < 0.45;
+    bool fresh = false;
+    room.lamps.fill({});
+    for (auto a = p.alarms().rbegin(); a != p.alarms().rend(); ++a) {
+        if (!a->active) continue;
+        fresh |= !a->acknowledged && a->level != Level::Advisory;
+        Room::LampState& l = room.lamps[size_t(lampOf(*a))];
+        const float glow = !a->acknowledged && !flash ? 0.10f : 0.85f;
+        if (l.glow == 0 || a->level <= l.level) l = {glow, a->level};
+    }
+    for (size_t i = 0; i < kKnobs.size(); ++i) {
+        const KnobInfo& k = kKnobs[i];
+        Room::KnobState& s = room.knobs[i];
+        const float down = pressed_[i] < 0.35f ? 1.0f : 0.0f;
+        s.cover = cover_[i];
+        s.glow = 0;
+        if (k.does == KnobInfo::Flips) {
+            const bool on = p.isOn(k.flips);
+            const float to = k.kind == KnobInfo::Button ? std::max(down, on ? 0.6f : 0.0f) : on ? 1.0f : 0.0f;
+            s.thrown += (to - s.thrown) * 0.35f;
+            if (k.kind == KnobInfo::Button) s.glow = on ? 0.30f : 0.02f;
+            if (k.kind == KnobInfo::Handle) s.glow = sure(k.flips) ? 0.5f : 0;
+        } else if (k.does == KnobInfo::Lamps) s.thrown += ((brightLamps ? 1.0f : 0.0f) - s.thrown) * 0.35f;
+        else {
+            s.thrown = down;
+            if (k.does == KnobInfo::Acknowledges) s.glow = fresh ? flash ? 1.0f : 0.05f : 0.0f;
+            else s.glow = p.ringing() ? 0.35f : 0.0f;
+        }
+        if (over_.kind == Spot::Knob && over_.index == int(i)) s.glow = std::max(s.glow, 0.22f);
+    }
+}
+
+bool Cockpit::wantsFeed(const Sim& sim) const {
+    for (int i = 0; i < kDisplays; ++i) {
+        const Display& d = screens_[size_t(i)];
+        if (!d.lit) continue;
+        for (int h = 0; h < 2; ++h) if (d.menu != h && (d.sheet[h] == Sheet::Cameras || (d.sheet[h] == Sheet::Shield && sim.panel().check(Check::Shield).running))) return true;
+    }
+    return false;
+}
+Shot Cockpit::feedShot(const Sim& sim) const { return sim.panel().check(Check::Shield).running ? Shot::Flap : feed_; }
+
+// ---- The whole picture -----------------------------------------------------------------------------------------------
+
+void Cockpit::draw(Hud& hud, const Sim& sim, const Autopilot& pilot, const Player::Guide* guide, Texture2D feed, Texture2D logo) {
+    drawn_ = clock_;
+    const Panel& p = sim.panel();
+    const Alert* loud = nullptr;
+    for (const Alert& a : p.alarms()) if (a.active && !a.acknowledged && (!loud || a.level < loud->level)) loud = &a;
+    for (int i = 0; i < kDisplays; ++i) {
+        Display& s = screens_[size_t(i)];
+        s.hits.clear();
+        const float x = float(i * kDisplayPxW);
+        DrawRectangleRec({x, 0, kWide, float(kDisplayPxH)}, s.lit ? kBack : BLACK);
+        if (!s.lit) continue;
+        if (const double up = clock_ - s.booted; up < 2.6) {          // starting again after losing power
+            const Rectangle src{kLogo.u * float(logo.width), kLogo.v * float(logo.height), kLogo.w * float(logo.width), kLogo.h * float(logo.height)};
+            const float wide = 620, tall = wide / kLogo.aspect;
+            if (up > 0.5) DrawTexturePro(logo, src, {x + (kWide - wide) / 2, 520, wide, tall}, {0, 0}, 0, kInk);
+            if (up > 0.9) hud.text("RESTARTING", x + kWide / 2, 680, 40, kDim, true, 0.5f);
+            if (up > 0.9) { DrawRectangleRec({x + 262, 744, 500, 12}, kKey); DrawRectangleRec({x + 262, 744, 500 * float(clamp((up - 0.9) / 1.6, 0, 1)), 12}, kCyan); }
+            continue;
+        }
+        for (int h = 0; h < 2; ++h) {
+            BeginScissorMode(int(x), int(float(h) * kHalf), int(kWide), int(kHalf));
+            Drawing d{*this, hud, sim, pilot, guide, feed, i, h, x, float(h) * kHalf};
+            if (s.menu == h) pages(d);
+            else switch (s.sheet[h]) {
+                case Sheet::Flight: flight(d); break;
+                case Sheet::Alarms: alarms(d); break;
+                case Sheet::Engines: engines(d); break;
+                case Sheet::Tanks: tanks(d); break;
+                case Sheet::Power: power(d); break;
+                case Sheet::Cooling: cooling(d); break;
+                case Sheet::Cabin: cabin(d); break;
+                case Sheet::Thrusters: thrusters(d); break;
+                case Sheet::Shield: shield(d); break;
+                case Sheet::Chutes: chutes(d); break;
+                case Sheet::Orbit: orbit(d); break;
+                case Sheet::Checklist: book(d); break;
+                case Sheet::Cameras: cameras(d); break;
+                case Sheet::Count: break;
+            }
+            BeginScissorMode(int(x), int(float(h) * kHalf), int(kWide), int(kHalf));     // the pages may have changed it
+            // Title: the page, the newest alarm, the time. Touch it for the list of pages.
+            const Rectangle title{0, 0, kWide, kTitle};
+            const bool fresh = clock_ - s.since[h] < 3;
+            d.fill(title, fresh ? Color{20, 78, 104, 255} : s.active == h ? Color{26, 40, 54, 255} : Color{15, 23, 32, 255});
+            d.line(0, kTitle, kWide, kTitle, d.hovered(title) ? kInk : kLine, 3);
+            for (int k = 0; k < 3; ++k) d.fill({20, 18 + float(k) * 9, 28, 4}, d.hovered(title) ? kInk : kDim);
+            d.text(s.menu == h ? "PAGES" : name(s.sheet[h]), 64, 6, 42, kInk);
+            d.text(clockText(liftoff_ >= 0 ? sim.time() - liftoff_ : std::min(0.0, sim.time() - Autopilot::kLaunchTime)), 1006, 10, 36, kDim, 1);
+            if (loud) {
+                const Color col = levelColor(loud->level);
+                const bool flash = std::fmod(clock_, 0.8) < 0.45;
+                const Rectangle r{322, 6, 480, 44};
+                d.fill(r, flash ? col : ColorLerp(kBack, col, 0.35f));
+                d.text(loud->text, r.x + r.width / 2, 8, 36, flash ? kNight : col, 0.5f);
+                d.touch(title, [this, i, h](Sim&) { Display& me = screens_[size_t(i)]; me.menu = me.menu == h ? -1 : h; }, "All pages");
+                d.touch(r, [this, i, h, id = loud->id](Sim& sm) { sm.acknowledge(id, Who::You); read(id); open(i, h, Sheet::Checklist); }, "Seen, and open its checklist");
+            } else {
+                if (fresh) d.text("OPENED BY THE CREW", 562, 12, 32, kCyan, 0.5f, false);
+                d.touch(title, [this, i, h](Sim&) { Display& me = screens_[size_t(i)]; me.menu = me.menu == h ? -1 : h; }, "All pages");
+            }
+            EndScissorMode();
+        }
+        DrawRectangleRec({x, kHalf - 2, kWide, 4}, {70, 88, 104, 255});
+    }
+}
+
+}  // namespace salvus

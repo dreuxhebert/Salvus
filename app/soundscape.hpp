@@ -40,7 +40,7 @@ private:
     void events(const Sim& sim, const Listener& ear, const Body* own);
     void play(const Pending& p, const Listener& ear);
     void surroundings(const Sim& sim, const Listener& ear, const Body* own, double dt);
-    void warnings(const Sim& sim, const Autopilot& pilot, const Listener& ear, const Body* crew);
+    void warnings(const Sim& sim, const Listener& ear, const Body* crew);
     void place(const Listener& ear);
 
     Synth* synth_;
@@ -57,6 +57,7 @@ private:
     double alarmed_ = -1, rescue_ = -1;       // clock_ when the base siren started, and the rescue crews
     Vec3 rescueAt_;
     Alarm lastAlarm_ = Alarm::None;
+    double jolt_ = -1;                 // the last knock that was heard
     double alarmSince_ = -100;
     double nextCreak_ = 0, nextTool_ = 3;
 };
