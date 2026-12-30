@@ -600,9 +600,10 @@ void TestFlight::step() {
             }
         }
     }
-    for (size_t i = 0; i < pieces_.size(); ++i) {
+    const size_t count = pieces_.size();                       // pieces that come apart in this step fly from the next one on
+    for (size_t i = 0; i < count; ++i) {
         if (!bodies_[i].active()) { if (bodies_[i].atRest()) { bodies_[i].prevPos = bodies_[i].pos; bodies_[i].prevRot = bodies_[i].rot; bodies_[i].pos = planet::toInertial(bodies_[i].groundPos, time_); bodies_[i].rot = planet::groundRotation(time_) * bodies_[i].groundRot; } continue; }
-        if (pieces_[i].fuse >= 0 && (pieces_[i].fuse -= kDt) < 0) { blow(i); continue; }
+        if (pieces_[i].fuse >= 0 && (pieces_[i].fuse -= kDt) < 0) { bodies_[i].prevPos = bodies_[i].pos; bodies_[i].pos += bodies_[i].vel * kDt; blow(i); continue; }
         weigh(i);
         Body* b = &bodies_[i];
         b->prevPos = b->pos; b->prevRot = b->rot;

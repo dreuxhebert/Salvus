@@ -237,6 +237,8 @@ View FlightView::camera(double dt) {
         const double low = heightOf(v.pos);
         if (low < 1.6) v.pos += upOf(v.pos) * (1.6 - low);
         v.forward = normalize(aim - v.pos);
+        // Above the card that says how it ended
+        if (flight_->ending().over) v.forward = normalize(v.forward - normalize(reject(up, v.forward)) * (0.11 * smoothstep(0.5, 3, over_)));
         v.fov = 42;
     }
     const double k = shake_ * (shot.eye == Eye::Onboard ? 0.5 : 1.0);
@@ -430,7 +432,7 @@ FlightView::Wish FlightView::draw(Ui& ui) {
     ui.text(ui.cut(F.rocket().name, 23, 310), 44, 38, 23, kDim);
     ui.text(clockText(F.clock()), 44, 60, 56, kText, true);
     const Vec3 v = b.vel - planet::airVelocity(b.pos);
-    const double h = std::max(0.0, planet::altitude(b.pos) - (p.home ? 0 : mount_ + b.cg)), speed = b.status == BodyStatus::Clamped ? 0 : h > 60000 ? length(b.vel) : length(v);
+    const double h = std::max(0.0, planet::altitude(b.pos) - (p.home ? 0 : mount_ + b.cg)), speed = b.status == BodyStatus::Clamped || b.atRest() ? 0 : h > 60000 ? length(b.vel) : length(v);
     auto row = [&](float y, const char* name, const std::string& value, const std::string& more, const char* hint, Color c = kText) {
         ui.text(name, 44, y + 3, 21, kDim);
         ui.text(value, 236, y, 26, c, true, 1);
@@ -465,7 +467,7 @@ FlightView::Wish FlightView::draw(Ui& ui) {
         for (const TestFlight::Piece& q : F.pieces()) for (const TestFlight::Motor& m : q.motors) if (R.parts[size_t(m.part)].stage == n + 1) { ++all; runs += m.throttle > 0.02; }
         const bool active = n == F.stage() && !gone;
         ui.text("Stage " + std::to_string(n + 1), rx + 20, y + 14, 22, gone ? kFaint : kText, active);
-        ui.text(gone ? "dropped" : runs ? std::to_string(runs) + " of " + std::to_string(all) + " engines on" : all ? "engines off" : "", rx + 280, y + 16, 19, runs ? kWarn : kFaint, false, 1);
+        ui.text(gone ? (F.ending().over && !F.ending().ok ? "lost" : "dropped") : runs ? std::to_string(runs) + " of " + std::to_string(all) + " engines on" : all ? "engines off" : "", rx + 280, y + 16, 19, runs && !gone ? kWarn : kFaint, false, 1);
         ui.rect({rx + 20, y + 46, 260, 9}, kLine, 4);
         if (full > 0) ui.rect({rx + 20, y + 46, float(260 * clamp(have / full, 0, 1)), 9}, gone ? kFaint : active ? kBlue : Color{140, 150, 162, 255}, 4);
         ui.text(full > 0 ? weight(have) + " of fuel and oxygen" : "", rx + 20, y + 60, 17, kFaint);

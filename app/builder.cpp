@@ -246,8 +246,7 @@ void Builder::build(Scene& scene, double dt, Frame& f) {
     f.base = kPad;
     f.time = clock_;
     scene.place(v, f);
-    f.time = clock_;
-    f.sun = Scene::sunDirection(0, scene.daylight);
+    f.flood *= 0.45;                                        // the camera looks down on the lit concrete here
     f.shadowCentre = kPad + Vec3{0, tall * 0.45, 0};
     f.shadowRadius = std::max(34.0, model_.tower() * 0.75);
     model_.addPad(f, 1);

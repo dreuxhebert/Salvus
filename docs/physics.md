@@ -48,7 +48,30 @@ Two more things are choices, not physics. A hit that matters happens on every fl
 
 ## The rocket itself
 
-`core/src/design.cpp` is the data sheet. Weights, strengths and heat limits are typed in there, not worked out from a material yet. Each is a `Figure` with a mark that says so. The rocket builder will calculate them from real materials and set the mark; the simulation does not have to change for that.
+`core/src/design.cpp` is the data sheet. Weights, strengths and heat limits are typed in there, not worked out from a material yet. Each is a `Figure` with a mark that says so. The missions with a crew still fly this one rocket. The builder below works its numbers out.
+
+## The rocket builder
+
+`core/src/rocket_parts.cpp` holds the materials and engines, `rocket_build.cpp` works out weights, loads and strengths, and `testflight.cpp` flies the result. It needs no window and takes about 2 ms for a design and 40 ms for a flight.
+
+**Walls.** Every wall is checked in every moment of the climb against tearing and crumpling: weight above it times acceleration, pressure inside, and the bending from a storm of 75 m/s at 11 to 14 km, which is a rare bad day over Florida (NASA, 95 of 100 days in February and March are calmer). Ribbed walls follow NASA CR-124075. Strengths are measured values, cut down to what is guaranteed for the metal, and lower along welds. Welds: 2219-T87 from [Springer s11665-014-1013-9](https://link.springer.com/article/10.1007/s11665-014-1013-9), 2195 from NASA 20020015869. Hard 301 steel: ASTM STP46981S. Carbon fibre: NCAMP CAM-RP-2009-015, with a hole in it.
+
+**Weights.** A wall weighs more than its thickness says: weld edges, joints and rounding add 24 % (NTRS 20100026010 and 20130002605, from the Shuttle tank). Tank ends, shared ends and skirts are worked out one by one. Pipes, steering, cables, frames and electronics follow rules fitted to other real stages (Centaur D-1S, NTRS 19740023234, and the University of Maryland's course on launch vehicle design).
+
+| Empty weight against the real one | |
+| --- | --- |
+| Saturn V, stages 1, 2, 3 | -6 %, +13 %, +7 % |
+| Zenit, Angara 1.2, Atlas V, Delta IV, Antares 230, first stages | -4 %, -5 %, -13 %, -18 %, -20 % |
+| Delta IV upper stage | -10 % |
+| Centaur, a steel balloon tank | about twice too heavy, not solved |
+
+**Engines.** Real ones have their published numbers. An engine you design is worked out from the nozzle equations; the weight of such an engine can be off by half.
+
+**The flight.** Six directions, 50 steps a second, wind with gusts, engines that swing, stages that drop, skin that heats up. The Saturn V built here meets its hardest air push of 33.3 kPa at 85 s; the real one had 35.2 at 83.
+
+**Guesses in the builder:** brackets and small tanks of the thrusters, how a metal softens as it gets hot, the push of space thrusters at sea level (half), how an engine loses with a wrong mixture, rings against sloshing, and a base heat shield of 10 kg/m². Where no strength at low temperature could be found, the warm value is used, which is the careful side.
+
+**Not in it:** boosters at the side, stages that land, sloshing, the rocket shaking along its length, metal fatigue, and nose covers that drop off on the way.
 
 ## Left out, and why
 

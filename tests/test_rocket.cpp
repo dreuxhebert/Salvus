@@ -176,6 +176,22 @@ TEST_CASE("builder: big fins at the nose turn it around, fins at the tail do not
     CHECK_FALSE(f.ending().ok);
 }
 
+TEST_CASE("builder: a dropped stage starts right where it was, and never flies through the rocket") {
+    const Rocket r = ready("salvus");
+    const Report R = analyze(r);
+    TestFlight f(r, R, 1);
+    while (f.bodies().size() < 2 && f.time() < 600) f.step();
+    REQUIRE(f.bodies().size() == 2);
+    double before = 0;
+    for (int i = 0; i < 300; ++i, f.step()) {
+        const Body &ship = f.bodies()[0], &stage = f.bodies()[1];
+        const double y = ship.rot.unrotate(stage.pos - ship.pos).y;
+        if (i == 0) CHECK(y == doctest::Approx(R.parts[size_t(f.pieces()[1].last)].y0 + stage.cg - R.parts[size_t(f.pieces()[0].last)].y0 - ship.cg).epsilon(0.01));
+        else CHECK(y < before + 0.01);
+        before = y;
+    }
+}
+
 TEST_CASE("builder: the same flight twice is the same flight") {
     const TestFlight a = fly(ready("small"), 1500, 5), b = fly(ready("small"), 1500, 5);
     CHECK(a.time() == b.time());

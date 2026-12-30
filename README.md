@@ -19,7 +19,7 @@ cmake --build build --config Release --parallel
 
 Then run `build/bin/salvus` (`build\bin\salvus.exe` on Windows). The first build downloads raylib, so it takes a few minutes. Linux also needs `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
 
-It opens in borderless full screen on the home page. **Play** starts the supply flight to the space station, the one mission that is finished. The other missions and the planets are gray until they are rebuilt the same way; they still start by name (`salvus meteor-ascent`). Esc during a flight pauses it and brings up the menu.
+It opens in borderless full screen on the home page. **Play** starts the supply flight to the space station, the one mission that is finished. **Build a rocket** opens the rocket builder. The other missions and the planets are gray until they are rebuilt the same way; they still start by name (`salvus meteor-ascent`). Esc during a flight pauses it and brings up the menu.
 
 It lowers its own sharpness if your computer can't keep up. Press G to pick a graphics quality, or start with `salvus --quality low`.
 
@@ -50,6 +50,32 @@ Some time after reaching orbit a grain of rock or old debris, a few millimetres 
 `salvus station --seed 49` flies the same luck every time, `--calm` flies without a hit, and `salvus_cli station --seed 49` prints what happened, the hidden parts too. First flight, once round the planet and home, still starts by name: `salvus orbit-strike`.
 
 ![The pilot's seat, seconds after the first alarm](docs/cockpit.jpg)
+
+## Build a rocket
+
+Design a rocket on its own launch pad by the sea, then press Test flight and see whether it holds.
+
+![The rocket builder](docs/builder.jpg)
+
+Start from a ready-made rocket or from an empty pad. Every part says in plain words what it does and what happens when you change it. You choose the metal, how thick every wall is, how it is stiffened, the engines and how many, tanks, fins, thrusters, the capsule with its heat shield and parachutes. You can invent a material or an engine too; the rocket is then marked as using something made up.
+
+- **Anything goes.** Twenty engines, twenty thrusters, fins on the nose. Only what cannot be put together at all is refused, such as engines that fire into the next tank. Everything else gets a warning, and you can fly it anyway.
+- **Nothing is decided beforehand.** A test flight compares every wall with what it carries at that moment, 50 times a second. Where one gives way, the rocket comes apart there, and you read which part it was, what it had to carry and what it could take. If there is a crew, the escape engines try to save it.
+- **Basic and Expert.** Basic shows what matters. Expert shows every number there is.
+- **Four ways to look at it.** Painted, bare metal, cut open, and coloured by how much strength each part has to spare.
+
+![A test flight](docs/testflight.jpg)
+
+Drag to turn, wheel to zoom, right drag to look higher or lower. Ctrl Z takes anything back. In a test flight, V changes the view, F the speed, X colours the loads, R flies again and Esc goes back.
+
+What is worked out and how well it fits real rockets is in [docs/physics.md](docs/physics.md). Not in it yet: rockets strapped to the side, stages that land, and flying your own rocket on the missions with a crew.
+
+A design is a small text file. **As text** in the builder copies it, and `salvus --build my-rocket.json` opens one. A script or an AI can use the same file without a window:
+
+```
+salvus_cli rocket small --print > my-rocket.json   # a ready-made design to change
+salvus_cli rocket my-rocket.json --fly 10          # all numbers, every problem and ten test flights, as JSON
+```
 
 ## Controls
 
@@ -220,6 +246,7 @@ The crew, mission control and the station speak with computer-generated voices. 
 
 ```
 salvus_cli --list                 # all missions
+salvus_cli rocket salvus --fly 20 # check a design from the rocket builder and fly it 20 times
 salvus_cli shield-orbit --log 60  # fly one, print the state every 60 s
 salvus_cli station --batch 100        # 100 flights to the station, takes some minutes
 salvus_cli station --batch 100 --vary  # the same, with every number nobody knows for sure drawn from its range
