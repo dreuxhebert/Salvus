@@ -1,6 +1,6 @@
 # Salvus
 
-A 3D rocket simulation written in C++. A crewed two-stage rocket launches from a pad on the coast, flies to orbit and comes home. Along the way something breaks: a meteoroid strike, an engine fire, a leak, a jammed thruster, a hole in the heat shield. The flight computer then tries to save the ship and crew, or at least the crew.
+A 3D rocket simulation written in C++. A crewed two-stage rocket launches from a pad on the coast and reaches orbit. There, something smaller than a marble goes through it. Nobody on board knows what happened. They have gauges, alarms and checklists, any of which can be wrong, and have to find out what is broken and how to get home.
 
 ![Liftoff](docs/launch.jpg)
 
@@ -19,11 +19,24 @@ cmake --build build --config Release --parallel
 
 Then run `build/bin/salvus` (`build\bin\salvus.exe` on Windows). The first build downloads raylib, so it takes a few minutes. Linux also needs `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
 
-It opens in borderless full screen on the home page. **Play** flies a good day, **Mission select** has the missions that are ready (the others still start by name, see below), and Esc during a flight pauses it and brings up the menu. `salvus meteor-ascent` skips the home page and starts that mission.
+It opens in borderless full screen on the home page. **Play** starts First flight, the one mission that is finished. The other missions and the planets are gray until they are rebuilt the same way; they still start by name (`salvus meteor-ascent`). Esc during a flight pauses it and brings up the menu.
 
 It lowers its own sharpness if your computer can't keep up. Press G to pick a graphics quality, or start with `salvus --quality low`.
 
 ![The home page](docs/home.jpg)
+
+## First flight
+
+Launch, once round the planet, and home. Some time after reaching orbit a grain of rock or old debris, 4 to 25 mm across, hits at 7 to 22 km/s. When it comes, where it goes in and what stands in its way are different on every flight: tanks, pipes, power, cooling, computers, sensors, thrusters, the heat shield, the cabin wall, the parachutes, the people. Sometimes it breaks nothing.
+
+- **You know, they don't.** Watching from outside, you see the hit. On board there is a knock at most, then a gauge that moves, then an alarm. The cause is named only when the flight is over.
+- **Gauges can lie.** Most readings have two sensors. A sensor can stick, drift or die, and an alarm can ring for nothing.
+- **Every switch does something.** Pumps, valves, fuel cells, computers, thruster groups, single engines, suits, cabin air. Shut the wrong one and you live with it.
+- **No answer is always right.** Over 200 flights each: ignoring the alarms loses the crew in 32 of 100, always leaving in the capsule nearly always loses the ship, and working the checklists brings 98 of 100 crews and 78 of 100 ships home.
+
+![The pilot's seat, ten seconds after the first alarm](docs/cockpit.jpg)
+
+`salvus orbit-strike --seed 49` flies the same luck every time, and `salvus_cli orbit-strike --seed 49` prints what happened, the hidden parts too.
 
 ## Controls
 
@@ -31,7 +44,6 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 | --- | --- |
 | Esc | Pause and menu |
 | M | Mission select |
-| N | Random disaster |
 | R | Fly this mission again, with new luck (the same luck if you started with `--seed`) |
 | Space | Pause |
 | , and . | Slow down, speed up time |
@@ -54,8 +66,7 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 | G | Graphics quality: low, medium, high, ultra |
 | C | Widescreen cinema bars |
 | Tab | Follow the ship or the capsule |
-| U | Throw a meteoroid at it |
-| J | Break something at random |
+| U, J | Older missions only: throw a meteoroid at it, break something at random |
 | Y | Take the controls, or give them back to the crew |
 | H | Hide all text, for recording |
 | P | Save a screenshot |
@@ -171,11 +182,12 @@ Every sound is made by the program while it runs, from noise and tones. There ar
 ```
 salvus_cli --list                 # all missions
 salvus_cli shield-orbit --log 60  # fly one, print the state every 60 s
+salvus_cli orbit-strike --batch 200   # 200 flights of First flight
 salvus_cli random --batch 400     # 400 random disasters and how they ended
 salvus_cli meteor-ascent --plan hold --batch 200   # always make the same choice after the strike
 ```
 
-The same mission and seed always give the same flight. After a booster is hit the pilot normally judges from its gauges what to do; `--plan` makes it always `escape`, `hold` on until the air is thin and then split, `split` at once, or `carry-on` as if nothing happened. The viewer takes `--plan` too.
+The same mission and seed always give the same flight. After a hit the crew normally judges from its gauges what to do; `--plan` makes it always `escape`, `hold` (on the way up: until the air is thin, then split; in orbit: work the checklists but always wait for the base), `split` at once (in orbit: come down at once), or `carry-on` as if nothing happened. The viewer takes `--plan` too.
 
 ## How it is put together
 

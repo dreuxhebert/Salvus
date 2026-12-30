@@ -69,6 +69,7 @@ public:
     Verdict explain(const Sim& sim) const;      // once the flight is over
 
     Plan plan = Plan::Judge;                    // kept by reset()
+    bool shareWork = false;             // while a person flies, the crew still does the checklists
 
 private:
     void flyStack(Sim& sim, const Body& b, Command& c);

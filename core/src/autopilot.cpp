@@ -162,7 +162,7 @@ void Autopilot::advise(Sim& sim) {
     const Emergency before = emergency_;
     const bool free = sim.capsule() != nullptr;
     sim.command[kStack] = sim.command[kCapsule] = {};
-    hands_ = false;
+    hands_ = shareWork;
     update(sim);
     hands_ = true;
     advice_[kStack] = sim.command[kStack];

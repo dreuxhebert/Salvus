@@ -474,8 +474,10 @@ void Sim::explode(Body& b, const std::string& why) {
 }
 
 void Sim::breakUp(Body& b) {
-    emit(EventType::Breakup, b, std::string(name(b.modules.front().kind)) + " broke apart", 5e5);
-    explode(b, "Vehicle lost");
+    // The spent booster coming down is part of the plan, not a loss
+    const bool spent = scenario_.strike && b.modules.size() == 1 && b.modules.front().kind == ModuleKind::Booster;
+    emit(EventType::Breakup, b, spent ? std::string("The empty booster breaks up as it falls back") : std::string(name(b.modules.front().kind)) + " broke apart", 5e5);
+    explode(b, spent ? "" : "Vehicle lost");
 }
 
 }  // namespace salvus

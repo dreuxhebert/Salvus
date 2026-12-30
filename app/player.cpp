@@ -300,6 +300,11 @@ void Player::explain(const Sim& sim, const Autopilot& crew, Guide& g) const {
         }
         case Phase::Orbit:
             g.title = "In orbit";
+            if (g.escape) {
+                g.title = "The ship cannot bring you home";
+                g.text = "Leave in the capsule: pull the yellow handle, or press Backspace twice.";
+                break;
+            }
             if (sim.scenario().strike && throttle_ <= 0) {
                 const Panel& p = sim.panel();
                 const Alert* worst = nullptr;
