@@ -113,7 +113,7 @@ static int rocketMode(int argc, char** argv) {
     }
     if (from.empty()) {
         std::puts("salvus_cli rocket DESIGN [--print] [--lightest] [--fly [N]] [--seed N]\n"
-                  "  DESIGN      a file, - for standard input, or a ready-made rocket: small, salvus, saturn\n"
+                  "  DESIGN      a file, - for standard input, or a ready-made rocket: small, salvus, saturn, atlas, delta, zenit\n"
                   "  --print     write the design itself, to change and hand back in\n"
                   "  --lightest  first make every wall as thin as is safe\n"
                   "  --fly N     N test flights, each with other gusts");
@@ -143,7 +143,7 @@ static int rocketMode(int argc, char** argv) {
     std::printf("],\n \"parts\": [");
     for (size_t i = 0; i < R.parts.size(); ++i) {
         const Built& b = R.parts[i];
-        std::printf("%s\n  {\"id\": %s, \"name\": %s, \"kg\": %.1f, \"fuelKg\": %.0f, \"overSafetyRule\": %.3f}", i ? "," : "", quote(r.parts[i].id).c_str(), quote(r.parts[i].name).c_str(), b.dry, b.prop, std::min(99.0, b.worst));
+        std::printf("%s\n  {\"id\": %s, \"name\": %s, \"kg\": %.1f, \"fuelKg\": %.0f, \"overSafetyRule\": %.3f, \"weight\": %s}", i ? "," : "", quote(r.parts[i].id).c_str(), quote(r.parts[i].name).c_str(), b.dry, b.prop, std::min(99.0, b.worst), quote(weightNote(b)).c_str());
     }
     std::printf("],\n \"problems\": [");
     for (size_t i = 0; i < R.notes.size(); ++i) {
@@ -185,7 +185,15 @@ static int weightsMode(bool parts) {
     return 0;
 }
 
+// Every piece of a real rocket that can be built with.
+static int partsMode() {
+    using namespace salvus::rocket;
+    for (const RealPart& q : realParts()) std::printf("%-24s %-28s %8.0f kg  %zu parts  %s, %s\n", q.id.c_str(), q.name.c_str(), q.kg, q.parts.size(), q.source, q.url);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "parts") return partsMode();
     if (argc > 1 && std::string(argv[1]) == "weights") return weightsMode(argc > 2 && std::string(argv[2]) == "--parts");
     if (argc > 1 && std::string(argv[1]) == "rocket") return rocketMode(argc, argv);
     std::string id = "nominal";
@@ -207,6 +215,7 @@ int main(int argc, char** argv) {
         else if (a[0] != '-') id = a;
         else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--no-hit] [--vary] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]\n"
                          "salvus_cli rocket DESIGN ...     checks and flies a design from the rocket builder\n"
+                         "salvus_cli parts                 pieces of real rockets with their published weights\n"
                          "salvus_cli weights [--parts]     the builder's empty weights against real stages"); return a == "--help" ? 0 : 1; }
     }
     if (id != "random" && !findScenario(id)) { std::printf("No scenario called '%s'. Try --list.\n", id.c_str()); return 1; }

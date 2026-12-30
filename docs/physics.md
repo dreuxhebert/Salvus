@@ -85,6 +85,16 @@ The five stages at the top are the fair test. They are off by 9 % on average, wh
 
 What is not solved: the first stages of Atlas V, Delta IV, Antares and Angara are still 13 to 23 % too light. That is a little worse than before (7 to 20 %), and so is the second stage of the Zenit (it was 10 %): the old rules made engine parts too heavy, which happened to hide what is missing. The walls are not the reason. Sizing them for a much heavier load on top changes the stage by less than 2 %. The missing tonnes are in things nobody publishes: brackets, fittings, plumbing, and perhaps leftover fuel and gas, because it is not said whether "empty" includes them. Different sources for one stage also disagree by up to 15 %. So for a rocket of your own, take the empty weight as good to about 10 %, and up to 25 % on a bad day, not 1 to 3 %.
 
+### Pieces of real rockets
+
+`salvus_cli parts` lists 24 pieces of real rockets that you can build with: whole stages, nose covers, an interstage and an instrument ring. They weigh what was published, each with its source, so they do not have the error described above. Four ready-made rockets use them: Saturn V, Atlas V, Delta IV and Zenit.
+
+- Only the total is published. How it is spread over the tanks and engines, and the walls themselves, are still our estimate. So is how much load a piece can take.
+- A piece counts as real while all its parts are there, in order and unchanged. The name, the cargo and how full a tank is may differ. Change anything else and the whole piece goes back to our estimate, and says so. Undo the change and it is real again.
+- "Published" is not the same as exact. Sources differ, and where we know of others the range is shown. The fuel, gas or fittings each source counts as "empty" is mostly not said.
+- The rest of a rocket is an estimate as before: the spacecraft on the Saturn V, the nose of the Delta IV and the Zenit, and the Zenit's interstage. Computers in a real nose or interstage come on top.
+- The Zenit's walls are sized for 13 t of cargo. Real rockets like the Atlas V do not fly in every wind, so its plan allows for only 25 m/s, and with the usual 75 m/s the builder says that the Centaur and the oxygen tank of the first stage would crumple.
+
 Assumed, because no source was found: tank pressures of the Delta, Antares, Angara, Zenit, Soyuz and H-IIA (2.5 bar for hydrogen, 3 for the rest), the metal of the Soyuz, Antares and Angara tanks (AMg6), and a leftover side wind of 25 m/s for Atlas and Centaur, which steer by the winds of the day.
 
 **Engines.** Real ones have their published numbers. An engine you design is worked out from the nozzle equations; the weight of such an engine can be off by half.

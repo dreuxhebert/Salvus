@@ -326,6 +326,27 @@ void weigh(const Rocket& r, Report& R) {
         for (int i = 0; i < n; ++i) if (R.parts[i].stage == k && (host < 0 || (k == stages ? P[i].kind == Kind::Bay && P[host].kind != Kind::Bay : P[i].kind == Kind::Engines))) host = i;
         if (host >= 0) R.parts[host].items.push_back({"Electronics", (k == stages ? kBrain : kNoBrain) * std::pow(from[size_t(k)], 0.361)});
     }
+    // Pieces of real rockets that nobody changed weigh what was published
+    for (int i = 0; i < n; ++i) if (!P[i].real.empty()) {
+        const RealPart* q = R.parts[i].real = realPart(P[i].real);
+        if (!q || R.parts[i].published || i + int(q->parts.size()) > n) continue;
+        bool same = true, brain = false;
+        for (size_t k = 0; k < q->parts.size() && same; ++k) {
+            Part is = P[size_t(i) + k];
+            const Part& was = q->parts[k];
+            is.id = was.id; is.name = was.name; is.label = was.label; is.cargo = was.cargo; is.fill = was.fill;
+            same = is == was; brain |= was.kind == Kind::Bay || was.kind == Kind::Engines;
+        }
+        if (!same) continue;
+        // Cargo comes on top, and so do computers that only ride along in a nose or a ring because there is no better place
+        auto counts = [&](const Item& it) { return !it.cargo && (brain || it.name != "Electronics"); };
+        double kg = 0;
+        for (size_t k = 0; k < q->parts.size(); ++k) for (const Item& it : R.parts[size_t(i) + k].items) if (counts(it)) kg += it.kg;
+        for (size_t k = 0; k < q->parts.size(); ++k) {
+            R.parts[size_t(i) + k].published = true;
+            for (Item& it : R.parts[size_t(i) + k].items) if (counts(it)) it.kg *= q->kg / kg;
+        }
+    }
     R.mass = R.dry = R.cargo = 0;
     for (Built& o : R.parts) {
         for (const Item& i : o.items) { o.dry += i.kg; if (i.cargo) o.cargo += i.kg; }
@@ -821,7 +842,7 @@ Rocket lightest(const Rocket& r, const std::string& only) {
         bool changed = false;
         for (size_t i = 0; i < d.parts.size(); ++i) {
             Part& p = d.parts[i];
-            if (!only.empty() && p.id != only) continue;
+            if (only.empty() ? R.parts[i].published : p.id != only) continue;        // a real piece stays as it is, unless somebody asks for this very part
             Wall w;
             if (R.loads.empty() || R.loads[i].empty() || !thinnest(d, p, R.parts[i], R.loads[i], jointOf(d, i, R.parts[i].stage), w)) continue;
             bool passes = true;
