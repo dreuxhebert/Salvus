@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "salvus/controls.hpp"
+#include "salvus/panel.hpp"
 #include "salvus/planet.hpp"
 #include "salvus/vehicle.hpp"
 
@@ -112,6 +113,16 @@ public:
     Controls controls;
     bool useMixer = true;
 
+    // The flight deck: what is known on board, and every switch. Works whoever flies.
+    const Panel& panel() const { return panel_; }
+    void press(Switch s, bool on, Who who);
+    void run(Check c, Who who);                        // start a test. It takes its time
+    void acknowledge(Who who);                         // every alarm: stops the tone and the flashing
+    void acknowledge(AlarmId id, Who who);
+    void silence(Who who);                             // the tone only
+    void look(Page p, Who who);                        // for the log: which page is being read
+    void choose(Read r, int channel) { panel_.setSource(r, channel); }
+
     double time() const { return time_; }
     const Scenario& scenario() const { return scenario_; }
     const std::vector<Body>& bodies() const { return bodies_; }
@@ -169,6 +180,7 @@ private:
     std::vector<Event> events_;
     Outcome outcome_;
     Gauges gauges_;
+    Panel panel_;
     Rng sensorRng_{1};                 // gauge flicker, kept apart so reading gauges never changes a flight
     // How much of what the crew can take is used up, by push along x, y, z and by spin. Harm starts at 1.
     std::array<double, 4> strain_{};
