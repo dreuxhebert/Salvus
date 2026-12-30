@@ -279,6 +279,13 @@ void Synth::strike(const Strike& s) {
         case Hit::Tool:                                        // somebody at work on the pad
             for (int i = 0, n = 1 + int(3 * chance()); i < n; ++i) metal(0.38f * float(i), 620 + 500 * chance(), 0.22f, 0.28f);
             break;
+        case Hit::Lock:                                        // a part seats and its latch snaps shut: soft, short, and in tune
+            tone(0, 0.055f, 0.75f, 118, 66, 0.03f);
+            noise(0.004f, 0.0006f, 0.010f, 0.30f, 5200, 900, 0.02f);
+            noise(0.058f, 0.0006f, 0.008f, 0.22f, 6800, 1500, 0.02f);
+            tone(0.060f, 0.15f, 0.20f, 392 * z, 392 * z, 0.05f);
+            tone(0.060f, 0.07f, 0.07f, 784 * z, 784 * z, 0.05f);
+            break;
         case Hit::Count: return;
     }
     for (Piece& p : v.pieces) { p.gain *= s.gain; p.phase = chance(); }

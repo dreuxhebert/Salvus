@@ -16,7 +16,7 @@ class RocketModel {
 public:
     enum class Look { Painted, Bare, Inside, Strength };
 
-    void make(const rocket::Rocket& r, const rocket::Report& report);     // only builds what has changed
+    void make(const rocket::Rocket& r, const rocket::Report& report, bool pad = true);     // only builds what has changed
     void dress(Look look) { look_ = look; }
     Look look() const { return look_; }
     using Touch = std::function<void(int part, DrawItem& item)>;           // to change a piece just before it is drawn
@@ -25,6 +25,7 @@ public:
     void addPad(Frame& f, double away) const;                              // away: 0 the arms reach the rocket, 1 swung clear
     const std::vector<rocket::TestFlight::Motor>& motors() const { return motors_; }     // standing still
     double mount() const { return mount_; }                                // m from the ground to the lowest wall
+    double stand() const { return stand_; }                                // radius that has to stay free under it, with engines that stick out
     double tower() const { return tower_; }
     std::vector<Seen::Vent> vents() const;
     static Vec3 color(double ratio);                                       // green, amber, red for a load against what a wall can take
@@ -40,7 +41,7 @@ private:
     std::vector<rocket::TestFlight::Motor> motors_;
     mutable std::map<std::pair<int, int>, Bell> bells_;                    // by width and length, cm
     Look look_ = Look::Painted;
-    double mount_ = 0, tower_ = 0, padR_ = -1, padH_ = 0, reach_ = 0;
+    double stand_ = 2, mount_ = 0, tower_ = 0, padR_ = -1, padH_ = 0, reach_ = 0;
     std::vector<double> armsAt_;
     Mesh pad_{}, arms_{}, mast_{};
 };

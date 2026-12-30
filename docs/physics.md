@@ -101,7 +101,11 @@ Assumed, because no source was found: tank pressures of the Delta, Antares, Anga
 
 **The flight.** Six directions, 50 steps a second, wind with gusts, engines that swing, stages that drop, skin that heats up. The Saturn V built here meets its hardest air push of 33.3 kPa at 85 s; the real one had 35.2 at 83.
 
-**Guesses in the builder:** brackets and small tanks of the thrusters, how a metal softens as it gets hot, the push of space thrusters at sea level (half), how an engine loses with a wrong mixture, rings against sloshing, a base heat shield of 10 kg/m², and what joints and holders add to a long pipe (as much as the pipe). Where no strength at low temperature could be found, the warm value is used, which is the careful side.
+**Engines that do not fit** under the hull hang in a balanced ring outside it. The air then meets the area of their nozzles too, and each gets two brackets that weigh as much as the normal engine frame would for its push. That weight is our guess.
+
+**Flights that go nowhere** end with their reason: no engines, nothing to burn, the wrong fuel, too heavy to lift off, or engines that burn into the part below them.
+
+**Guesses in the builder:** brackets for engines outside, brackets and small tanks of the thrusters, how a metal softens as it gets hot, the push of space thrusters at sea level (half), how an engine loses with a wrong mixture, rings against sloshing, a base heat shield of 10 kg/m², and what joints and holders add to a long pipe (as much as the pipe). Where no strength at low temperature could be found, the warm value is used, which is the careful side.
 
 **Not in it:** boosters at the side, stages that land, sloshing, the rocket shaking along its length, metal fatigue, and nose covers that drop off on the way.
 

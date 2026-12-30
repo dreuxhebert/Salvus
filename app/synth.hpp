@@ -17,7 +17,7 @@ enum class Bed { Wind, Entry, Fire, Leak, Jets, Canopy, Breeze, Surf, Vent, Fans
 // Things that happen once.
 enum class Hit {
     Ignition, Release, Impact, Clang, Staging, Clunk, Explosion, Crash, Tearing,
-    Canopy, Rip, Touchdown, Splash, SonicBoom, Creak, Tool, Count
+    Canopy, Rip, Touchdown, Splash, SonicBoom, Creak, Tool, Lock, Count
 };
 
 enum class Alarm { None, Master, Fire, Pressure };

@@ -75,7 +75,7 @@ void usage() {
         "  --in-charge salvus    preview of how the cabin will look with the AI in charge\n"
         "  --to WORLD            fly to moon, mars, venus, mercury, jupiter, saturn,\n"
         "                        uranus, neptune or sun\n"
-        "  --build [DESIGN]      the rocket builder, with small, salvus, saturn, empty or a file\n"
+        "  --build [DESIGN]      the rocket builder, with small, salvus, saturn, empty, guided or a file\n"
         "  --test                with --build: fly it straight away\n"
         "  --look NAME           with --build: painted, bare, inside or strength\n"
         "  --part N --expert     with --build: which part is selected, and all settings\n"
@@ -772,7 +772,7 @@ public:
             if (next.pcm) s.say(std::move(next));
             if (line) s.setVoice(ear.inCabin ? 1.0f : line->radio ? 0.65f : 0.0f, line->who == Voice::Control ? float(1 - cabin_.talk.signal()) : 0.0f);
             if (another) s.reset();
-            if (builder_.on() && !next_) { if (!tested) s.waiting(ear, dt); else if (test.paused()) s.setPaused(true); else s.update(test.seen(), ear, test.warp(), dt); }
+            if (builder_.on() && !next_) { if (!tested) { s.waiting(ear, dt); if (builder_.snaps() != snaps_ && builder_.sounds()) s.lock(builder_.tune()); snaps_ = builder_.snaps(); } else if (test.paused()) s.setPaused(true); else s.update(test.seen(), ear, test.warp(), dt); }
             else if (atHome_) s.waiting(ear, dt);
             else if (voyage_.on()) s.setPaused(true);       // no air out there to carry a sound
             else if (paused_ || menu_.isOpen() || next_) s.setPaused(!menu_.tuning());   // the settings hold the last sound, to judge the volume by
@@ -810,7 +810,8 @@ public:
             home_.build(f);
             listen(v, dt);
         } else if (builder_.on()) {
-            builder_.build(scene_, dt, f);
+            if (slice == 0) { builder_.hurry = !opt_.record.empty(); builder_.photograph(home_, small_); }
+            builder_.build(scene_, home_, slice == 0 ? dt : 0, f);
             listen(f.view, dt);
         } else if (voyage_.on()) {
             voyage_.build(scene_, menu_.isOpen() || paused_ ? 0.0001 : dt, f);
@@ -953,6 +954,7 @@ private:
     int spoken_ = 0;                  // the last line that was given to the sound
     VoyageView voyage_;
     Builder builder_;
+    int snaps_ = 0;
     std::string builderError_;
     int tested_ = 0;               // the test flight that is being heard
     bool holding_ = false;         // the scripted mouse button

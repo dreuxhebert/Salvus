@@ -53,20 +53,28 @@ Some time after reaching orbit a grain of rock or old debris, a few millimetres 
 
 ## Build a rocket
 
-Design a rocket on its own launch pad by the sea, then press Test flight and see whether it holds.
+A warehouse by the sea, people at work, a crane, and an empty stand. Pick parts, watch them come down and lock on, then press **Fly** and see whether it holds.
 
-![The rocket builder](docs/builder.jpg)
+![Building in the hall](docs/builder.jpg)
 
-Start from a ready-made rocket or from an empty pad. Every part says in plain words what it does and what happens when you change it. You choose the metal, how thick every wall is, how it is stiffened, the engines and how many, tanks, fins, thrusters, the capsule with its heat shield and parachutes. You can invent a material or an engine too; the rocket is then marked as using something made up.
+Two ways to work, and you can switch at any time:
 
-- **Anything goes.** Twenty engines, twenty thrusters, fins on the nose. Only what cannot be put together at all is refused, such as engines that fire into the next tank. Everything else gets a warning, and you can fly it anyway.
+- **Guided** goes step by step: cargo, an engine for space, its fuel, a place to split, engines and fuel for liftoff, the metal. It explains every choice, suggests how much, and warns once before you fly.
+- **Free build** has no rules. It starts with nothing but the stand, and opens up as parts go on. Drag parts anywhere, bolt on twenty engines, leave out the fuel. Fly always works, and whatever happens, happens.
+
+Click a part and a screen shows everything that could go there, with pictures, weight and push. Its settings are on the right: size, metal, how thick the wall is, how it is stiffened. A red Delete sits right beside the part. Drag a part off onto the shelf to take it away, or press a + to put something in between.
+
+- **Real pieces.** Under Real are whole stages of the Saturn V, Atlas V, Delta IV and others, with the weight that was published for them. Change one, and its weight becomes our estimate.
+- **Engines that do not fit** hang on brackets outside, and cost weight and drag.
 - **Nothing is decided beforehand.** A test flight compares every wall with what it carries at that moment, 50 times a second. Where one gives way, the rocket comes apart there, and you read which part it was, what it had to carry and what it could take. If there is a crew, the escape engines try to save it.
-- **Basic and Expert.** Basic shows what matters. Expert shows every number there is.
 - **Four ways to look at it.** Painted, bare metal, cut open, and coloured by how much strength each part has to spare.
+- You can invent a material or an engine too. The rocket is then marked as using something made up.
+
+![Everything that could go there](docs/builder-parts.jpg)
 
 ![A test flight](docs/testflight.jpg)
 
-Drag to turn, wheel to zoom, right drag to look higher or lower. Ctrl Z takes anything back. In a test flight, V changes the view, F the speed, X colours the loads, R flies again and Esc goes back.
+Drag beside the rocket to turn, wheel to zoom, right drag to look higher or lower. Ctrl Z takes anything back. **Sound on** at the top turns the sound of parts locking on off. In a test flight, V changes the view, F the speed, X colours the loads, R flies again and Esc goes back.
 
 What is worked out and how well it fits real rockets is in [docs/physics.md](docs/physics.md). Not in it yet: rockets strapped to the side, stages that land, and flying your own rocket on the missions with a crew.
 

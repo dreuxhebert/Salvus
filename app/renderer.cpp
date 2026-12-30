@@ -74,6 +74,8 @@ unsigned int makeNoise() {
 }
 
 // How bright the scene is, so the camera can expose for it.
+const Vec3 kHallLight = normalize(Vec3{-0.42, 0.86, 0.30});       // from the rows of lamps nearest to the usual camera
+
 double exposureFor(double altitude, double sunHeight, double fire) {
     const double mass = 1 / (std::max(sunHeight, 0.0) + 0.045) * std::exp(-altitude / 8000);
     const double sun = std::exp(-0.115 * mass) * smoothstep(-0.05 - 0.02 * altitude / 10000, 0.06, sunHeight);
@@ -302,6 +304,15 @@ void Renderer::bindScene(Shader& s, const Frame& f, const Lens& lens) {
     const Vec3 centre = lens.pos + Vec3{0, radius, 0};
     const double h = length(centre) - radius;
     if (f.world.on) setWorld(s, f.world);
+    if (s.id == lit_.id) {
+        const Indoors& h = f.hall;
+        const Vector4 state{h.on ? 1.0f : 0.0f, float(h.height), float(h.lampGap), h.plain ? 1.0f : 0.0f}, box{float(h.x0), float(h.x1), float(h.z0), float(h.z1)};
+        SetShaderValue(s, GetShaderLocation(s, "uHall"), &state, SHADER_UNIFORM_VEC4);
+        SetShaderValue(s, GetShaderLocation(s, "uHallBox"), &box, SHADER_UNIFORM_VEC4);
+        set(s, "uHallAt", h.at);
+        set(s, "uDoor", Vec3{h.doorA, h.doorB, h.doorH});
+        set(s, "uKeyDir", kHallLight);
+    }
     set(s, "uCamUp", normalize(centre));
     set(s, "uCamH", float(h >= 0 ? std::max(0.3, h) : h));   // below ground only for the reflection
     set(s, "uCamPos", lens.pos);
@@ -350,8 +361,10 @@ void Renderer::drawItems(const Frame& f, const Lens& lens, Shader& s, bool shado
     for (const DrawItem& d : f.items) {
         if (shadow && !d.castsShadow) continue;
         if (fixedOnly && !d.fixed) continue;
+        if (shadow && !fixedOnly && f.hall.on && d.fixed) continue;
         if (plasma && d.plasma <= 0.01) continue;
         if (!shadow) {
+            set(s, "uFixed", d.fixed ? 1.0f : 0.0f);
             set(s, "uSoot", float(d.soot));
             set(s, "uHeat", float(d.heat));
             set(s, "uFrost", float(d.frost));
@@ -574,16 +587,17 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     const double fire = 1.1 * (f.fireColor.x + f.fireColor.y) / (away * away * 0.25 + 40000) * (1 - smoothstep(-0.02, 0.2, sunHeight));
     exposure_ = exposureFor(std::max(0.0, camAlt), sunHeight, f.inside.on ? 0 : fire) * exposureBias;
     if (f.world.on) exposure_ = f.world.exposure * exposureBias;
+    if (f.hall.on) exposure_ = exposureFor(0, 0.6, 0) * exposureBias * (f.hall.plain ? 1.0 : 1.12);      // the eye gets used to the lamps, whatever time it is
 
     // Shadows, seen from the sun: a sharp map around the subject and a wide one of the base
-    auto sunView = [&](const Vec3& centre, double r, Matrix& view, Matrix& proj) {
-        const Vec3 c = centre - f.view.pos;
-        view = MatrixLookAt(f3(c + f.sun * (r * 3)), f3(c), f3(anyPerpendicular(f.sun)));
+    auto sunView = [&](const Vec3& centre, double r, Matrix& view, Matrix& proj, bool lamps = false) {
+        const Vec3 c = centre - f.view.pos, from = lamps ? kHallLight : f.sun;
+        view = MatrixLookAt(f3(c + from * (r * 3)), f3(c), f3(anyPerpendicular(from)));
         proj = MatrixOrtho(-r, r, -r, r, 1.0, r * 6);
         return MatrixMultiply(view, proj);
     };
     Matrix view, proj;
-    shadowMatrix_ = sunView(f.shadowCentre, f.shadowRadius, view, proj);
+    shadowMatrix_ = sunView(f.shadowCentre, f.shadowRadius, view, proj, f.hall.on);      // indoors the lamps make the shadows
     shadowPass(f, shadowMap_, view, proj, false);
     if (f.nearBase) {
         wideMatrix_ = sunView(f.base + Vec3{-60, 0, 60}, 760, view, proj);
@@ -728,7 +742,7 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     set(sky, "uClear", f.inside.on ? float(std::log2(1.0 + 4.0) / 26.575425) : 0.0f);
     set(sky, "uMirrorOn", mirror ? 1.0f : 0.0f);
     glDepthFunc(GL_LEQUAL);
-    quad(sky, 0, nullptr, 0, 0);
+    if (!f.hall.plain) quad(sky, 0, nullptr, 0, 0);
     if (f.world.on) {
         glActiveTexture(GL_TEXTURE0 + kScreens);
         glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
@@ -756,7 +770,7 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     }
 
     // Clouds
-    if (camAlt < 34000 && !f.world.on) {
+    if (camAlt < 34000 && !f.world.on && !f.hall.plain) {
         rlDisableDepthTest();
         bindScene(clouds_, f, lens);
         set(clouds_, "uSteps", q.cloudSteps);

@@ -262,7 +262,7 @@ void RocketModel::build(Piece& q, const Rocket& r) {
     q.made = true;
 }
 
-void RocketModel::make(const Rocket& r, const Report& report) {
+void RocketModel::make(const Rocket& r, const Report& report, bool pad) {
     report_ = report;
     const size_t n = r.parts.size();
     while (pieces_.size() > n) { for (Mesh* m : {&pieces_.back().hull, &pieces_.back().open, &pieces_.back().extras, &pieces_.back().guts}) if (m->vertexCount) UnloadMesh(*m); pieces_.pop_back(); }
@@ -291,7 +291,12 @@ void RocketModel::make(const Rocket& r, const Report& report) {
 
     // The pad: a table as wide as the rocket, and a tower with an arm to every tank and the crew
     mount_ = mountHeight(report);
-    const double R = n ? r.parts.back().d / 2 : 2, height = std::max(8.0, report.height);
+    const double body = n ? r.parts.back().d / 2 : 2;
+    stand_ = body;
+    for (const TestFlight::Motor& m : motors_) if (m.part == int(n) - 1) stand_ = std::max(stand_, std::hypot(m.pos.x, m.pos.z) + report.parts[size_t(m.part)].e.d / 2 + 0.1);
+    if (stand_ < body + 0.25) stand_ = body;
+    if (!pad) return;
+    const double R = stand_, height = std::max(8.0, report.height);
     double widest = R;
     for (const Part& p : r.parts) widest = std::max(widest, p.d / 2);
     std::vector<double> at;
@@ -314,6 +319,7 @@ void RocketModel::make(const Rocket& r, const Report& report) {
         b.tube(ring(a, rim + 1.2 + 0.2 * R, 0), ring(a, rim - 0.2, top - deep), 0.10 + 0.05 * R, kGantry, 8);
         b.box(ring(a, R + 0.25 + 0.06 * R, top + 0.16 + 0.05 * R), {0.14 + 0.05 * R, 0.18 + 0.06 * R, 0.10 + 0.04 * R}, kDark, -a);       // clamps
     }
+    if (R > body) for (int i = 0; i < 4; ++i) { const double a = (i + 0.5) * kPi / 2; b.box(ring(a, (R + body) / 2 + 0.3, top - 0.18), {(R - body) / 2 + 0.4, 0.18, 0.16 + 0.03 * R}, kGantry, -a); }     // beams in to the hull
     const double wedge = std::max(0.8, (top - deep) * 0.45);                                    // splits the flame east and west
     for (double s : {1.0, -1.0}) {
         b.quad({0, wedge, -R}, {0, wedge, R}, {s * R * 1.5, 0.05, R}, {s * R * 1.5, 0.05, -R}, kDark);
@@ -410,7 +416,10 @@ void RocketModel::add(Frame& f, const Pose& pose, double origin, int first, int 
     for (const TestFlight::Motor& m : motors) {
         if (m.part < first || m.part > last || size_t(m.part) >= report_.parts.size()) continue;
         const rocket::Engine& e = report_.parts[size_t(m.part)].e;
-        const Bell& b = bell(e);
+        const int many = std::max(1, e.chambers);              // nozzles that share one set of pumps
+        rocket::Engine one = e;
+        if (many > 1) one.d = e.d * (many == 2 ? 0.47 : 0.41);
+        const Bell& b = bell(one);
         const Quat swing = axisAngle({1, 0, 0}, m.leanZ) * axisAngle({0, 0, 1}, -m.leanX);
         const Vec3 pivot = m.pos + Vec3{0, e.len, 0};
         DrawItem d;
@@ -422,7 +431,11 @@ void RocketModel::add(Frame& f, const Pose& pose, double origin, int first, int 
         d.scale = Vec3{b.scale, b.scale, b.scale};
         d.soot = m.dead ? 1 : 0;
         d.heat = 288; d.frost = 0; d.throttle = m.throttle;
-        f.items.push_back(d);
+        const Vec3 middle = d.pos;
+        for (int k = 0; k < many; ++k) {
+            if (many > 1) d.pos = middle + d.rot.rotate(ring((k + 0.5) * 2 * kPi / many, (e.d - one.d) / 2, 0));
+            f.items.push_back(d);
+        }
     }
 }
 

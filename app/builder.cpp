@@ -12,19 +12,6 @@ using namespace rocket;
 using namespace look;
 namespace fs = std::filesystem;
 namespace {
-struct Tile { const char* name; const char* hint; };
-const Tile kAdd[] = {
-    {"Capsule", "Where the crew sits. The only part that comes home."},
-    {"Cargo nose", "A smooth cover for a satellite or supplies."},
-    {"Oxygen tank", "There is no air in space, so a rocket carries its own oxygen to burn the fuel with."},
-    {"Fuel tank", "What the engines burn. It gets the fuel that the engines of this stage need."},
-    {"Engines", "One to two hundred of them, with the frame that carries their push."},
-    {"Separator", "Splits the rocket in two, so that an empty stage can be left behind."},
-    {"Equipment", "Computers and batteries."},
-    {"Ring", "A plain tube between two parts. It can change the width."},
-    {"Fins", "Keep the rocket straight in thick air, like the feathers of an arrow. They go on the part you picked."},
-    {"Thrusters", "Small rockets around the hull, to turn it or to push along. They go on the part you picked."}};
-
 fs::path pathOf(const std::string& utf8) { return fs::path(std::u8string(utf8.begin(), utf8.end())); }
 std::string textOf(const fs::path& p) { const std::u8string s = p.u8string(); return {s.begin(), s.end()}; }
 Color tone(unsigned c) { return {(unsigned char)(c >> 16 & 255), (unsigned char)(c >> 8 & 255), (unsigned char)(c & 255), 255}; }
@@ -70,45 +57,88 @@ bool Builder::open(const std::string& what, std::string& error) {
     if (what.empty()) {
         std::string ignore;
         found = readFile(folder() / "last.json", text) && read(text, r, ignore);
-        if (!found) { r = ready("small"); found = true; }
+        if (!found) r = {};
     } else {
         for (const Ready& q : readyMade()) if (what == q.id) { r = ready(what); found = true; }
-        if (what == "empty") { r = {}; found = true; }
+        if (what == "empty" || what == "guided") { r = {}; found = true; }
         if (!found) {
             if (!readFile(pathOf(what), text)) { error = "There is no design called '" + what + "'."; return false; }
             if (!read(text, r, error)) return false;
         }
     }
-    design_ = r;
+    held_ = {}; lift_.clear(); landing_.clear(); sparks_.clear(); closing_ = false;
     past_.clear(); future_.clear();
-    selected_ = -1; yaw_ = 3.72; pitch_ = 0.07; zoom_ = 1; look_ = 0.5;
-    on_ = true; wantsHome = false; unsaved_ = false; dialog_ = Dialog::None;
+    selected_ = slot_ = -1; yaw_ = 3.72; pitch_ = 0.07; zoom_ = 1; look_ = 0.5;
+    on_ = true; wantsHome = false; dialog_ = Dialog::None; snackFor_ = 0;
     flight_.stop();
     ui_.letGo();
     findSaved();
+    remember(false);
+    if (!realLoading_.valid() && !real_) realLoading_ = std::async(std::launch::async, [] { return &realParts(); });
+    padModel_.make(ready("small"), analyze(ready("small")));       // the pad outside the door
+    design_ = r;
+    settled_ = true;
+    walls_ = r.parts.empty();
     refresh();
-    height_ = std::max(16.0, report_.height + model_.mount() * 0.6); wide_ = 5;
-    freeX_ = -0.042f; freeY_ = 0.119f; freeW_ = 0.63f; freeH_ = 0.637f;       // of a 16:9 screen, until the first picture is drawn
+    unsaved_ = false;
+    if (what.empty()) { const std::string was = lastMode_; start("welcome"); lastMode_ = was; unsaved_ = false; }
+    else start(what == "guided" ? "guided" : "free");
+    height_ = std::max(11.0, report_.height + mountNow_ * 0.6); wide_ = 5;
     return true;
 }
 void Builder::close() {
+    if (on_) letGo();
     if (on_ && unsaved_) save();
     on_ = false;
     flight_.stop();
 }
-void Builder::save() {                          // what is on the table, so that nothing is ever lost
+void Builder::save() {                          // what is on the stand, so that nothing is ever lost
+    unsaved_ = false;
+    remember(true);
+    if (design_.parts.empty()) return;
     std::error_code e;
     fs::create_directories(folder(), e);
     std::ofstream(folder() / "last.json", std::ios::binary) << write(design_);
-    unsaved_ = false;
+}
+void Builder::remember(bool write) {
+    if (write) {
+        std::error_code e;
+        fs::create_directories(folder(), e);
+        std::ofstream(folder() / "last.txt") << (mode_ == Mode::Guided ? "guided" : mode_ == Mode::Free ? "free" : lastMode_.empty() ? "free" : lastMode_) << ' ' << (sounds_ ? 1 : 0) << ' ' << (walls_ ? 1 : 0) << '\n';
+        return;
+    }
+    std::string text;
+    if (!readFile(folder() / "last.txt", text)) return;
+    std::stringstream s(text);
+    int sound = 1, walls = 1;
+    s >> lastMode_ >> sound >> walls;
+    sounds_ = sound != 0;
+}
+void Builder::keep() {
+    std::error_code e;
+    fs::create_directories(folder(), e);
+    const fs::path p = folder() / pathOf(safeName(design_.name) + ".json");
+    std::ofstream f(p, std::ios::binary);
+    f << write(design_);
+    ui_.toast(f ? "Saved as " + design_.name : "Could not write " + textOf(p));
+    f.close();
+    findSaved();
+}
+void Builder::openSaved(size_t i) {
+    std::string text, error;
+    Rocket r;
+    if (i < saved_.size() && readFile(saved_[i], text) && read(text, r, error)) { swap(r, "Opened " + r.name); walls_ = false; }
+    else ui_.toast("That file is not a design. " + error);
 }
 
 void Builder::refresh() {
     tidy(design_);
+    const bool still = live_ && ui_.dragging();            // the walls wait until the slider is let go
+    if (!settled_ && mode_ != Mode::Welcome) { settle(design_, walls_ && !still); settled_ = !still; }
     if (selected_ >= int(design_.parts.size())) selected_ = -1;
     report_ = analyze(design_);
-    model_.make(design_, report_);
-    dirty_ = false;
+    model_.make(design_, report_, false);
+    dirty_ = !settled_ && mode_ != Mode::Welcome;
     thinnest_ = -1;
 }
 
@@ -122,9 +152,9 @@ void Builder::edit(const std::string& label, const std::function<void()>& change
     }
     live_ = ui_.dragging(); liveLabel_ = label;
     change();
-    dirty_ = unsaved_ = true; idle_ = 0;
+    dirty_ = unsaved_ = true; settled_ = false; idle_ = 0;
 }
-void Builder::swap(Rocket r, const std::string& label) { later_ = [this, r = std::move(r), label] { edit(label, [&] { design_ = r; }); selected_ = -1; zoom_ = 1; look_ = 0.5; }; }
+void Builder::swap(Rocket r, const std::string& label) { later_ = [this, r = std::move(r), label] { const bool walls = walls_; edit(label, [&] { design_ = r; }); walls_ = walls; settled_ = true; lift_.clear(); landing_.clear(); selected_ = slot_ = -1; zoom_ = 1; look_ = 0.5; readyOpen_ = notesOpen_ = false; if (mode_ == Mode::Guided && !r.parts.empty()) { wish_ = {}; plan_ = {}; step_ = 7; } }; }
 void Builder::undo(bool back) {
     std::deque<Step>&a = back ? past_ : future_, &b = back ? future_ : past_;
     if (a.empty()) return;
@@ -134,7 +164,8 @@ void Builder::undo(bool back) {
     const std::string id = part() ? part()->id : "";
     design_ = std::move(s.design);
     selected_ = at(id);
-    dirty_ = unsaved_ = true; idle_ = 0;
+    dirty_ = unsaved_ = settled_ = true; idle_ = 0;
+    lift_.clear(); landing_.clear();
     ui_.toast((back ? "Undid: " : "Again: ") + s.label);
 }
 int Builder::at(const std::string& id) const {
@@ -142,51 +173,6 @@ int Builder::at(const std::string& id) const {
     return -1;
 }
 
-void Builder::add(int tile) {
-    later_ = [this, tile] {
-        std::vector<Part>& v = design_.parts;
-        const int n = int(v.size());
-        if (tile >= 8) {                          // fins and thrusters go on a part
-            int on = selected_;
-            if (on < 0) for (int i = 0; i < n; ++i) if (tile == 8 ? v[size_t(i)].kind == Kind::Engines : v[size_t(i)].kind == Kind::Bay || v[size_t(i)].kind == Kind::Ring || v[size_t(i)].kind == Kind::Separator) { on = i; if (tile == 9) break; }
-            if (on < 0) { ui_.toast("Pick the part that should get them first"); return; }
-            Part& p = v[size_t(on)];
-            if (tile == 8) edit("Fins on " + p.name, [&] { if (p.fins.n < 1) { p.fins.n = 4; p.fins.span = std::round(p.d * 3) / 10; p.fins.root = std::min(p.L, std::round(p.d * 7) / 10); p.fins.tip = std::round(p.d * 3.5) / 10; } else p.fins.n += 1; });
-            else edit("Thrusters on " + p.name, [&] { p.jets.n = p.jets.n < 1 ? 4 : p.jets.n + 4; });
-            selected_ = on;
-            return;
-        }
-        const Kind kinds[] = {Kind::Capsule, Kind::Nose, Kind::Tank, Kind::Tank, Kind::Engines, Kind::Separator, Kind::Bay, Kind::Ring};
-        const Kind k = kinds[tile];
-        // A sensible place: noses on top, everything else under the part that is picked, or into the lowest stage
-        int to = n;
-        if (k == Kind::Capsule || k == Kind::Nose) to = 0;
-        else if (selected_ >= 0) to = selected_ + (v[size_t(selected_)].kind == Kind::Engines && k != Kind::Separator && k != Kind::Engines ? 0 : 1);       // nothing goes under engines but the next stage
-        else if (k == Kind::Engines) to = n;
-        else if (k == Kind::Separator) to = n;
-        else { to = n; if (n && v.back().kind == Kind::Engines) to = n - 1; }
-        const double d = n ? v[size_t(clamp(to - 1, 0, n - 1))].kind == Kind::Capsule && to < n ? v[size_t(to)].d : v[size_t(clamp(to - 1, 0, n - 1))].d : 4;
-        Fluid f = tile == 3 ? Fluid::Methane : Fluid::Oxygen;
-        if (tile == 3) { for (int i = to; i < n; ++i) if (v[size_t(i)].kind == Kind::Engines) { f = engineOf(v[size_t(i)]).fuel; break; } }
-        if (k == Kind::Engines) { for (int i = to - 1; i >= 0 && v[size_t(i)].kind != Kind::Separator && v[size_t(i)].kind != Kind::Engines; --i) if (v[size_t(i)].kind == Kind::Tank && v[size_t(i)].fluid != Fluid::Oxygen) f = v[size_t(i)].fluid; if (f == Fluid::Oxygen) f = Fluid::Methane; }
-        Part p = make(k, d, f);
-        for (int i = 1; ; ++i) { p.id = "n" + std::to_string(i); if (at(p.id) < 0) break; }
-        edit("Added " + p.name, [&] { v.insert(v.begin() + to, p); });
-        selected_ = to;
-    };
-}
-void Builder::remove(int i) {
-    if (i < 0 || i >= int(design_.parts.size())) return;
-    later_ = [this, i] { edit("Took out " + design_.parts[size_t(i)].name, [&] { design_.parts.erase(design_.parts.begin() + i); }); selected_ = std::min(i, int(design_.parts.size()) - 1); };
-}
-void Builder::move(int from, int to) {           // to: in front of which part, before it is taken out
-    const int n = int(design_.parts.size());
-    if (from < 0 || from >= n || to < 0 || to > n || to == from || to == from + 1) return;
-    later_ = [this, from, to] {
-        edit("Moved " + design_.parts[size_t(from)].name, [&] { Part p = design_.parts[size_t(from)]; design_.parts.erase(design_.parts.begin() + from); design_.parts.insert(design_.parts.begin() + (to > from ? to - 1 : to), p); });
-        selected_ = to > from ? to - 1 : to;
-    };
-}
 void Builder::fix(const rocket::Note& n) {
     later_ = [this, n] {
         const double before = report_.dry;
@@ -198,13 +184,13 @@ void Builder::fix(const rocket::Note& n) {
 }
 
 void Builder::testFlight(uint64_t seed) {
-    if (!report_.canFly()) {
-        for (const rocket::Note& n : report_.notes) if (n.blocks) { ui_.toast(n.title); return; }
-        ui_.toast("It needs engines, and tanks with oxygen and fuel for them");
-        return;
-    }
+    if (held_.on) { if (held_.automatic) drop(); else letGo(); }
+    if (design_.parts.empty()) { ui_.toast("There is nothing on the stand yet"); return; }
+    if (!report_.canStand()) { for (const rocket::Note& n : report_.notes) if (n.blocks) { ui_.toast(n.title); return; } return; }
     dialog_ = Dialog::None;
-    if (model_.look() != RocketModel::Look::Painted) { model_.dress(RocketModel::Look::Painted); refresh(); }
+    lift_.clear(); landing_.clear(); sparks_.clear(); pressed_ = -1; pressedWare_ = nullptr; pressedReal_ = nullptr;
+    model_.dress(RocketModel::Look::Painted);
+    model_.make(design_, report_);
     ui_.letGo();
     flight_.start(design_, report_, seed, model_);
 }
@@ -224,39 +210,89 @@ void Builder::pass(double dt) {
     else if (unsaved_ && idle_ > 1.5) save();
 }
 
-void Builder::build(Scene& scene, double dt, Frame& f) {
+void Builder::build(Scene& scene, const HomeScene& people, double dt, Frame& f) {
     if (flight_.on()) { flight_.build(scene, model_, dt, f); view_ = f.view; return; }
-    // The camera walks round the rocket. What is in the middle of the free part of the screen stays there
-    const double tall = std::max(16.0, report_.height + model_.mount() * 0.6);
-    double most = 2;
+    dt = std::min(dt, 0.05);
+    const int n = int(design_.parts.size());
+    // The stand is as high as the engine bells need, and rises gently when bigger ones go on
+    const double mount = n ? model_.mount() : 1.35;
+    mountNow_ += (mount - mountNow_) * std::min(1.0, dt * 7);
+    if (std::abs(mount - mountNow_) < 0.01) mountNow_ = mount;
+    double most = 3;
     for (const Part& p : design_.parts) most = std::max(most, p.d + (p.fins.n > 0 ? 2 * p.fins.span : 0));
-    height_ += (tall - height_) * std::min(1.0, dt * 6);
-    wide_ += (most - wide_) * std::min(1.0, dt * 6);
+    for (const Built& o : report_.parts) most = std::max(most, o.wide * 2);
+    const double high = std::max(report_.height, n ? 6.0 : 3.0) + mountNow_;
+    hall_.fit(high + (held_.on && held_.slot >= 0 ? held_.height : 0), most / 2, n ? model_.stand() : 1.6, n ? design_.parts.back().d / 2 : 1.6, mountNow_);
+    hall_.pass(dt);
+    settleDown(dt);
+
+    // The camera walks round the rocket. What is in the middle of the free part of the screen stays there
+    double up = 0;
+    for (int i = 0; i < n; ++i) up = std::max(up, lift(size_t(i)));
+    const double tall = std::max(n ? 9.0 : 11.0, report_.height + up + mountNow_ * 0.8 + (held_.on && held_.slot == 0 ? held_.height : 0)), ease = std::min(1.0, dt * 4);
+    height_ += (tall - height_) * ease;
+    wide_ += (most - wide_) * ease;
+    const double W = ui_.width(), x0 = cut(0), x1 = cut(1), y1 = details_ && n ? 740 : 1000;
+    const Vec3 room{x0 / W, x1 / W, y1 / 1080};
+    camera_ = hurry && clock_ < 0.6 ? room : camera_ + (room - camera_) * ease;
+    freeW_ = float(camera_.y - camera_.x); freeH_ = float(camera_.z - 0.085);
+    freeX_ = float(camera_.x + camera_.y - 1); freeY_ = float(1 - camera_.z - 0.085);
     View v;
     v.fov = 38;
     const double t = std::tan(v.fov * kDeg / 2);
-    const double d = std::max(height_ / (2 * t * freeH_ * 0.86), (wide_ * 1.5 + 4) / (2 * t * aspect_ * freeW_)) * zoom_ + wide_ / 2;
-    const Vec3 aim = kPad + Vec3{0, model_.mount() * 0.4 + height_ * look_, 0};
+    const double labels = selected_ < 0 && n ? 1.5 : 1.25;
+    const double d = std::max(height_ / (2 * t * freeH_ * 0.84), (wide_ * labels + 4) / (2 * t * aspect_ * freeW_)) * zoom_ + wide_ / 2;
+    const Vec3 aim = Hall::kAt + Vec3{0, mountNow_ * 0.3 + height_ * look_, 0};
     const Vec3 dir{std::cos(pitch_) * std::sin(yaw_), std::sin(pitch_), -std::cos(pitch_) * std::cos(yaw_)};
     v.pos = aim + dir * d;
     if (v.pos.y < 1.5) v.pos.y = 1.5;
-    const Vec3 to = normalize(aim - v.pos), right = normalize(cross(to, {0, 1, 0})), up = cross(right, to);
-    v.forward = normalize(to - right * (freeX_ * t * aspect_) - up * (freeY_ * t));
+    if (v.pos.y > hall_.height() * 0.86 && pitch_ < 0.9) v.pos.y = std::max(1.5, hall_.height() * 0.86);
+    const Vec3 to = normalize(aim - v.pos), right = normalize(cross(to, {0, 1, 0})), over = cross(right, to);
+    v.forward = normalize(to - right * (freeX_ * t * aspect_) - over * (freeY_ * t));
     f.view = view_ = v;
     f.base = kPad;
     f.time = clock_;
     scene.place(v, f);
-    f.flood *= 0.45;                                        // the camera looks down on the lit concrete here
-    f.shadowCentre = kPad + Vec3{0, tall * 0.45, 0};
-    f.shadowRadius = std::max(34.0, model_.tower() * 0.75);
-    model_.addPad(f, 1);
+    f.flood = 0;
+    f.shadowCentre = Hall::kAt + Vec3{0, tall * 0.45, 0};
+    f.shadowRadius = std::max(16.0, tall * 0.8 + wide_ + 6);
+    padModel_.addPad(f, 1);
+    hall_.build(people, hook_, held_.on, f);
     const RocketModel::Look look = model_.look();
-    const double cut = std::atan2(v.pos.z - kPad.z, v.pos.x - kPad.x);
-    model_.add(f, {kPad + Vec3{0, model_.mount(), 0}, {}}, 0, 0, int(design_.parts.size()) - 1, model_.motors(), cut, [&](int i, DrawItem& d) {
+    const double cut = std::atan2(v.pos.z - Hall::kAt.z, v.pos.x - Hall::kAt.x);
+    model_.add(f, {foot(), {}}, 0, 0, n - 1, model_.motors(), cut, [&](int i, DrawItem& d) {
+        d.pos.y += lift(size_t(i));
         if (look == RocketModel::Look::Strength) { d.tint = report_.climb.any ? RocketModel::color(std::min(9.0, report_.parts[size_t(i)].worst * 1.4)) : Vec3{0.2, 0.2, 0.22}; d.tinted = 0.88; }
-        else if (i == selected_) { d.tint = {0.16, 0.42, 0.85}; d.tinted = 0.20; }
-        else if (i == hovered_) { d.tint = {0.5, 0.6, 0.8}; d.tinted = 0.14; }
+        else if (i == selected_ || (held_.on && i == held_.onto)) { d.tint = {0.16, 0.42, 0.85}; d.tinted = 0.16; }
+        else if (i == hovered_) { d.tint = {0.5, 0.6, 0.8}; d.tinted = 0.12; }
     });
+    // What hangs from the crane, and the slings it hangs by
+    static const Mesh cord = [] { MeshBuilder b; b.tube({0, 0, 0}, {0, 1, 0}, 1, {{40, 42, 46, 255}, 0.3f, 0.6f, kPlain}, 6); return b.upload(); }();
+    double slingTop = -1, slingR = 1;
+    Vec3 at;
+    if (held_.on && !held_.parts.empty()) {
+        const Vec3 side = normalize(cross(view_.forward, view_.up));
+        const double lean = clamp(-dot(held_.speed, side) * 0.012, -0.16, 0.16);
+        ghost_.add(f, {foot() + held_.at + Vec3{0, held_.height, 0}, axisAngle(normalize(Vec3{-dir.x, 0, -dir.z}), lean)}, held_.height, 0, 99, ghost_.motors(), cut, [&](int, DrawItem& d) { if (held_.bin) { d.tint = {0.8, 0.06, 0.04}; d.tinted = 0.35; } });
+        at = foot() + held_.at; slingTop = held_.height; slingR = held_.report.parts.empty() ? 1 : std::max(0.3, held_.report.parts[0].top * 0.92);
+    } else for (int i = 0; i < n; ++i) if (landing_.count(design_.parts[size_t(i)].id)) { at = foot() + Vec3{0, lift(size_t(i)), 0}; slingTop = report_.parts[size_t(i)].y1; slingR = std::max(0.3, report_.parts[size_t(i)].top * 0.92); break; }
+    if (slingTop >= 0) for (int k = 0; k < 4; ++k) {
+        const double a = kPi / 4 + k * kPi / 2;
+        const Vec3 p = at + Vec3{slingR * std::cos(a), slingTop, slingR * std::sin(a)}, q = Hall::kAt + hook_, along = q - p, u = normalize(along), axis = cross({0, 1, 0}, u);
+        DrawItem d;
+        d.mesh = &cord; d.pos = p; d.scale = {0.03, length(along), 0.03};
+        d.rot = length(axis) > 1e-5 ? axisAngle(normalize(axis), std::acos(clamp(u.y, -1, 1))) : Quat{};
+        f.items.push_back(d);
+    }
+    const double pixel = std::tan(v.fov * kDeg / 2) / 540;
+    for (const Spark& s : sparks_) {
+        const double far = length(s.pos - v.pos), k = s.age / s.life;
+        Puff p;
+        p.pos = s.pos; p.streak = s.vel * 0.022; p.heat = float(1 - 0.65 * k); p.alpha = float(std::min(1.0, 2.2 * (1 - k)));
+        p.size = float(std::max(0.007, far * pixel * 1.25));
+        f.puffs.push_back(p);
+    }
+    if (flash_ > 0.02) { f.firePos = flashAt_; f.fireColor = Vec3{1.0, 0.72, 0.38} * (flash_ * (30 + 1.4 * wide_ * wide_)); }
 }
 
 bool Builder::project(const Vec3& p, Vector2& out) const {
@@ -269,16 +305,16 @@ bool Builder::project(const Vec3& p, Vector2& out) const {
 int Builder::pick(Vector2 m) const {              // the first part a line from the eye through the mouse goes into
     const Vec3 right = normalize(cross(view_.forward, view_.up)), up = cross(right, view_.forward);
     const double t = std::tan(view_.fov * kDeg / 2);
-    const Vec3 d = normalize(view_.forward + right * ((m.x / ui_.width() * 2 - 1) * t * aspect_) + up * ((1 - m.y / 540) * t)), o = view_.pos - kPad - Vec3{0, model_.mount(), 0};
+    const Vec3 d = normalize(view_.forward + right * ((m.x / ui_.width() * 2 - 1) * t * aspect_) + up * ((1 - m.y / 540) * t)), o = view_.pos - foot();
     int best = -1;
     double near = 1e18;
     for (size_t i = 0; i < report_.parts.size(); ++i) {
         const Built& b = report_.parts[i];
-        const double R = std::max(b.R, 0.4), a = d.x * d.x + d.z * d.z, h = o.x * d.x + o.z * d.z, c = o.x * o.x + o.z * o.z - R * R, s = h * h - a * c;
+        const double R = std::max({b.R, b.wide, 0.4}), a = d.x * d.x + d.z * d.z, h = o.x * d.x + o.z * d.z, c = o.x * o.x + o.z * o.z - R * R, s = h * h - a * c;
         const double low = b.y0 - (b.hasEngine ? std::max(0.0, b.e.len - (b.y1 - b.y0) * 0.35) : 0);
         if (s < 0) continue;
         const double k = (-h - std::sqrt(s)) / a, y = o.y + d.y * k;
-        if (k > 0 && k < near && y >= low && y <= b.y1) { near = k; best = int(i); }
+        if (k > 0 && k < near && y >= low + lift(i) && y <= b.y1 + lift(i)) { near = k; best = int(i); }
     }
     return best;
 }
@@ -299,34 +335,52 @@ void Builder::draw(Hud& hud) {
         if (w == FlightView::Wish::Back || w == FlightView::Wish::Fix) {
             const TestFlight::Ending e = flight_.flight()->ending();
             flight_.stop();
+            refresh();
             if (e.over && e.part >= 0) selected_ = e.part;
             if (w == FlightView::Wish::Fix && e.fix.what != Fix::None) { rocket::Note n; n.part = design_.parts[size_t(e.part)].id; n.fix = e.fix; fix(n); }
         }
     } else {
-        const float W = ui_.width(), x0 = 316, x1 = W - 396;       // between the panels
-        freeW_ = (x1 - x0) / W; freeH_ = (820.0f - 132) / 1080;
-        freeX_ = float((x0 + x1) / W - 1); freeY_ = 1 - (820.0f + 132) / 1080;
         const bool open = dialog_ != Dialog::None;                 // the click that opens a window is not one inside it
-        labels();
-        leftPanel();
-        inspector();
-        dock();
-        topBar();
-        if (open) dialog();
-        else if (!ui_.typing() && !ui_.listOpen()) shortcuts();
-        // The space in between belongs to the rocket
-        const bool free = ui_.onNothing() && dialog_ == Dialog::None;
-        hovered_ = free && !turning_ ? pick(ui_.mouse()) : -1;
-        if (in_.pressed && free) { turning_ = true; moved_ = 0; grabbedAt_ = in_.at; }
-        if (turning_ || (in_.turning && free)) {
-            moved_ += std::abs(in_.moved.x) + std::abs(in_.moved.y);
-            if (moved_ > 5 || in_.turning) {
-                yaw_ += in_.moved.x * 0.006 / ui_.unit();
-                if (in_.turning) look_ = clamp(look_ + in_.moved.y * 0.0012 * zoom_ / ui_.unit(), 0, 1); else pitch_ = clamp(pitch_ + in_.moved.y * 0.005 / ui_.unit(), -0.12, 1.45);
+        hovered_ = -1;
+        if (mode_ == Mode::Welcome) { welcome(); topBar(); }
+        else {
+            const bool building = mode_ == Mode::Free || step_ >= 7, empty = design_.parts.empty();
+            if (empty && !held_.on && mode_ == Mode::Free) emptyStand();
+            // The space in between belongs to the rocket
+            const bool free = ui_.onNothing() && !open;
+            if (free && !turning_ && !held_.on) hovered_ = pick(ui_.mouse());
+            labels();
+            floating();
+            plusses();
+            if (selected_ >= 0 || slot_ >= 0) { if (building) shelfPanel(); } else if (mode_ == Mode::Guided) guidePanel(); else if (shelfOpen_) shelfPanel();
+            else if (!empty) { const Ui::Box b{12, 80, 130, 44}; ui_.area(b); if (ui_.button(b, "Add parts", Ui::Style::Main, true, 21)) shelfOpen_ = true; }
+            if (selected_ >= 0 || flightSettings_) inspector();
+            seenPart_ = selected_;
+            if (!empty) views();
+            footer();
+            topBar();
+            snackbar();
+            holdingText();
+            if (open) dialog();
+            else if (!ui_.typing() && !ui_.listOpen() && !held_.on) shortcuts();
+            // A press on a part takes hold of it, a press beside it turns the picture
+            if (in_.pressed && free && !held_.on) { moved_ = 0; grabbedAt_ = in_.at; pressed_ = building ? pick(ui_.mouse()) : -1; turning_ = pressed_ < 0; }
+            if (turning_ || pressed_ >= 0 || (in_.turning && free)) {
+                moved_ += std::abs(in_.moved.x) + std::abs(in_.moved.y);
+                if (pressed_ >= 0 && in_.down && moved_ > 14 * ui_.unit()) { const int i = pressed_; pressed_ = -1; if (i < int(design_.parts.size()) && landing_.empty()) takeOff(i); }
+                else if ((turning_ && moved_ > 5) || in_.turning) {
+                    yaw_ += in_.moved.x * 0.006 / ui_.unit();
+                    if (in_.turning) look_ = clamp(look_ + in_.moved.y * 0.0012 * zoom_ / ui_.unit(), 0, 1); else pitch_ = clamp(pitch_ + in_.moved.y * 0.005 / ui_.unit(), -0.12, 1.45);
+                }
             }
+            if (!in_.down) {
+                if (pressed_ >= 0) { selected_ = pressed_; slot_ = -1; flightSettings_ = false; }
+                else if (turning_ && moved_ <= 5) { selected_ = slot_ = -1; notesOpen_ = false; }
+                turning_ = false; pressed_ = -1;
+            }
+            if (in_.wheel != 0 && free) zoom_ = clamp(zoom_ * std::pow(0.88, in_.wheel), 0.06, 4);
+            aimCrane(in_.dt);
         }
-        if (turning_ && !in_.down) { turning_ = false; if (moved_ <= 5) { selected_ = pick({grabbedAt_.x / ui_.unit(), grabbedAt_.y / ui_.unit()}); } }
-        if (in_.wheel != 0 && free) zoom_ = clamp(zoom_ * std::pow(0.88, in_.wheel), 0.06, 6);
         ui_.end();
     }
     if (later_) { const std::function<void()> f = std::move(later_); later_ = nullptr; f(); }
@@ -337,182 +391,26 @@ void Builder::shortcuts() {
     if (in_.ctrl) {
         if (in_.hit(KEY_Z)) undo(!in_.shift);
         if (in_.hit(KEY_Y)) undo(false);
-        if (in_.hit(KEY_D) && part()) { const int i = selected_; later_ = [this, i] { Part p = design_.parts[size_t(i)]; for (int k = 1; ; ++k) { p.id = "n" + std::to_string(k); if (at(p.id) < 0) break; } edit("Copied " + p.name, [&] { design_.parts.insert(design_.parts.begin() + i + 1, p); }); selected_ = i + 1; }; }
+        if (in_.hit(KEY_D) && part()) copy(selected_);
         return;
     }
     const int n = int(design_.parts.size());
     if (in_.hit(KEY_DOWN) && n) selected_ = std::min(n - 1, selected_ + 1);
     if (in_.hit(KEY_UP) && n) selected_ = std::max(0, selected_ - 1);
     if (in_.hit(KEY_DELETE)) remove(selected_);
-    if (in_.hit(KEY_ENTER)) testFlight(++seed_);
-    if (in_.hit(KEY_ESCAPE)) { if (selected_ >= 0) selected_ = -1; else wantsHome = true; }
+    if (in_.hit(KEY_ENTER)) { if (mode_ == Mode::Guided && report_.state != Report::Good) dialog_ = Dialog::Before; else testFlight(++seed_); }
+    if (in_.hit(KEY_ESCAPE)) { if (selected_ >= 0 || slot_ >= 0 || flightSettings_) { selected_ = slot_ = -1; flightSettings_ = false; } else wantsHome = true; }
 }
 
-void Builder::labels() {
-    // Rings around the part that is picked, with its name
-    for (int which : {hovered_, selected_}) {
-        if (which < 0 || which >= int(report_.parts.size()) || (which == hovered_ && which == selected_)) continue;
-        const Built& b = report_.parts[size_t(which)];
-        const bool main = which == selected_;
-        const Color c = main ? kBlue : Fade(kText, 0.7f);
-        const Vec3 foot = kPad + Vec3{0, model_.mount(), 0}, eye = view_.pos - foot;
-        float right = 0, mid = 0;
-        for (int e = 0; e < 2; ++e) {
-            const double r = (e ? b.top : b.R) * 1.012 + 0.02, y = e ? b.y1 : b.y0;
-            Vector2 last{};
-            bool had = false;
-            for (int k = 0; k <= 72; ++k) {
-                const double a = 2 * kPi * k / 72;
-                const Vec3 q{r * std::cos(a), y, r * std::sin(a)};
-                Vector2 at{};
-                const bool seen = dot(Vec3{q.x, 0, q.z}, Vec3{eye.x, 0, eye.z}) > r * r * 0.98 && project(foot + q, at);
-                if (seen && had) ui_.line(last.x, last.y, at.x, at.y, c, main ? 2.5f : 1.5f);
-                if (seen) right = std::max(right, at.x);
-                last = at; had = seen;
-            }
-        }
-        Vector2 m{};
-        if (!project(foot + Vec3{0, (b.y0 + b.y1) / 2, 0}, m) || right <= 0) continue;
-        mid = std::clamp(m.y, 150.0f, 800.0f);
-        const std::string name = design_.parts[size_t(which)].name, w = weight(b.dry + b.prop) + (b.prop > 0 ? " with what is in it" : "");
-        const float wide = std::max(ui_.wide(name, 23, true), ui_.wide(w, 18)) + 28, x = std::min(right + 34, ui_.width() - 396 - wide - 6);
-        ui_.line(right + 5, mid, x, mid, c, 1.5f);
-        ui_.rect({x, mid - 28, wide, 56}, kPanel, 7);
-        ui_.text(name, x + 14, mid - 25, 23, kText, true);
-        ui_.text(w, x + 14, mid + 2, 18, kDim);
-    }
-}
-
-void Builder::topBar() {
-    const float W = ui_.width();
-    const Ui::Box bar{12, 12, W - 24, 56};
-    ui_.area(bar); ui_.rect(bar, kPanel, 10);
-    ui_.text("ROCKET BUILDER", 32, 25, 27, kText, true);
-    // Designs
-    std::vector<std::string> options;
-    for (const Ready& r : readyMade()) options.push_back(std::string(r.name) + "|" + (std::string(r.id) == "small" ? "easy start" : std::string(r.id) == "saturn" ? "a real rocket" : "ready-made"));
-    options.push_back("Start from scratch|empty pad");
-    for (const fs::path& p : saved_) options.push_back(textOf(p.stem()) + "|saved");
-    int now = -1;
-    ui_.rect({236, 22, 330, 36}, kRaised, 6);
-    if (ui_.list("designs", {236, 22, 330, 36}, "", options, now) && now >= 0) {
-        const int ready = int(readyMade().size());
-        if (now < ready) swap(rocket::ready(readyMade()[size_t(now)].id), std::string("Opened ") + readyMade()[size_t(now)].name);
-        else if (now == ready) swap({}, "Started from scratch");
-        else {
-            std::string text, error;
-            Rocket r;
-            if (readFile(saved_[size_t(now - ready - 1)], text) && read(text, r, error)) swap(r, "Opened " + r.name);
-            else ui_.toast("That file is not a design. " + error);
-        }
-    }
-    ui_.text(ui_.cut(design_.name, 23, 270, true), 250, 28, 23, kText, true);
-    ui_.hint({236, 22, 330, 36}, "Ready-made rockets, an empty pad, and the designs you saved.");
-    if (ui_.button({576, 22, 70, 36}, "Undo", Ui::Style::Plain, !past_.empty(), 20)) undo(true);
-    if (!past_.empty()) ui_.hint({576, 22, 70, 36}, "Takes back: " + past_.back().label + ". Ctrl Z");
-    if (ui_.button({652, 22, 70, 36}, "Redo", Ui::Style::Plain, !future_.empty(), 20)) undo(false);
-    if (ui_.button({728, 22, 70, 36}, "Save", Ui::Style::Plain, true, 20)) {
-        std::error_code e;
-        fs::create_directories(folder(), e);
-        const fs::path p = folder() / pathOf(safeName(design_.name) + ".json");
-        std::ofstream f(p, std::ios::binary);
-        f << write(design_);
-        ui_.toast(f ? "Saved as " + design_.name : "Could not write " + textOf(p));
-        f.close();
-        findSaved();
-    }
-    ui_.hint({728, 22, 70, 36}, "Keeps this rocket in the list under its name. Click the name at the top right to change it.");
-    const float r = W - 24;
-    if (ui_.button({r - 170, 20, 160, 40}, "TEST FLIGHT", Ui::Style::Main, report_.canFly(), 24)) testFlight(++seed_);
-    ui_.hint({r - 170, 20, 160, 40}, "Fly it for real from here. The builder does not stop you if something is wrong: you will see what happens. Enter");
-    if (ui_.button({r - 258, 22, 78, 36}, "Menu", Ui::Style::Plain, true, 20)) wantsHome = true;
-    if (ui_.button({r - 372, 22, 106, 36}, "As text", Ui::Style::Plain, true, 20)) { dialog_ = Dialog::Text; text_ = write(design_); textError_.clear(); dialogScroll_ = 0; }
-    ui_.hint({r - 372, 22, 106, 36}, "The whole rocket as plain text, to copy, share, or hand to an AI. An AI builds with exactly this.");
-    if (ui_.button({r - 510, 22, 130, 36}, "How real is it?", Ui::Style::Plain, true, 20)) { dialog_ = Dialog::Real; dialogScroll_ = 0; }
-    const int level = ui_.choice({r - 688, 21, 168, 38}, {"Basic", "Expert"}, expert_ ? 1 : 0, 20);
-    expert_ = level == 1;
-    ui_.hint({r - 688, 21, 168, 38}, "Expert shows every number there is: ribs, seams, throttle limits, wind.");
-
-    // How to look at it
-    const float mid = (316 + W - 396) / 2;
-    const Ui::Box modes{mid - 270, 80, 540, 42};
+// How to look at it, above the rocket
+void Builder::views() {
+    const float mid = float(cut(0) + cut(1)) / 2;
+    const Ui::Box modes{mid - 252, 80, 504, 40};
     ui_.area(modes);
-    const int look = ui_.choice({modes.x, modes.y, 470, 42}, {"Painted", "Bare metal", "Inside", "Strength"}, int(model_.look()), 20);
-    if (look != int(model_.look())) { model_.dress(RocketModel::Look(look)); dirty_ = true; }
-    ui_.hint({modes.x, modes.y, 470, 42}, "Inside cuts it open. Strength colours every part by its weakest spot: blue and green have room to spare, amber is close to the limit, red breaks.");
-    if (ui_.button({modes.x + 478, modes.y, 62, 42}, "Fit", Ui::Style::Plain, true, 20)) { zoom_ = 1; look_ = 0.5; pitch_ = 0.07; yaw_ = 3.72; }
-}
-
-// ---- Left: parts --------------------------------------------------------------------------------------
-
-namespace {
-void icon(Ui& ui, int k, float x, float y) {      // 24 x 24
-    const Color c{205, 211, 219, 255};
-    auto l = [&](float a, float b, float d, float e) { ui.line(x + a, y + b, x + d, y + e, c, 1.8f); };
-    auto box = [&](float a, float b, float w, float h) { ui.frame({x + a, y + b, w, h}, c, 1, 1.8f); };
-    switch (k) {
-        case 0: l(8, 3, 16, 3); l(8, 3, 3, 20); l(16, 3, 21, 20); l(3, 20, 21, 20); ui.disc(x + 12, y + 11, 2.2f, c); break;
-        case 1: l(12, 1, 6, 11); l(12, 1, 18, 11); l(6, 11, 6, 22); l(18, 11, 18, 22); l(6, 22, 18, 22); break;
-        case 2: ui.rect({x + 5, y + 9, 14, 12}, tone(info(Fluid::Oxygen).color), 3); ui.frame({x + 5, y + 2, 14, 19}, c, 6, 1.8f); break;
-        case 3: ui.rect({x + 5, y + 9, 14, 12}, tone(info(Fluid::Kerosene).color), 3); ui.frame({x + 5, y + 2, 14, 19}, c, 6, 1.8f); break;
-        case 4: box(3, 2, 18, 7); l(7, 9, 4, 21); l(10, 9, 11, 21); l(4, 21, 11, 21); l(14, 9, 13, 21); l(17, 9, 20, 21); l(13, 21, 20, 21); break;
-        case 5: box(4, 2, 16, 7); box(4, 15, 16, 7); l(12, 10, 12, 14); break;
-        case 6: box(3, 5, 18, 14); box(6, 9, 4, 6); box(14, 9, 4, 6); break;
-        case 7: box(3, 7, 18, 10); l(3, 7, 9, 17); l(9, 17, 15, 7); l(15, 7, 21, 17); break;
-        case 8: box(9, 1, 6, 21); l(9, 9, 2, 17); l(2, 17, 2, 22); l(2, 22, 9, 20); l(15, 9, 22, 17); l(22, 17, 22, 22); l(22, 22, 15, 20); break;
-        default: box(9, 2, 6, 20); l(9, 10, 5, 7); l(9, 12, 5, 15); l(5, 7, 5, 15); l(15, 10, 19, 7); l(15, 12, 19, 15); l(19, 7, 19, 15); break;
-    }
-}
-}  // namespace
-
-void Builder::leftPanel() {
-    const Ui::Box b{12, 80, 292, 988};
-    ui_.area(b); ui_.rect(b, kPanel, 10);
-    ui_.text("Add a part", 28, 92, 22, kDim);
-    for (int i = 0; i < 10; ++i) {
-        const Ui::Box t{24.0f + float(i % 2) * 137, 122.0f + float(i / 2) * 44, 131, 39};
-        const bool over = ui_.hover(t);
-        ui_.rect(t, over ? kHover : kRaised, 6);
-        icon(ui_, i, t.x + 9, t.y + 7);
-        ui_.text(kAdd[i].name, t.x + 41, t.y + 9, 19, kText);
-        ui_.hint(t, kAdd[i].hint);
-        if (ui_.click(t)) add(i);
-    }
-    float top = 350;
-    ui_.text("The rocket, top to bottom", 28, top, 22, kDim);
-    const Ui::Box area{16, top + 30, 284, 988 + 80 - top - 40};
-    const int n = int(design_.parts.size());
-    if (!n) ui_.paragraph("Nothing yet. A rocket needs a nose or a capsule, an oxygen tank, a fuel tank and engines, in that order from the top.", 28, area.y + 6, 20, 256, kDim);
-    float y = area.y - leftScroll_, whole = 0;
-    ui_.scissor(area);
-    int into = -1;
-    for (int i = 0; i < n; ++i) {
-        const Part& p = design_.parts[size_t(i)];
-        const Built& o = report_.parts[size_t(i)];
-        if (report_.stages.size() > 1 && (i == 0 || o.stage != report_.parts[size_t(i - 1)].stage)) { ui_.text("Stage " + std::to_string(o.stage), 28, y + 5, 18, kFaint); y += 28; whole += 28; }
-        const Ui::Box r{20, y, 276, 36};
-        const bool over = ui_.hover(r);
-        if (i == selected_) ui_.rect(r, kActive, 6); else if (over || i == hovered_) ui_.rect(r, kRaised, 6);
-        const Color ink = i == selected_ ? kInk : kText;
-        ui_.rect({r.x + 9, r.y + 9, 9, 18}, tone(materialOf(design_, p.wall.mat).color), 2);
-        const int bad = problem(i);
-        ui_.text(ui_.cut(p.name, 21, bad ? 142.0f : 160.0f), r.x + 27, r.y + 7, 21, ink);
-        if (bad) ui_.disc(r.x + 186, r.y + 18, 5, bad == 2 ? kBad : kWarn);
-        ui_.text(weight(o.dry), r.x + 267, r.y + 9, 18, i == selected_ ? Color{70, 74, 80, 255} : kDim, false, 1);
-        if (over && in_.pressed) { selected_ = i; dragged_ = i; grabbed_ = ui_.mouse().y; }
-        if (ui_.mouse().y < y + 18 && into < 0) into = i;
-        y += 38; whole += 38;
-    }
-    if (into < 0) into = n;
-    if (dragged_ >= 0 && in_.down && std::abs(ui_.mouse().y - grabbed_) > 14) {     // dragging it to another place
-        float ly = area.y - leftScroll_;
-        for (int i = 0; i < into; ++i) { if (report_.stages.size() > 1 && (i == 0 || report_.parts[size_t(i)].stage != report_.parts[size_t(i - 1)].stage)) ly += 28; ly += 38; }
-        ui_.rect({24, ly - 2, 268, 4}, kBlue, 2);
-    }
-    ui_.endScissor();
-    if (dragged_ >= 0 && !in_.down) { if (std::abs(ui_.mouse().y - grabbed_) > 14) move(dragged_, into); dragged_ = -1; }
-    if (ui_.hover(area) && in_.wheel != 0) leftScroll_ -= in_.wheel * 50;
-    leftScroll_ = std::clamp(leftScroll_, 0.0f, std::max(0.0f, whole - area.h + 10));
+    const int look = ui_.choice({modes.x, modes.y, 436, 40}, {"Painted", "Bare metal", "Inside", "Strength"}, int(model_.look()), 19);
+    if (look != int(model_.look())) { model_.dress(RocketModel::Look(look)); model_.make(design_, report_, false); }
+    ui_.hint({modes.x, modes.y, 436, 40}, "Inside cuts it open. Strength colours every part by its weakest spot: blue and green have room to spare, amber is close to the limit, red breaks.");
+    if (ui_.button({modes.x + 444, modes.y, 60, 40}, "Fit", Ui::Style::Plain, true, 19)) { zoom_ = 1; look_ = 0.5; pitch_ = 0.07; yaw_ = 3.72; }
 }
 
 // ---- Right: settings ------------------------------------------------------------------------------------
@@ -546,7 +444,7 @@ void Builder::inspector() {
     const float x = ui_.width() - 384;
     const Ui::Box b{x, 80, 372, 988};
     ui_.area(b); ui_.rect(b, kPanel, 10);
-    if (selected_ != seenPart_) { rightScroll_ = 0; seenPart_ = selected_; }
+    if (selected_ != seenPart_) rightScroll_ = 0;
     Part* p = part();
     std::string name = p ? p->name : design_.name;
     if (ui_.field(p ? "part-" + p->id : "rocket", {x + 12, 90, 348, 42}, name) == Ui::Change::Done && !name.empty() && name != (p ? p->name : design_.name))
@@ -555,7 +453,7 @@ void Builder::inspector() {
     ui_.scissor(inside);
     float y = 142 - rightScroll_;
     const float from = y;
-    if (p) partPanel(*p, y); else rocketPanel(y);
+    if (p) partPanel(*p, y); else { rocketPanel(y); if (ui_.button({x + 18, y, 336, 42}, "Close")) flightSettings_ = false; y += 54; }
     ui_.endScissor();
     rightHeight_ = y - from;
     if (ui_.hover(inside) && in_.wheel != 0) rightScroll_ -= in_.wheel * 60;
@@ -605,11 +503,11 @@ void Builder::partPanel(Part& p, float& y) {
     const Built& o = report_.parts[size_t(i)];
     ui_.text(std::string(name(p.kind)) + (report_.stages.size() > 1 ? ", stage " + std::to_string(o.stage) : ""), ix, y + 4, 19, kFaint);
     const float bx = x + 354;
-    if (ui_.button({bx - 72, y, 72, 30}, "Delete", Ui::Style::Quiet, true, 19)) remove(i);
-    if (ui_.button({bx - 134, y, 58, 30}, "Copy", Ui::Style::Quiet, true, 19)) later_ = [this, i] { Part q = design_.parts[size_t(i)]; for (int k = 1; ; ++k) { q.id = "n" + std::to_string(k); if (at(q.id) < 0) break; } edit("Copied " + q.name, [&] { design_.parts.insert(design_.parts.begin() + i + 1, q); }); selected_ = i + 1; };
+    if (ui_.button({bx - 90, y - 2, 90, 34}, "Delete", Ui::Style::Bad, true, 19)) remove(i);
     y += 36;
     y += ui_.paragraph(about(p), ix, y, 20, iw, kText) + 5;
     y += ui_.paragraph(whatIf(p), ix, y, 20, iw, kDim) + 4;
+    if (o.real) y += ui_.paragraph(weightNote(o), ix, y + 2, 19, iw, o.published ? kGood : kDim) + 8;
 
     const char* wide = "Wider holds more and is stiffer against the wind, but meets more air.";
     auto pickList = [&](const std::string& id, const std::string& label, std::vector<std::string> options, int now, const std::function<void(int)>& set, const std::string& hint) {
@@ -686,6 +584,9 @@ void Builder::partPanel(Part& p, float& y) {
 
     // ---- what it is made of
     heading(y, "Wall");
+    if (bool on = walls_; ui_.check({ix, y, iw, 30}, "Work out how thick for me", on)) { walls_ = on; if (on) edit("Walls worked out", [] {}); }
+    ui_.hint({ix, y, iw, 30}, "Every wall of the rocket stays just thick enough to be safe, whatever you change. Move the thickness yourself and this turns off.");
+    y += 38;
     const Material& m = materialOf(design_, p.wall.mat);
     const Ui::Box mb{ix, y, iw, 54};
     const bool over = ui_.hover(mb);
@@ -698,14 +599,15 @@ void Builder::partPanel(Part& p, float& y) {
     y += 62;
     const int build = ui_.choice({ix, y, iw, 38}, {"Plain sheet", "Ribbed", "Sandwich"}, int(p.wall.build), 19);
     ui_.hint({ix, y, iw, 38}, "Plain sheet is simple. Ribs cut into a thicker plate stop it from crumpling. A sandwich has a light honeycomb between two thin sheets.");
-    if (build != int(p.wall.build)) edit("rocket::Wall type of " + p.name, [&] { p.wall.build = Build(build); });
+    if (build != int(p.wall.build)) edit("Wall type of " + p.name, [&] { p.wall.build = Build(build); });
     y += 48;
     if (!ui_.dragging() && thinnest_ < 0 && report_.canFly()) thinnest_ = lightest(design_, p.id).parts[size_t(i)].wall.t;
     {
         double t = p.wall.t;
         const Ui::Change c = ui_.slider("t", {ix, y, iw, 54}, p.wall.build == Build::Sandwich ? "Each sheet" : p.wall.build == Build::Ribbed ? "Skin between the ribs" : "Thickness", t, 0.3, std::max(12.0, std::ceil(p.wall.t * 1.3)), 0.1, "mm", -1, p.wall.build == Build::Ribbed ? -1 : thinnest_);
         ui_.hint({ix, y, 210, 28}, "Thicker is stronger and heavier. A drink can is 0.1 mm, a big rocket tank about 3 to 5.");
-        if (c != Ui::Change::None) edit("rocket::Wall of " + p.name, [&] { if (p.wall.skirt > 0) p.wall.skirt *= t / p.wall.t; p.wall.t = t; });
+        if (c != Ui::Change::None && walls_) { walls_ = false; ui_.toast("You set the walls yourself now"); }
+        if (c != Ui::Change::None) edit("Wall of " + p.name, [&] { if (p.wall.skirt > 0) p.wall.skirt *= t / p.wall.t; p.wall.t = t; });
         y += 60;
     }
     if (p.wall.build == Build::Ribbed && expert_) {
@@ -797,7 +699,7 @@ void Builder::partPanel(Part& p, float& y) {
 // ---- Below: what would happen -----------------------------------------------------------------------------
 
 void Builder::dock() {
-    const float x = 316, w = ui_.width() - 396 - 316 + 0, y = 832;
+    const float x = std::max(12.0f, float(cut(0))), w = std::min(ui_.width() - 12, float(cut(1))) - x, y = 764;
     const Ui::Box b{x, y, w, 236};
     ui_.area(b); ui_.rect(b, kPanel, 10);
     const Report& R = report_;
@@ -908,7 +810,7 @@ void Builder::dialog() {
     const float W = ui_.width();
     ui_.area({0, 0, W, 1080}, 50);
     ui_.rect({0, 0, W, 1080}, {0, 0, 0, 150});
-    const float w = dialog_ == Dialog::Materials || dialog_ == Dialog::Real ? 1180.0f : 900.0f, h = dialog_ == Dialog::Real ? 550.0f : dialog_ == Dialog::Invent ? 640.0f : 800.0f;
+    const float w = dialog_ == Dialog::Materials || dialog_ == Dialog::Real ? 1180.0f : 900.0f, h = dialog_ == Dialog::Real ? 550.0f : dialog_ == Dialog::Invent ? 640.0f : dialog_ == Dialog::Before ? 600.0f : 800.0f;
     const Ui::Box b{W / 2 - w / 2, 140, w, h};
     ui_.rect(b, {24, 27, 31, 255}, 12);
     if (ui_.button({b.x + b.w - 100, b.y + 18, 80, 36}, "Close") || (in_.hit(KEY_ESCAPE) && !ui_.typing()) || (in_.pressed && !ui_.hover(b))) { dialog_ = Dialog::None; ui_.layer(0); return; }
@@ -917,6 +819,7 @@ void Builder::dialog() {
         case Dialog::Invent: inventDialog(b); break;
         case Dialog::Text: textDialog(b); break;
         case Dialog::Real: realDialog(b); break;
+        case Dialog::Before: beforeDialog(b); break;
         default: break;
     }
     ui_.layer(0);
@@ -1077,6 +980,17 @@ void Builder::textDialog(const Ui::Box& b) {
     ui_.text("Saved designs: " + ui_.cut(textOf(folder()), 17, 480), b.x + b.w - 24, b.y + b.h - 46, 17, kFaint, false, 1);
 }
 
+// Guided asks once if something is wrong. The choice stays with the person
+void Builder::beforeDialog(const Ui::Box& b) {
+    Color tone{};
+    const std::string v = verdict(tone);
+    ui_.text("Before you fly", b.x + 28, b.y + 20, 34, kText, true);
+    ui_.text(v, b.x + 28, b.y + 64, 23, tone, true);
+    notes({b.x + 18, b.y + 106, b.w - 36, b.h - 200});
+    if (ui_.button({b.x + b.w - 228, b.y + b.h - 70, 200, 48}, "Keep building", Ui::Style::Main, true, 23)) dialog_ = Dialog::None;
+    if (ui_.button({b.x + b.w - 440, b.y + b.h - 70, 200, 48}, "Fly anyway", Ui::Style::Plain, true, 23)) { dialog_ = Dialog::None; testFlight(++seed_); }
+}
+
 void Builder::realDialog(const Ui::Box& b) {
     ui_.text("How real is it?", b.x + 28, b.y + 20, 32, kText, true);
     ui_.text("Everything is worked out from the design. These are the limits.", b.x + 28, b.y + 58, 20, kDim);
@@ -1088,8 +1002,8 @@ void Builder::realDialog(const Ui::Box& b) {
         y += 12;
     };
     part(x0, l, "Worked out with the real formulas", {"How much each wall can carry before it tears or crumples, with NASA's methods and measured strengths of real metals.", "The load on every wall in every moment of the climb: the weight above, the pressure inside, and wind bending the rocket.", "Engines, from their pressure and nozzle, or the published numbers of real ones.", "The flight itself, 50 times a second: gravity, air, wind with gusts, steering, throttle, stages. When a wall gets more than it can take, the rocket comes apart right there.", "The heat of coming home soaking through the shield."});
-    part(x0, l, "Checked against real rockets", {"A Saturn V with the real sizes: its first stage weighs what the real one did, the second comes out 8% too heavy and the third 6% too light. Liftoff weight and the hardest air push fit within a few percent.", "Five stages kept aside as a fair test are off by 9% on average, the worst by 26%. Some first stages come out 13 to 23% too light."});
-    part(x1, r, "Simpler than in reality", {"Pipes, cables, pumps and frames weigh what they weigh on other real rockets, scaled to size.", "Stages with thin steel balloon tanks come out about 15% too heavy.", "Nose covers stay on until orbit. Real ones drop off early.", "The frames and small tanks of thrusters are our estimate."});
+    part(x0, l, "Checked against real rockets", {"Saturn V, Atlas V, Delta IV and Zenit, and everything under Real on the shelf, carry the weight that was published. Change one, and it becomes our estimate.", "Our estimates were compared with 16 real stages. Five kept aside as a fair test are off by 9% on average, the worst by 26%."});
+    part(x1, r, "Simpler than in reality", {"Pipes, cables, pumps and frames weigh what they weigh on other real rockets, scaled to size.", "Stages with thin steel balloon tanks come out about 15% too heavy.", "Nose covers stay on until orbit. Real ones drop off early.", "The frames and small tanks of thrusters are our estimate, and so are the brackets for engines that stick out."});
     part(x1, r, "Not in it yet", {"Rockets strapped to the side.", "Stages that fly home and land.", "Liquid sloshing about, and the rocket shaking along its length.", "Your own rocket on the missions with a crew. Those still fly the Salvus rocket."});
 }
 

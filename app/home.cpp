@@ -214,11 +214,11 @@ void HomeScene::load() {
     };
 }
 
-void HomeScene::addWorker(const Worker& w, Frame& f) const {
+void HomeScene::addWorker(const Worker& w, double clock, const Vec3& shift, Frame& f) const {
     Pose p;
     Vec3 at = w.at;
     double yaw = w.facing * kDeg;
-    const double t = clock_ + w.offset;
+    const double t = clock + w.offset;
     switch (w.job) {
         case Job::Walk: {
             double around = 0;
@@ -234,7 +234,7 @@ void HomeScene::addWorker(const Worker& w, Frame& f) const {
                 }
                 return w.path[0];
             };
-            const double s = (clock_ + 1000) * w.speed + w.offset;
+            const double s = (clock + 1000) * w.speed + w.offset;
             // Cut the corners: average a stretch of the path, and look along it
             at = (place(s - 0.6) + place(s - 0.2) + place(s + 0.2) + place(s + 0.6)) * 0.25;
             const Vec3 d = place(s + 0.7) - place(s - 0.7);
@@ -286,6 +286,7 @@ void HomeScene::addWorker(const Worker& w, Frame& f) const {
             p.lean = 0.12; p.hip[0] = 0.24; p.knee[0] = 0.22; p.hip[1] = -0.12;
             break;
     }
+    at += shift;
     const Quat root = yawed(yaw), torso = root * forward(-p.lean);     // tips the top forward
     const Vec3 hips = at + Vec3{0, kHip - p.drop, 0};
     auto put = [&](const Mesh& m, Vec3 pos, Quat rot) {
@@ -312,7 +313,7 @@ void HomeScene::addWorker(const Worker& w, Frame& f) const {
     if (w.job == Job::Tablet) put(tablet_, onTorso({0, 1.20, 0.40}), torso * forward(-0.55));
     if (w.job == Job::Weld && std::sin(t * 0.9) + 0.4 * std::sin(t * 2.3) > -0.2) {
         const Vec3 tip = at + root.rotate({0, 1.10, 0.88});
-        Rng r(uint64_t(clock_ * 30) + 5);
+        Rng r(uint64_t(clock * 30) + 5);
         Puff glow;
         glow.pos = tip; glow.streak = {0, 0.09, 0}; glow.size = 0.09f; glow.alpha = float(r.range(0.6, 1.0)); glow.heat = 1;
         f.firePos = tip + Vec3{0, 0.25, 0};
@@ -320,7 +321,7 @@ void HomeScene::addWorker(const Worker& w, Frame& f) const {
         f.puffs.push_back(glow);
         for (int i = 0; i < 34; ++i) {       // each spark flies its own arc, over and over
             Rng s(uint64_t(i) * 977 + 3);
-            const double life = s.range(0.25, 0.65), age = std::fmod(clock_ + s.range(0, 1), life);
+            const double life = s.range(0.25, 0.65), age = std::fmod(clock + s.range(0, 1), life);
             const Vec3 v{s.range(-1.6, 1.6), s.range(0.2, 2.6), s.range(-1.2, 1.4)}, now = v + Vec3{0, -9.8 * age, 0};
             Puff q;
             q.pos = tip + v * age + Vec3{0, -4.9 * age * age, 0};
@@ -329,6 +330,12 @@ void HomeScene::addWorker(const Worker& w, Frame& f) const {
             f.puffs.push_back(q);
         }
     }
+}
+
+void HomeScene::forklift(const Vec3& at, double yaw, Frame& f) const {
+    DrawItem d;
+    d.mesh = &forklift_; d.pos = at; d.rot = yawed(yaw);
+    f.items.push_back(d);
 }
 
 void HomeScene::addForklift(Frame& f) const {
@@ -347,7 +354,7 @@ void HomeScene::build(Frame& f) const {
     g.mesh = &gear_;
     f.items.push_back(g);
     addForklift(f);
-    for (const Worker& w : crew_) addWorker(w, f);
+    people(crew_, clock_, {}, f);
     // Sharper shadows where the crew is
     f.shadowCentre = {4, 26, 34};
     f.shadowRadius = 74;
