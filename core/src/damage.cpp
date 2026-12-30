@@ -447,7 +447,7 @@ void Sim::explode(Body& b, const std::string& why) {
     const int cap = b.find(ModuleKind::Capsule);
     if (scenario_.station) {
         const double away = std::max(1.0, length(pos - station_.pos));
-        station_.hull = std::max(0.0, station_.hull - (docked ? 0.7 : std::min(0.7, 1500 / (away * away))));
+        if (away < 1000) station_.hull = std::max(0.0, station_.hull - (docked ? 0.7 : std::min(0.7, 1500 / (away * away))));
         if (docked) station_.link = Link::Free;
     }
     if (docked && !empty) outcome_.crewHealth = 0;      // nothing throws the capsule clear of a station

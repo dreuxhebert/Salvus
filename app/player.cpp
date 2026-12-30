@@ -173,7 +173,7 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
             c.belly = belly_;
             c.maxRate = !thrusters_ ? 0.05 : autosteer ? advice.maxRate : clamp(2 * rate, 0.01, 0.05);
             c.fine = true;
-            c.follow = cross(b->pos, b->vel) / dot(b->pos, b->pos);
+            c.follow = autosteer && !pushed ? advice.follow : cross(b->pos, b->vel) / dot(b->pos, b->pos);
             // On or off, like the real ones: how long the key is down is what counts
             const Vec3 push{stick.right, stick.up, small ? stick.throttle : 0};
             c.shove = b->rot.rotate({-push.x, push.z, -push.y});

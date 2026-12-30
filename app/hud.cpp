@@ -631,7 +631,7 @@ void Hud::drawHelp() {
     }
     // Flying it yourself: a strip along the bottom
     const char* fly[][2] = {
-        {"W S", "Nose over, nose up"}, {"A D", "Nose left, right"}, {"Q E", "Roll"}, {"Shift Ctrl", "Throttle, or thrusters ahead, back"}, {"Arrows", "Thrusters sideways"},
+        {"W S", "Nose over, nose up"}, {"A D", "Nose left, right"}, {"Q E", "Roll"}, {"Shift Ctrl", "Throttle, or ahead, back"}, {"Arrows", "Thrusters sideways"},
         {"Enter", "Do the next step"}, {"Backspace", "Escape in the capsule"}, {"Z X", "Full power, engines off"}, {"O", "Steer for me"},
         {"Y", "You or the crew"}, {"I", "Safety limits on or off"}};
     const float base = h / 2 - ph / 2 + top - 18 * u, cell = (pw - 72 * u) / 4;

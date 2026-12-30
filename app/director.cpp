@@ -14,7 +14,7 @@ const std::vector<ViewKey> kViews = {
     {'7', Shot::Tracking, "tracking", "Long lens on the ground, or on the station"},
     {'8', Shot::Pad, "pad", "Standing by the launch pad, or at the docking port"},
     {'9', Shot::Cabin, "cabin", "Inside with the crew. 9 again: another camera"},
-    {'K', Shot::Seat, "cockpit", "Your seat, with every screen and switch. K again: the next seat"},
+    {'K', Shot::Seat, "cockpit", "Your seat and its screens. K again: the next seat"},
     {'0', Shot::Auto, "auto", "Cuts between shots by itself, like a film"},
     {'N', Shot::Free, "free", "Fly the camera yourself: W A S D, Q E"}};
 

@@ -511,6 +511,7 @@ void Autopilot::secure(Sim& sim) {
     const double t = sim.time();
     const Station& s = *sim.station();
     const Panel& p = sim.panel();
+    if (s.crewInside) return;
     auto set = [&](Switch k, bool on) { if (hands_ && p.isOn(k) != on) sim.press(k, on, Who::Crew); };
     if (trip_.leg == Leg::Secure) {
         if (t - trip_.since < 20) return;
@@ -531,7 +532,6 @@ void Autopilot::secure(Sim& sim) {
         return;
     }
     if (t < trip_.undockAt) return;
-    if (s.crewInside) return;
     if (s.hatchOpen) {
         // Before anybody lets go of a safe place, every part that has to work on the way down is tested
         for (Check k : {Check::Thrusters, Check::Engines, Check::Shield}) {
