@@ -87,6 +87,16 @@ struct Planetscape {
     std::vector<Globe> globes;    // the Sun first
 };
 
+// A building around the subject. Inside it lamps under the roof take over from the sun, and metal mirrors its walls.
+struct Indoors {
+    bool on = false;
+    bool plain = false;           // nothing around at all, only the lamps: for pictures of single parts
+    Vec3 at;                      // ground frame. The rest is measured from here
+    double x0 = 0, x1 = 0, z0 = 0, z1 = 0, height = 10;
+    double doorA = 0, doorB = 0, doorH = 0;     // open, in the wall at x1
+    double lampGap = 8;
+};
+
 struct Frame {
     View view;
     Vec3 sun{0, 1, 0};         // ground frame
@@ -104,6 +114,7 @@ struct Frame {
     std::vector<Puff> puffs;   // any order; sorted here
     Interior inside;
     Planetscape world;
+    Indoors hall;
 };
 
 struct Quality {

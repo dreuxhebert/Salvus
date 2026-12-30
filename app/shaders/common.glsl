@@ -288,6 +288,15 @@ float shadowTaps(sampler2D map, vec3 s, float bias, float spread) {
     for (int i = 0; i < 8; ++i) lit += texture(map, s.xy + turn * DISC[i]).r + bias > s.z ? 0.125 : 0.0;
     return lit;
 }
+float shadowSharp(vec3 p, float bias) {     // only the one around the subject
+    vec3 s = (uShadowMat * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+    return within(s) ? shadowTaps(uShadowMap, s, bias, 1.8) : 1.0;
+}
+float shadowBase(vec3 p, float bias) {      // only the one of the launch site
+    if (uShadowOn < 1.5) return 1.0;
+    vec3 s = (uShadowWide * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+    return within(s) ? shadowTaps(uShadowWideMap, s, bias * 1.5, 1.5) : 1.0;
+}
 float shadowAt(vec3 p, float bias) {
     if (uShadowOn < 0.5) return 1.0;
     vec3 s = (uShadowMat * vec4(p, 1.0)).xyz * 0.5 + 0.5;
