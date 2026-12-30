@@ -28,6 +28,8 @@ const std::vector<Material>& materials() {
         welds(add("304lcr", "Stainless 304L, cold rolled", "Steel", 7800, 200, 0.28, 870, 1160, 0, 0, 780, 1040, 540, 480, 0xb9bec5, "The same steel hardened by rolling. Welding softens it again."), 0.51, 0.51, 0.51, 0.51);
         welds(add("301efh", "Stainless 301, extra full hard", "Steel", 7900, 195, 0.28, 1380, 1586, 1380, 2158, 1260, 1450, 540, 500, 0xd6d9dc, "The steel of the Atlas and Centaur balloon tanks. Rolled paper thin and kept stiff by pressure."), 0.52, 0.89, 0.52, 0.89);
         welds(add("2219", "Aluminium 2219-T87", "Aluminium", 2840, 73, 0.33, 386, 472, 463, 583, 352, 434, 230, 870, 0xdfe3e6, "The classic tank metal. The Saturn V tanks were made of it. Easy to weld."), 0.75, 0.75, 0.56, 0.59);
+        welds(add("2014", "Aluminium 2014-T6", "Aluminium", 2800, 72.4, 0.33, 414, 483, 483, 579, 407, 462, 180, 880, 0xd9dde0, "Stronger than 2219 but harder to weld. The upper stages of the Saturn V were made of it."), 0.65, 0.65, 0.55, 0.55);
+        welds(add("amg6", "Aluminium AMg6", "Aluminium", 2640, 71, 0.33, 285, 375, 0, 0, 285, 375, 200, 900, 0xdde2e4, "Soft but welds almost without loss. Most Russian and Ukrainian rockets are made of it."), 0.95, 0.95, 0.90, 0.90);
         welds(add("alli", "Aluminium-lithium 2195", "Aluminium", 2700, 76, 0.33, 607, 640, 712, 782, 503, 524, 210, 900, 0xe8ebed, "The lightest metal tanks. Used on the last Shuttle tanks. Harder to weld."), 0.70, 0.70, 0.55, 0.55);
         add("7075", "Aluminium 7075-T6", "Aluminium", 2810, 70, 0.33, 480, 560, 0, 0, 462, 524, 200, 870, 0xd3d8dc, "Strong rings and frames held with rivets and bolts. It cracks when welded, so it cannot be a tank.").welds = false;
         Material& c = add("cfrp", "Carbon fibre IM7/8552", "Composite", 1580, 56, 0.31, 407, 407, 0, 0, 366, 366, 121, 900, 0x3a3d42, "Very light. Hates heat and hidden damage, so it is rated as if it already had a hole in it.");
@@ -73,6 +75,16 @@ const std::vector<Engine>& engines() {
         add("rs25", "RS-25", Fluid::Hydrogen, 2279000, 1860000, 452.3, 3177, 6.03, 69, 2.4, 4.3, 0.67, 10, false, "https://en.wikipedia.org/wiki/RS-25", "The Space Shuttle's main engine.");
         add("j2", "J-2", Fluid::Hydrogen, 1033100, 486200, 421, 1788, 5.5, 27.5, 2.1, 3.4, 0.8, 7, true, "https://en.wikipedia.org/wiki/Rocketdyne_J-2", "The upper engines of the Saturn V. Only for high up.");
         add("rl10", "RL10C-1", Fluid::Hydrogen, 101500, 0, 449.7, 190, 5.5, 130, 1.45, 2.2, 0.5, 4, true, "https://en.wikipedia.org/wiki/RL10", "Small and very efficient. It only works in space.");
+        const char* late = "A real engine for the upper stages. Its numbers are published.";
+        add("rd180", "RD-180", Fluid::Kerosene, 4152000, 3827000, 337.8, 5480, 2.72, 36.4, 3.1, 3.6, 0.47, 8, false, "https://en.wikipedia.org/wiki/RD-180", "Two chambers on one pump. The size is that of the pair.");
+        add("rd171", "RD-171", Fluid::Kerosene, 7887000, 7257000, 337, 9500, 2.63, 36.9, 3.4, 4, 0.5, 6, false, "https://en.wikipedia.org/wiki/RD-170", "Four chambers on one pump, the strongest liquid engine ever flown.");
+        add("rs68", "RS-68", Fluid::Hydrogen, 3370000, 2950000, 410, 6600, 6, 21.5, 2.43, 5.2, 0.57, 6, false, "https://en.wikipedia.org/wiki/RS-68", "Simple and strong, but heavy for its push.");
+        add("rl10b", "RL10B-2", Fluid::Hydrogen, 110100, 0, 465.5, 301, 5.88, 285, 2.15, 4.15, 0.5, 4, true, "https://en.wikipedia.org/wiki/RL10", late);
+        add("rl10a", "RL10A-4-2", Fluid::Hydrogen, 99200, 0, 450.5, 168, 5.5, 84, 1.17, 2.3, 0.5, 4, true, "https://en.wikipedia.org/wiki/RL10", late);
+        add("rl10a3", "RL10A-3", Fluid::Hydrogen, 66700, 0, 444, 131, 5, 57, 1, 1.78, 0.5, 4, true, "https://en.wikipedia.org/wiki/RL10", "The first engine ever to burn hydrogen in space.");
+        add("le5b", "LE-5B", Fluid::Hydrogen, 137000, 0, 447, 269, 5, 110, 1.7, 2.8, 0.6, 3.5, true, "https://en.wikipedia.org/wiki/LE-5", late);
+        add("rd120", "RD-120", Fluid::Kerosene, 833000, 0, 350, 1125, 2.6, 106, 1.95, 3.87, 0.78, 6, true, "https://en.wikipedia.org/wiki/RD-120", late);
+        add("rd0110", "RD-0110", Fluid::Kerosene, 297900, 0, 326, 408, 2.2, 82, 2.24, 1.58, 0.9, 6, true, "https://en.wikipedia.org/wiki/RD-0110", "Four chambers on one pump. It has lifted every Soyuz crew for the last stretch.");
         return v;
     }();
     return all;
@@ -90,7 +102,8 @@ const std::vector<Thruster>& thrusters() {
 const Material& materialOf(const Rocket& r, const std::string& id) {
     for (const Material& m : materials()) if (m.id == id) return m;
     for (const Material& m : r.own) if (m.id == id) return m;
-    return materials()[3];
+    for (const Material& m : materials()) if (m.id == "2219") return m;
+    return materials()[0];
 }
 const Thruster& thrusterOf(const Part& p) {
     for (const Thruster& t : thrusters()) if (p.jets.kind == t.id) return t;
@@ -481,12 +494,12 @@ const Text kReady[] = {
     {"saturn", R"json({"format":"salvus-rocket/1","name":"Saturn V","note":"A real rocket rebuilt here, to test the builder against known numbers","flight":{"orbit":185,"wind":75,"gMax":4,"qMax":45,"air":"warm","sf":1.4},"materials":[],"parts":[
 {"id":"p1","type":"nose","name":"Apollo spacecraft","d":6.6,"L":19,"wall":{"mat":"2219","t":1,"build":"sandwich","weld":"lands","core":10},"cargo":43500},
 {"id":"p2","type":"bay","name":"Instrument ring","d":6.6,"L":1,"wall":{"mat":"2219","t":1,"build":"sandwich","weld":"lands","core":10},"equip":1750,"label":"The real Instrument Unit"},
-{"id":"p3","type":"tank","name":"S-IVB hydrogen tank","fluid":"lh2","d":6.6,"L":8.41,"fill":100,"p":2.3,"wall":{"mat":"2219","t":2.3,"build":"isogrid","weld":"lands","rib":25,"ribW":2.5,"cell":220,"skirt":2.9},"foam":true,"share":true},
-{"id":"p4","type":"tank","name":"S-IVB oxygen tank","fluid":"lox","d":6.6,"L":4.67,"fill":74,"p":2.7,"wall":{"mat":"2219","t":3.5,"build":"isogrid","weld":"lands","rib":25,"ribW":2.5,"cell":150,"skirt":2.5},"foam":false,"share":false},
+{"id":"p3","type":"tank","name":"S-IVB hydrogen tank","fluid":"lh2","d":6.6,"L":8.41,"fill":100,"p":2.14,"wall":{"mat":"2014","t":2.3,"build":"isogrid","weld":"lands","rib":25,"ribW":2.5,"cell":220,"skirt":2.9},"foam":true,"share":true},
+{"id":"p4","type":"tank","name":"S-IVB oxygen tank","fluid":"lox","d":6.6,"L":4.67,"fill":74,"p":2.83,"wall":{"mat":"2014","t":3.5,"build":"isogrid","weld":"lands","rib":25,"ribW":2.5,"cell":150,"skirt":2.5},"foam":false,"share":false},
 {"id":"p5","type":"engines","name":"J-2 engine","d":6.6,"L":2.1,"engine":"j2","n":1,"wall":{"mat":"7075","t":2.6,"build":"isogrid","weld":"lands","rib":35,"ribW":2.5,"cell":150}},
 {"id":"p6","type":"sep","name":"Upper interstage","d":6.6,"L":6,"wall":{"mat":"7075","t":2.8,"build":"isogrid","weld":"lands","rib":35,"ribW":2.5,"cell":150}},
-{"id":"p7","type":"tank","name":"S-II hydrogen tank","fluid":"lh2","d":10.06,"L":13.13,"fill":100,"p":2.4,"wall":{"mat":"2219","t":3.9,"build":"isogrid","weld":"lands","rib":35,"ribW":2.5,"cell":300,"skirt":3.9},"foam":true,"share":true},
-{"id":"p8","type":"tank","name":"S-II oxygen tank","fluid":"lox","d":10.06,"L":7.12,"fill":88.9,"p":2.8,"wall":{"mat":"2219","t":6.3,"build":"isogrid","weld":"lands","rib":35,"ribW":2.5,"cell":150,"skirt":2.9},"foam":false,"share":false},
+{"id":"p7","type":"tank","name":"S-II hydrogen tank","fluid":"lh2","d":10.06,"L":13.13,"fill":100,"p":2.28,"wall":{"mat":"2014","t":3.9,"build":"isogrid","weld":"lands","rib":35,"ribW":2.5,"cell":300,"skirt":3.9},"foam":true,"share":true},
+{"id":"p8","type":"tank","name":"S-II oxygen tank","fluid":"lox","d":10.06,"L":7.12,"fill":88.9,"p":2.9,"wall":{"mat":"2014","t":6.3,"build":"isogrid","weld":"lands","rib":35,"ribW":2.5,"cell":150,"skirt":2.9},"foam":false,"share":false},
 {"id":"p9","type":"engines","name":"Five J-2 engines","d":10.06,"L":2.5,"engine":"j2","n":5,"wall":{"mat":"7075","t":4.1,"build":"isogrid","weld":"lands","rib":50,"ribW":4,"cell":220}},
 {"id":"p10","type":"sep","name":"Lower interstage","d":10.06,"L":5.5,"wall":{"mat":"7075","t":4.1,"build":"isogrid","weld":"lands","rib":50,"ribW":4,"cell":220}},
 {"id":"p11","type":"tank","name":"S-IC oxygen tank","fluid":"lox","d":10.06,"L":19.42,"fill":100,"p":1.6,"wall":{"mat":"2219","t":3.5,"build":"isogrid","weld":"lands","rib":50,"ribW":4,"cell":220,"skirt":4},"foam":false,"share":false},

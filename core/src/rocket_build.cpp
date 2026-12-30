@@ -1,7 +1,7 @@
 // From the list of parts to weights, strengths, the climb and what is wrong with it.
 //
 // Weights follow what NASA measured on real tanks, not a factor tuned until one rocket fits. The sources stand
-// next to the numbers; the comparison with six real rockets is in tests/test_rocket.cpp and docs/physics.md.
+// next to the numbers; the comparison with real stages is in rocket_real.cpp and docs/physics.md.
 #include <cstdio>
 #include <limits>
 #include "salvus/planet.hpp"
@@ -17,6 +17,12 @@ constexpr double kSmall = 1.03;        // the same panels without the thick weld
 constexpr double kDomeDeep = 1.50, kDomeLight = 2.15;      // tank ends over the pressure-only skin: under heavy liquid, and all others (NTRS 20130002605)
 constexpr double kPlate = 0.00025;     // m that real plate is thicker than the drawing (same report)
 constexpr double kColdTest = 1.05;     // tanks are tested warm, so only 5% of the extra strength from the cold may be counted on (same report)
+// Centaur D-1T, the one stage whose weights are published item by item (NTRS 19740023233, table 2-2)
+constexpr double kBottled = 0.83;      // kg of helium bottles per bar and m3 of kerosene tank. The Saturn V's first stage: four of 0.88 m3 at 214 bar in aluminium, for 800 m3 at 1.9 bar
+constexpr double kPressurize = 80;     // kg of valves and gas lines for 93 bar m3, where the tank's own liquid makes the gas. Grows like a surface: our own rule
+constexpr double kFeed = 185, kFeedFlow = 30.6;            // kg of pumps' inlets, valves, fill, drain and vent at that many kg/s
+constexpr double kFeedGrows = 0.74;    // and how they grow with the flow. Fitted
+constexpr double kBrain = 7.2, kNoBrain = 4.7;             // electronics and batteries of a stage with the guidance, and of one without: times (kg from here up)^0.361
 constexpr double kHold = 3;            // s the engines run up while the rocket is held down
 
 double sq(double x) { return x * x; }
@@ -145,7 +151,8 @@ Sheet sheetOf(const Rocket& r, const Wall& w, double R, double T) {
     s.yd = std::min((m.minY > 0 ? m.minY : m.y) * kColdTest * 1e6, s.y);
     s.ud = std::min((m.minU > 0 ? m.minU : m.u) * kColdTest * 1e6, s.u);
     s.hoop = s.press = t;
-    double weighs = t;
+    s.R = R;
+    double weighs = t, bends = 1;      // bends: how much more a wall takes on one side only, from bending, than all around
     s.how = "folds like a soda can";
     if (w.build == Build::Ribbed) {                                                    // NASA CR-124075
         const double b = w.ribW / 1000, d = w.rib / 1000, h = w.cell / 1000, a = b * d / (t * h), de = d / t;
@@ -159,8 +166,14 @@ Sheet sheetOf(const Rocket& r, const Wall& w, double R, double T) {
         const double c = w.core / 1000;
         weighs = s.hoop = s.press = 2 * t;
         s.folds = 2 * 0.65 * E * t * (c + t) / (R * std::sqrt(1 - m.nu * m.nu));
-    } else s.folds = 0.605 * (1 - 0.901 * (1 - std::exp(-std::sqrt(R / t) / 16))) * E * t * t / R;      // NASA SP-8007
+    } else {                                                                           // NASA SP-8007
+        const double dents = 1 - std::exp(-std::sqrt(R / t) / 16);
+        s.folds = 0.605 * (1 - 0.901 * dents) * E * t * t / R;
+        bends = (1 - 0.731 * dents) / (1 - 0.901 * dents);
+        s.stiff = E * t * t / R;
+    }
     const double crush = (m.squash > 0 ? m.squash * 1e6 : s.yd) * s.press;
+    s.foldsBent = std::min(crush, s.folds * bends);
     if (crush < s.folds) { s.folds = crush; s.how = "is squashed flat"; }
     if (w.weld != Weld::Lands && m.welds) { const double* f = w.weld == Weld::Stir ? m.stir : m.arc; s.weld = f[0] + (f[1] - f[0]) * cold; }
     s.area = m.rho * (weighs + kPlate) * (w.weld == Weld::Lands || !m.welds ? kLands : kSmall) + (w.build == Build::Sandwich ? 50 * w.core / 1000 + 0.6 : 0);
@@ -171,7 +184,12 @@ namespace {
 double domeArea(double R) { const double e = std::sqrt(1 - kDome * kDome); return kPi * R * R * (1 + (1 - e * e) / e * std::atanh(e)); }
 double factorOf(const Rocket& r, const Material& m) { return std::max(r.plan.sf, m.factor); }     // against tearing
 double bendFactor(double tear) { return std::max(1.1, tear - 0.3); }                               // against bending for good
-Wall skirtOf(Wall w) { if (w.skirt > 0) w.t = w.skirt; return w; }
+// A smooth tank is bolted into skirts of ribbed aluminium, as on the Centaur. Without pressure to help, a smooth skirt would be several times as heavy.
+Wall skirtOf(Wall w) {
+    if (w.skirt > 0) w.t = w.skirt;
+    if (w.build == Build::Plain) { w.mat = "7075"; w.build = Build::Ribbed; w.rib = 10 * w.t; w.ribW = w.t; w.cell = 30 * w.t; }
+    return w;
+}
 
 // One tank end: skin for the pressure, times what real ones weigh.
 double domeKg(const Rocket& r, const Part& p, double R, const Sheet& w, Weld weld, bool lower, bool first, const Part* under) {
@@ -234,6 +252,8 @@ void weigh(const Rocket& r, Report& R) {
                 const double wide = 0.1 * rad, rings = std::max(1.0, std::round(p.L / (0.35 * rad)));
                 put("Slosh rings", rings * 2 * kPi * (rad - wide / 2) * wide * 1.5 * o.w.m->rho * std::max(0.0016, 1.6 * gauge(o.w.m->kind) / 1000));
             }
+            const double gas = p.p * o.cap / 0.97 / F.rho;
+            put("Pressure system", p.fluid == Fluid::Kerosene ? kBottled * gas : kPressurize * std::pow(gas / 93, 2.0 / 3));
             if (p.foam) put("Insulation", (p.fluid == Fluid::Hydrogen ? 2.88 : 1.123) * 2 * kPi * rad * p.L);      // Univ. of Maryland
         } else {
             o.area = kPi * (rad + o.top) * std::hypot(p.L, rad - o.top) * (p.kind == Kind::Nose ? 1.25 : 1);
@@ -254,10 +274,25 @@ void weigh(const Rocket& r, Report& R) {
             const double F = e.vac * p.n;
             o.hasEngine = true; o.e = e;
             put("Engines", e.mass * p.n);
-            put("Thrust frame", 2.55e-4 * F);                                                               // Univ. of Maryland
-            put("Steering pistons", (p.n == 5 ? 4 : p.n) * (0.1976 * e.vac / 1000 + 20.9));                  // matches Centaur
-            put("Pipes, valves, tank pressure", 361 * std::pow(F / (e.isp * kG) / 30.6, 0.625));             // Centaur D-1S, NTRS 19740023234
-            put("Base heat shield", kPi * rad * rad * 10);                                                  // our own rule
+            // Through the Centaur (17 kg for 133 kN) and the first stage of the Saturn V (22 t with its shell, for 38.9 MN).
+            // In between, at 3 to 5 MN, it agrees with the Univ. of Maryland's 0.255 g for each newton.
+            put("Thrust frame", 17 * std::pow(F / 133400, 1.19));
+            // Two real ones again: 34 kg for each engine of the Centaur, and about 350 for an F-1, whose two pistons weigh 136 each
+            put("Steering pistons", (p.n == 5 ? 4 : p.n) * 34.5 * std::pow(e.vac / 66700, 0.49));
+            const double flow = F / (e.isp * kG);
+            put("Pumps' inlets, valves, fill and vent", kFeed * std::pow(flow / kFeedFlow, kFeedGrows));
+            if (o.stage == 1 || p.n > 1) put("Base heat shield", kPi * rad * rad * 10);                     // our own rule
+            // A pipe from each upper tank runs past the tanks below it. Speeds are those of the Saturn V and the Shuttle
+            double past = 0;
+            for (int k = i - 1; k >= 0 && P[k].kind != Kind::Engines && P[k].kind != Kind::Separator; --k) if (P[k].kind == Kind::Tank || P[k].kind == Kind::Ring) {
+                const bool uses = P[k].kind == Kind::Tank && (P[k].fluid == Fluid::Oxygen || P[k].fluid == e.fuel);
+                if (uses && past > 0) {
+                    const double mine = flow * (P[k].fluid == Fluid::Oxygen ? e.mix : 1) / (1 + e.mix), fast = P[k].fluid == Fluid::Hydrogen ? 18 : 10;
+                    const double lines = std::min(p.n, 5.0), wide = std::sqrt(4 * mine / lines / (info(P[k].fluid).rho * fast * kPi));
+                    put("Long pipe", lines * past * 2 * 7900 * kPi * wide * std::max(0.0012, 0.005 * wide));      // steel, and as much again for joints, bellows and holders: our own rule
+                }
+                past += P[k].L;
+            }
             o.fitNeed = packing(int(p.n)) * e.d / 1.12; o.fitHave = p.d;                                      // the outer bells may stick out a little
         }
         if (p.fins.n > 0) {
@@ -272,7 +307,6 @@ void weigh(const Rocket& r, Report& R) {
             o.jetFuel = p.jets.fuel;
         }
     }
-    auto sum = [&] { double a = 0; for (const Built& o : R.parts) { a += o.prop; for (const Item& i : o.items) a += i.kg; } return a; };
     // Leaking hydrogen is blown out with dry gas before launch. Shuttle figure, 0.053 lb per cubic foot of body.
     for (int i = 0; i < n; ++i) if (P[i].kind == Kind::Tank && P[i].fluid == Fluid::Hydrogen) R.parts[i].items.push_back({"Purge system", 0.85 * kPi * sq(R.parts[i].R) * P[i].L});
     // Small solid rockets push a spent stage away. Saturn V motors: 1,250 Ns per kg of motor, 15 m/s.
@@ -282,14 +316,15 @@ void weigh(const Rocket& r, Report& R) {
         for (int i = 0; i < n; ++i) if (R.parts[i].stage == k) { for (const Item& it : R.parts[i].items) w += it.kg; if (sep < 0 && P[i].kind == Kind::Separator) sep = i; }
         if (sep >= 0) R.parts[sep].items.push_back({"Pull-away rockets", w * 15 / 1250});
     }
-    // Cables run the length of the rocket: 1.058 sqrt(launch weight) length^0.25 (Univ. of Maryland)
-    const double cable = 1.058 * std::sqrt(sum()) * std::pow(total, 0.25);
-    for (int i = 0; i < n; ++i) R.parts[i].items.push_back({"Cables", cable * P[i].L / total});
-    // Electronics grow with the whole rocket. They ride in the top stage.
-    if (n) {
-        int host = 0;
-        for (int i = n - 1; i >= 0; --i) if (P[i].kind == Kind::Bay) host = i;
-        R.parts[host].items.push_back({"Electronics", 10 * std::pow(sum(), 0.361)});
+    // Cables run the length of the rocket: 1.058 sqrt(kg) length^0.25 (Univ. of Maryland). Each stage carries those for itself and what is above.
+    std::vector<double> from(size_t(stages) + 2, 0);         // kg from this stage up
+    for (int k = stages; k >= 1; --k) { from[size_t(k)] = from[size_t(k) + 1]; for (const Built& o : R.parts) if (o.stage == k) { from[size_t(k)] += o.prop; for (const Item& it : o.items) from[size_t(k)] += it.kg; } }
+    for (int i = 0; i < n; ++i) R.parts[i].items.push_back({"Cables", 1.058 * std::sqrt(from[size_t(R.parts[i].stage)]) * std::pow(total, 0.25) * P[i].L / total});
+    // Electronics and batteries. The top stage thinks for all, the others only do as they are told.
+    for (int k = 1; k <= stages && n; ++k) {
+        int host = -1;
+        for (int i = 0; i < n; ++i) if (R.parts[i].stage == k && (host < 0 || (k == stages ? P[i].kind == Kind::Bay && P[host].kind != Kind::Bay : P[i].kind == Kind::Engines))) host = i;
+        if (host >= 0) R.parts[host].items.push_back({"Electronics", (k == stages ? kBrain : kNoBrain) * std::pow(from[size_t(k)], 0.361)});
     }
     R.mass = R.dry = R.cargo = 0;
     for (Built& o : R.parts) {
@@ -499,6 +534,16 @@ void carry(const Rocket& r, Report& R) {
     for (int i = 0; i < n; ++i) if (R.parts[i].prop <= 0 && P[i].kind != Kind::Tank) R.parts[i].T = 293;
 }
 
+// How much of the wall's strength against crumpling is used up, 1: all of it. Pressure inside pulls the wall straight
+// (NASA SP-8007): it carries p R / 2 of the weight above and 0.8 p R of the bending, and a smooth wall gets fewer dents.
+double crumple(const Sheet& w, double pressure, double F, double M) {
+    double dents = 0;
+    if (pressure > 0 && w.stiff > 0) {             // figure 6 of the report, read off at 0.1, 1 and 5
+        const double x = pressure / (w.m->E * 1e9) * sq(w.R / w.hoop);
+        dents = w.stiff * (x < 1 ? 0.22 * std::pow(x, 0.393) : std::min(0.26, 0.22 + 0.0249 * std::log(x)));
+    }
+    return F / (2 * kPi * w.R) / (w.folds + dents + pressure * w.R / 2) + M / (kPi * w.R * w.R) / (w.foldsBent + dents + 0.8 * pressure * w.R);
+}
 double lineLoad(const Load& e, double R) { return e.F / (2 * kPi * R) + e.M / (kPi * R * R); }
 double inside(const Part& p) { return p.kind == Kind::Tank ? p.p * 1e5 : p.kind == Kind::Capsule ? 101325 : 0; }
 
@@ -518,11 +563,11 @@ Strength strength(const Rocket& r, const Part& p, const Built& o, const std::vec
                 if (!s.burst || by < s.burstBy) { s.burst = true; s.burstBy = by; s.burstReal = tear * sfu; s.burstT = e.t; s.burstLoad = stress / 1e6; s.tears = tear < bend; s.burstCan = (s.tears ? w.ud : w.yd) * w.weld / 1e6; s.bar = pd / 1e5; }
             }
         }
-        const double help = p.kind == Kind::Tank ? std::max(0.0, in - e.outside) * R / 2 : 0, N = lineLoad(e, R);
+        const double help = p.kind == Kind::Tank ? std::max(0.0, in - e.outside) : 0, N = lineLoad(e, R);
         s.crush = true;
         auto look = [&](double can, const char* how) { if (N > 0 && can / N < s.crushReal) { s.crushReal = can / N; s.crushBy = s.crushReal / sf; s.crushT = e.t; s.crushLoad = N / 1000; s.crushCan = can / 1000; s.how = how; s.bend = e.M / (kPi * R * R) / N; } };
-        look(w.folds + help, w.how);
-        if (o.ends > 0) look(skirt.folds, skirt.how);
+        look(N / std::max(1e-9, crumple(w, help, e.F, e.M)), w.how);
+        if (o.ends > 0) look(N / std::max(1e-9, crumple(skirt, 0, e.F, e.M)), skirt.how);
     }
     return s;
 }
@@ -532,9 +577,9 @@ Fail breaking(const Rocket&, const Part& p, const Built& o, const Load& e, doubl
     Fail f;
     const double R = o.R, in = inside(p), stress = (in + e.head - e.outside) * R / o.w.hoop, N = lineLoad(e, R);
     if (in > 0 && stress > o.w.u * o.w.weld * k) { f.t = e.t; f.burst = true; f.load = stress / 1e6; f.can = o.w.u * o.w.weld * k / 1e6; f.how = "tears open"; return f; }
-    const double help = p.kind == Kind::Tank ? std::max(0.0, in - e.outside) * R / 2 : 0;
-    const bool ends = o.ends > 0 && o.skirt.folds < o.w.folds + help;
-    const double can = (ends ? o.skirt.folds : o.w.folds + help) * k;
+    const double wall = crumple(o.w, p.kind == Kind::Tank ? std::max(0.0, in - e.outside) : 0, e.F, e.M), skirt = o.ends > 0 ? crumple(o.skirt, 0, e.F, e.M) : 0;
+    const bool ends = skirt > wall;
+    const double can = N / std::max(1e-9, std::max(wall, skirt)) * k;
     if (N > can) { f.t = e.t; f.load = N / 1000; f.can = can / 1000; f.how = ends ? o.skirt.how : o.w.how; }
     return f;
 }
@@ -545,13 +590,13 @@ bool thinnest(const Rocket& r, const Part& p, const Built& o, const std::vector<
     const Material& m = materialOf(r, p.wall.mat);
     if (inside(p) > 0 && !m.welds) return false;
     const double sf = r.plan.sf, sfu = factorOf(r, m), R = o.R, in = inside(p), g = gauge(m.kind);
-    double pd = 0, N = 0, N2 = 0;
-    for (const Load& e : loads) {
-        if (in > 0) pd = std::max(pd, in + e.head - e.outside);
-        const double help = p.kind == Kind::Tank ? std::max(0.0, in - e.outside) * R / 2 : 0, line = lineLoad(e, R) * sf;
-        N = std::max(N, line - help); N2 = std::max(N2, line);
-    }
-    auto ok = [&](const Wall& w) { const Sheet s = sheetOf(r, w, R, o.T); return s.folds >= N * 1.004 && pd * R / s.hoop <= std::min(s.ud * s.weld / sfu, s.yd * s.weld / bendFactor(sfu)) * 0.996; };
+    double pd = 0;
+    for (const Load& e : loads) if (in > 0) pd = std::max(pd, in + e.head - e.outside);
+    auto stands = [&](const Sheet& s, bool pressed) {
+        for (const Load& e : loads) if (crumple(s, pressed && p.kind == Kind::Tank ? std::max(0.0, in - e.outside) : 0, e.F * sf, e.M * sf) > 0.996) return false;
+        return true;
+    };
+    auto ok = [&](const Wall& w) { const Sheet s = sheetOf(r, w, R, o.T); return stands(s, true) && pd * R / s.hoop <= std::min(s.ud * s.weld / sfu, s.yd * s.weld / bendFactor(sfu)) * 0.996; };
     auto up = [](double t) { return std::ceil(t * 10 - 0.02) / 10; };
     std::vector<Wall> shapes;
     if (p.wall.build == Build::Ribbed) {
@@ -572,7 +617,7 @@ bool thinnest(const Rocket& r, const Part& p, const Built& o, const std::vector<
         w.skirt = 0;
         if (o.ends > 0) {
             Sheet sk;
-            auto fits = [&](double t) { Wall q = w; q.t = t; sk = sheetOf(r, q, R, 293); return sk.folds >= N2 * 1.004; };
+            auto fits = [&](double t) { Wall q = w; q.skirt = t; sk = sheetOf(r, skirtOf(q), R, 293); return stands(sk, false); };
             double a = g, b = w.t;
             if (fits(a)) b = a;
             else { if (!fits(b)) b = 80; for (int k = 0; k < 14; ++k) { const double c = (a + b) / 2; (fits(c) ? b : a) = c; } b = up(b); }
@@ -790,9 +835,8 @@ Rocket lightest(const Rocket& r, const std::string& only) {
     return d;
 }
 
-namespace {
 // How much a tank holds, by its length first, and by its fill when it cannot get any shorter.
-void setLoad(Rocket& r, size_t i, double kg) {
+void fillTo(Rocket& r, size_t i, double kg) {
     Part& p = r.parts[i];
     const double least = std::ceil(p.d * kDome * 100) / 100;
     p.fill = 100;
@@ -803,7 +847,6 @@ void setLoad(Rocket& r, size_t i, double kg) {
     }
     if (R.parts[i].cap > kg * 1.005) p.fill = std::round(kg / R.parts[i].cap * 1000) / 10;
 }
-}  // namespace
 
 Rocket balanced(const Rocket& r, int stage) {
     Rocket d = r;
@@ -812,7 +855,7 @@ Rocket balanced(const Rocket& r, int stage) {
     if (stage < 0 || stage >= int(R.stages.size()) || R.stages[stage].engine < 0 || R.stages[stage].fuel <= 0) return d;
     const Stage s = R.stages[stage];
     const Fluid fuel = R.parts[s.engine].e.fuel;
-    for (size_t i = 0; i < d.parts.size(); ++i) if (R.parts[i].stage == s.no && d.parts[i].kind == Kind::Tank && d.parts[i].fluid == fuel) setLoad(d, i, s.ox / s.mix * R.parts[i].prop / s.fuel);
+    for (size_t i = 0; i < d.parts.size(); ++i) if (R.parts[i].stage == s.no && d.parts[i].kind == Kind::Tank && d.parts[i].fluid == fuel) fillTo(d, i, s.ox / s.mix * R.parts[i].prop / s.fuel);
     return d;
 }
 
