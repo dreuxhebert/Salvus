@@ -2,7 +2,7 @@
 // edit, and from it follow the weight of every piece, the climb to orbit, the load on every wall and what gives way.
 //
 // Where the numbers come from is written next to them in core/src/rocket_parts.cpp and rocket_build.cpp, and how
-// far the result is from six real rockets in docs/physics.md.
+// far the result is from real rockets in docs/physics.md.
 #pragma once
 #include <array>
 #include <string>
@@ -151,7 +151,8 @@ struct Sheet {                         // a wall at the temperature it works at
     const Material* m = nullptr;
     double y = 0, u = 0, yd = 0, ud = 0, weld = 1;     // Pa: typical, and guaranteed
     double hoop = 0, press = 0;                        // m that hold pressure, and weight from above
-    double folds = 0;                                  // N per m around where it gives way
+    double folds = 0, foldsBent = 0;                   // N per m around where it gives way: weight above, and one side from bending
+    double R = 1, stiff = 0;                           // m, and N per m that pressure can win back on a smooth wall
     const char* how = "";
     double area = 0;                                   // kg/m2
 };
@@ -231,6 +232,7 @@ Report analyze(const Rocket& r);
 Rocket lightest(const Rocket& r, const std::string& only = "");        // the thinnest walls that pass, everywhere or for one part
 Rocket balanced(const Rocket& r, int stage);                           // fuel tanks to match the oxygen
 bool apply(Rocket& r, const Note& n);                                  // do what the note proposes
+void fillTo(Rocket& r, size_t tank, double kg);                        // sets the length, or the fill of a tank that cannot get any shorter
 const char* label(Fix::What f);                                        // for a button that does it
 
 struct Sky { double T, p, rho, a; };
@@ -240,6 +242,20 @@ Vec3 seat(int n, double nozzle, double bay, int k);                    // where 
 double warm(const Part& p, const Built& o, double T, const Sky& s, double speed, double x, bool wet, double dt);     // K the skin has after dt, x m behind the nose
 double windAt(double most, double h);                                  // m/s, the storm every rocket is checked against
 Sky sky(double h, bool warm);
+
+// ---- Real stages, to see how far off the weights are --------------------------------------------
+
+struct RealStage {
+    std::string name;
+    Rocket rocket;                                     // real sizes, fuel, metal and engines. The walls are the builder's
+    int stage = 1;
+    std::vector<int> without;                          // parts that the published weight leaves out
+    double kg = 0, low = 0, high = 0;                  // the weight we compare with, and how far apart the sources are
+    bool tuned = false;                                // the formulas were adjusted while looking at this one
+    const char* source = "";
+};
+const std::vector<RealStage>& realStages();            // a second of work the first time
+double emptyWeight(const RealStage& s, const Report& R);
 
 std::string whole(double x);           // 12,345
 std::string tenth(double x);           // 12.3

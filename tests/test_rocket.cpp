@@ -29,6 +29,36 @@ TEST_CASE("builder: the Saturn V comes out as heavy as the real one") {
     CHECK(R.breaks < 0);
 }
 
+TEST_CASE("builder: empty weights of real stages stay as close as they are") {
+    // How far off each may be is what was reached, rounded up. It says how good the formulas are, not how good they should be
+    const std::vector<std::pair<std::string, double>> loose{{"Atlas V first", 0.18}, {"Delta IV first", 0.19}, {"Antares", 0.24}, {"Angara", 0.14}, {"Zenit second", 0.26}, {"Centaur", 0.17}};
+    double sum = 0;
+    int fair = 0;
+    for (const RealStage& s : realStages()) {
+        double most = 0.09;
+        for (const auto& [name, off] : loose) if (s.name.find(name) != std::string::npos) most = off;
+        const Report R = analyze(s.rocket);
+        const double off = emptyWeight(s, R) / s.kg - 1;
+        CAPTURE(s.name);
+        CHECK(std::abs(off) < most);
+        CHECK(R.breaks < 0);
+        CHECK(R.loads[0].size() > 100);          // it really flew, so the walls were sized for a climb
+        if (!s.tuned) { sum += std::abs(off); ++fair; }
+    }
+    CHECK(fair == 5);
+    CHECK(sum / fair < 0.09);
+}
+
+TEST_CASE("builder: pressure lets a steel balloon tank be paper thin, as on the Centaur") {
+    for (const RealStage& s : realStages()) if (s.name == "Centaur D-1T") {
+        const Wall& w = s.rocket.parts[2].wall;
+        CHECK(w.t == doctest::Approx(0.36).epsilon(0.2));                 // the real one: 0.014 inch
+        Rocket flat = s.rocket;
+        flat.parts[2].p = 1;                                              // as much pressure inside as outside
+        CHECK(analyze(flat).breaks == 2);
+    }
+}
+
 TEST_CASE("builder: engines worked out from equations match real ones") {
     struct { const char* id; double bar; } real[] = {{"rd191", 258}, {"f1", 70}, {"be4", 140}, {"rs25", 206}, {"j2", 52.6}};
     for (const auto& k : real) for (const Engine& e : engines()) if (e.id == k.id) {

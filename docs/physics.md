@@ -56,20 +56,42 @@ Two more things are choices, not physics. A hit that matters happens on every fl
 
 **Walls.** Every wall is checked in every moment of the climb against tearing and crumpling: weight above it times acceleration, pressure inside, and the bending from a storm of 75 m/s at 11 to 14 km, which is a rare bad day over Florida (NASA, 95 of 100 days in February and March are calmer). Ribbed walls follow NASA CR-124075. Strengths are measured values, cut down to what is guaranteed for the metal, and lower along welds. Welds: 2219-T87 from [Springer s11665-014-1013-9](https://link.springer.com/article/10.1007/s11665-014-1013-9), 2195 from NASA 20020015869. Hard 301 steel: ASTM STP46981S. Carbon fibre: NCAMP CAM-RP-2009-015, with a hole in it.
 
-**Weights.** A wall weighs more than its thickness says: weld edges, joints and rounding add 24 % (NTRS 20100026010 and 20130002605, from the Shuttle tank). Tank ends, shared ends and skirts are worked out one by one. Pipes, steering, cables, frames and electronics follow rules fitted to other real stages (Centaur D-1S, NTRS 19740023234, and the University of Maryland's course on launch vehicle design).
+**Weights.** A wall weighs more than its thickness says: weld edges, joints and rounding add 24 % (NTRS 20100026010 and 20130002605, from the Shuttle tank). Tank ends, shared ends and skirts are worked out one by one. Pressure that keeps a thin tank stiff follows NASA SP-8007. Pipes, valves, electronics and steering start from the Centaur D-1T, the one stage whose weights are published item by item (NTRS 19740023233), and are carried to big rockets by the first stage of the Saturn V. Cables follow the University of Maryland's course on launch vehicle design. One number is fitted: how pipes and valves grow with the flow, to the power 0.74.
 
-| Empty weight against the real one | |
-| --- | --- |
-| Saturn V, stages 1, 2, 3 | -6 %, +13 %, +7 % |
-| Zenit, Angara 1.2, Atlas V, Delta IV, Antares 230, first stages | -4 %, -5 %, -13 %, -18 %, -20 % |
-| Delta IV upper stage | -10 % |
-| Centaur, a steel balloon tank | about twice too heavy, not solved |
+`salvus_cli weights` builds 16 real stages with their real sizes, fuel, metals and engines, lets the builder choose the walls, and compares. Add `--parts` to see every piece.
+
+| Empty weight | Builder | Real | Off by |
+| --- | --- | --- | --- |
+| *Never used for the formulas* | | | |
+| Delta IV upper stage, 5 m | 3.5 t | 3.5 t | +1 % |
+| H-IIA second stage | 2.9 t | 3.0 t | -2 % |
+| Soyuz third stage | 2.2 t | 2.4 t (sources: 2.4 to 2.7) | -7 % |
+| Saturn I second stage | 5.6 t | 5.2 t | +8 % |
+| Zenit second stage | 6.4 t | 8.6 t (8.3 to 8.9) | -26 % |
+| *Looked at while working on them* | | | |
+| Saturn V, first stage | 136.7 t | 136.1 t | +0.4 % |
+| Saturn V, second stage | 43.3 t | 40.0 t | +8 % |
+| Saturn V, third stage | 10.7 t | 11.4 t | -6 % |
+| Zenit first stage | 28.5 t | 27.6 t (27.6 to 29) | +4 % |
+| Delta IV upper stage, 4 m | 2.6 t | 2.9 t | -8 % |
+| Angara 1.2 first stage | 8.5 t | 9.8 t (9.7 to 10) | -13 % |
+| Centaur D-1T | 2.1 t | 1.8 t | +15 % |
+| Centaur of the Atlas V | 2.2 t | 1.9 t (1.9 to 2.3) | +16 % |
+| Atlas V first stage | 17.2 t | 20.7 t (20.7 to 21.2) | -17 % |
+| Delta IV first stage | 22.0 t | 26.8 t (26.4 to 26.8) | -18 % |
+| Antares 230 first stage | 15.8 t | 20.6 t | -23 % |
+
+The five stages at the top are the fair test. They are off by 9 % on average, where the formulas before this were off by about 25 %. The biggest gain is in upper stages, which mostly came out 20 to 40 % too heavy, and in steel balloon tanks, which were two and a half times too heavy: their wall now comes out at 0.3 to 0.4 mm, and the real one is 0.36.
+
+What is not solved: the first stages of Atlas V, Delta IV, Antares and Angara are still 13 to 23 % too light. That is a little worse than before (7 to 20 %), and so is the second stage of the Zenit (it was 10 %): the old rules made engine parts too heavy, which happened to hide what is missing. The walls are not the reason. Sizing them for a much heavier load on top changes the stage by less than 2 %. The missing tonnes are in things nobody publishes: brackets, fittings, plumbing, and perhaps leftover fuel and gas, because it is not said whether "empty" includes them. Different sources for one stage also disagree by up to 15 %. So for a rocket of your own, take the empty weight as good to about 10 %, and up to 25 % on a bad day, not 1 to 3 %.
+
+Assumed, because no source was found: tank pressures of the Delta, Antares, Angara, Zenit, Soyuz and H-IIA (2.5 bar for hydrogen, 3 for the rest), the metal of the Soyuz, Antares and Angara tanks (AMg6), and a leftover side wind of 25 m/s for Atlas and Centaur, which steer by the winds of the day.
 
 **Engines.** Real ones have their published numbers. An engine you design is worked out from the nozzle equations; the weight of such an engine can be off by half.
 
 **The flight.** Six directions, 50 steps a second, wind with gusts, engines that swing, stages that drop, skin that heats up. The Saturn V built here meets its hardest air push of 33.3 kPa at 85 s; the real one had 35.2 at 83.
 
-**Guesses in the builder:** brackets and small tanks of the thrusters, how a metal softens as it gets hot, the push of space thrusters at sea level (half), how an engine loses with a wrong mixture, rings against sloshing, and a base heat shield of 10 kg/m². Where no strength at low temperature could be found, the warm value is used, which is the careful side.
+**Guesses in the builder:** brackets and small tanks of the thrusters, how a metal softens as it gets hot, the push of space thrusters at sea level (half), how an engine loses with a wrong mixture, rings against sloshing, a base heat shield of 10 kg/m², and what joints and holders add to a long pipe (as much as the pipe). Where no strength at low temperature could be found, the warm value is used, which is the careful side.
 
 **Not in it:** boosters at the side, stages that land, sloshing, the rocket shaking along its length, metal fatigue, and nose covers that drop off on the way.
 

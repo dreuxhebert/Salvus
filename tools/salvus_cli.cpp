@@ -161,7 +161,32 @@ static int rocketMode(int argc, char** argv) {
     return 0;
 }
 
+// Every real stage we know the empty weight of, against what the builder makes of it.
+static int weightsMode(bool parts) {
+    using namespace salvus::rocket;
+    std::printf("%-34s %9s %9s %7s   %s\n", "", "builder", "real", "off by", "sources say");
+    for (const bool tuned : {true, false}) {
+        double sum = 0, square = 0;
+        int n = 0;
+        std::puts(tuned ? "Looked at while working on the formulas" : "Never used for the formulas");
+        for (const RealStage& s : realStages()) if (s.tuned == tuned) {
+            const Report R = analyze(s.rocket);
+            const double kg = emptyWeight(s, R), off = kg / s.kg - 1;
+            std::printf("  %-32s %9.0f %9.0f %+6.1f%%   %.0f to %.0f\n", s.name.c_str(), kg, s.kg, off * 100, s.low, s.high);
+            sum += std::abs(off); square += off * off; ++n;
+            if (parts) for (size_t i = 0; i < R.parts.size(); ++i) if (R.parts[i].stage == s.stage) {
+                std::printf("      %-26s %7.0f  wall %.1f mm:", s.rocket.parts[i].name.c_str(), R.parts[i].dry, s.rocket.parts[i].wall.t);
+                for (const Item& q : R.parts[i].items) std::printf(" %s %.0f,", q.name.c_str(), q.kg);
+                std::puts("");
+            }
+        }
+        if (n) std::printf("  %-32s average %.1f%%, typical (rms) %.1f%%\n", "", sum / n * 100, std::sqrt(square / n) * 100);
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "weights") return weightsMode(argc > 2 && std::string(argv[2]) == "--parts");
     if (argc > 1 && std::string(argv[1]) == "rocket") return rocketMode(argc, argv);
     std::string id = "nominal";
     uint64_t seed = 1;
@@ -181,7 +206,8 @@ int main(int argc, char** argv) {
         else if (a == "--list") { for (const Scenario& s : scenarios()) std::printf("%-15s %s\n", s.id.c_str(), s.summary.c_str()); return 0; }
         else if (a[0] != '-') id = a;
         else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--no-hit] [--vary] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]\n"
-                         "salvus_cli rocket DESIGN ...     checks and flies a design from the rocket builder"); return a == "--help" ? 0 : 1; }
+                         "salvus_cli rocket DESIGN ...     checks and flies a design from the rocket builder\n"
+                         "salvus_cli weights [--parts]     the builder's empty weights against real stages"); return a == "--help" ? 0 : 1; }
     }
     if (id != "random" && !findScenario(id)) { std::printf("No scenario called '%s'. Try --list.\n", id.c_str()); return 1; }
 
