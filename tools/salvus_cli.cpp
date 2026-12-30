@@ -14,19 +14,37 @@ using namespace salvus;
 
 static Plan plan = Plan::Judge;
 
-static double fly(const Scenario& s, uint64_t seed, double logEvery, Outcome& out) {
+static double fly(const Scenario& s, uint64_t seed, double logEvery, Outcome& out, std::string* story = nullptr) {
     Sim sim(s, seed);
     Autopilot pilot;
     pilot.plan = plan;
-    size_t seen = 0;
+    size_t seen = 0, acted = 0;
+    std::vector<AlarmId> rang;
     double nextLog = 0;
     std::string said;
-    while (!sim.outcome().finished && sim.time() < 12000) {
+    while (!sim.outcome().finished && sim.time() < 31000) {
         pilot.update(sim);
         sim.step();
         if (logEvery < 0) continue;
         for (; seen < sim.events().size(); ++seen)
-            if (!sim.events()[seen].text.empty()) std::printf("%8.1f  * %s\n", sim.events()[seen].time, sim.events()[seen].text.c_str());
+            if (!sim.events()[seen].text.empty()) std::printf("%8.1f  %s %s\n", sim.events()[seen].time, sim.events()[seen].secret ? "(hidden)" : "*", sim.events()[seen].text.c_str());
+        // What the crew sees and does
+        std::vector<AlarmId> now;
+        for (const Alert& a : sim.panel().alarms()) if (a.active) {
+            now.push_back(a.id);
+            if (std::find(rang.begin(), rang.end(), a.id) == rang.end()) std::printf("%8.1f  ! %s\n", sim.time(), a.text.c_str());
+        }
+        rang = now;
+        for (; acted < sim.panel().log().size(); ++acted) {
+            const Action& a = sim.panel().log()[acted];
+            if (a.what == Action::Flipped) std::printf("%8.1f    %s: %s\n", a.time, info(a.flip).label, a.on ? info(a.flip).on : info(a.flip).off);
+            if (a.what == Action::Tested) std::printf("%8.1f    %s\n", a.time, info(a.test).label);
+        }
+        static std::array<double, size_t(Check::Count)> told{};
+        for (int i = 0; i < int(Check::Count); ++i) {
+            const CheckState& c = sim.panel().check(Check(i));
+            if (c.done && told[size_t(i)] != c.ends) { told[size_t(i)] = c.ends; std::printf("%8.1f    %s: %s\n", sim.time(), info(Check(i)).label, c.result.c_str()); }
+        }
         if (pilot.decision() != said) { said = pilot.decision(); std::printf("%8.1f  > %s\n", sim.time(), said.c_str()); }
         if (logEvery > 0 && sim.time() >= nextLog) {
             nextLog += logEvery;
@@ -35,14 +53,18 @@ static double fly(const Scenario& s, uint64_t seed, double logEvery, Outcome& ou
                 const Vec3 g = planet::toGround(b->pos, sim.time());
                 const Vec3 up = normalize(b->pos), w = b->vel - planet::airVelocity(b->pos);
                 const Orbit o = orbitOf(b->pos, b->vel);
-                std::printf("%8.1f  %-16s alt %8.0f  vs %7.1f  vh %7.1f  x %9.0f z %7.0f  q %6.0f  aoa %5.1f  g %4.1f  tilt %5.1f  w %.2f  prop %7.0f  T %4.0f  hull %.2f  peri %6.0f\n",
+                std::printf("%8.1f  %-16s alt %8.0f  vs %7.1f  vh %7.1f  x %9.0f z %7.0f  q %6.0f  aoa %5.1f  g %4.1f  tilt %5.1f  w %.2f  prop %7.0f  T %4.0f  crew %.2f air %.2f  hull %.2f  peri %6.0f\n",
                     sim.time(), b == sim.capsule() ? name(pilot.capsulePhase()) : name(pilot.phase()), planet::altitude(b->pos), dot(w, up), length(reject(w, up)),
                     g.x, g.z, b->dynamicPressure, b->angleOfAttack / kDeg, b->gLoad, angleBetween(b->rot.rotate({0, 1, 0}), up) / kDeg, length(b->spin),
-                    b->modules[0].prop, b->modules[0].skinTemp, b->modules[0].hull, o.perigee / 1000);
+                    b->modules[0].prop, b->modules[0].skinTemp, sim.outcome().crewHealth, b->modules.back().cabinPressure, b->modules[0].hull, o.perigee / 1000);
             }
         }
     }
     out = sim.outcome();
+    if (story) {
+        for (const std::string& d : sim.damageDone()) *story += (story->empty() ? "" : "; ") + d;
+        if (!pilot.decisions().empty()) *story += " | " + pilot.decisions().back().text;
+    }
     if (logEvery >= 0) { const Verdict v = pilot.explain(sim); std::printf("%s. %s\n", v.title.c_str(), v.reason.c_str()); }
     return sim.time();
 }
@@ -84,13 +106,15 @@ int main(int argc, char** argv) {
         // Flights share nothing, so spread them over every core.
         std::vector<Outcome> results(size_t(batch), Outcome{});
         std::vector<double> length(size_t(batch), 0.0);
+        std::vector<std::string> stories;
+        stories.resize(size_t(batch));
         std::atomic<int> next{0};
         std::vector<std::thread> workers;
         for (unsigned w = 0; w < std::max(1u, std::thread::hardware_concurrency()); ++w)
             workers.emplace_back([&] {
                 for (int i = next++; i < batch; i = next++) {
                     const uint64_t s = seed + uint64_t(i);
-                    length[size_t(i)] = fly(id == "random" ? randomScenario(s) : *findScenario(id), s, -1, results[size_t(i)]);
+                    length[size_t(i)] = fly(id == "random" ? randomScenario(s) : *findScenario(id), s, -1, results[size_t(i)], &stories[size_t(i)]);
                 }
             });
         for (std::thread& w : workers) w.join();
@@ -98,7 +122,7 @@ int main(int argc, char** argv) {
             const Outcome& o = results[size_t(i)];
             flown += length[size_t(i)];
             if (!o.finished) { ++unfinished; std::printf("seed %llu did not finish\n", (unsigned long long)(seed + uint64_t(i))); }
-            else if (verbose) std::printf("seed %-5llu %3.0f  crew %-15s ship %-18s %s\n", (unsigned long long)(seed + uint64_t(i)), o.score(), name(o.crew), name(o.ship), describe(id == "random" ? randomScenario(seed + uint64_t(i)) : *findScenario(id)).c_str());
+            else if (verbose) std::printf("seed %-5llu %3.0f  crew %-15s ship %-18s %s%s\n", (unsigned long long)(seed + uint64_t(i)), o.score(), name(o.crew), name(o.ship), describe(id == "random" ? randomScenario(seed + uint64_t(i)) : *findScenario(id)).c_str(), stories[size_t(i)].c_str());
             ++crew[int(o.crew)]; ++ship[int(o.ship)]; score += o.score();
         }
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

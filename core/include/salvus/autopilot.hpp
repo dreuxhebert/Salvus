@@ -16,6 +16,8 @@ const char* name(CapsulePhase p);
 
 // What to do about a wounded booster. Judge decides from the gauges. The others always do
 // the same thing, so the choices can be compared. CarryOn is a pilot who never reacts.
+// After a hit in orbit: Escape leaves in the capsule at the first alarm, SplitNow heads down in
+// the ship at the first alarm, and HoldThenSplit works the book but always waits for the base.
 enum class Plan { Judge, CarryOn, Escape, HoldThenSplit, SplitNow };
 const char* name(Plan p);
 bool parsePlan(const std::string& id, Plan& out);  // judge, carry-on, escape, hold or split
@@ -80,6 +82,15 @@ private:
     void aimEntry(const Body& b, double t);
     void decide(const Sim& sim, const std::string& text);
     void catchUp(const Sim& sim);              // make the phase fit what the rocket is really doing
+    // Trouble in orbit, in procedures.cpp. The crew reads the panel, works through the book step by
+    // step like people do, and works out how long everything lasts. It never sees a cause.
+    struct Job { AlarmId id; int step = 0; double ready = 0; bool asked = false; };
+    void workThePanel(Sim& sim);
+    void judgeOrbit(Sim& sim, const Body& b, Command& c);
+    bool answer(const Sim& sim, Ask a) const;
+    double lastsUntil(const Sim& sim, std::string& what) const;   // mission seconds by which the crew must be on the way down
+    Vec3 siteUp() const;
+    Verdict explainStrike(const Sim& sim) const;
     void enter(const Sim& sim, Phase p) { phase_ = p; phaseStart_ = nextPredict_ = sim.time(); }
 
     Phase phase_ = Phase::Countdown;
@@ -100,6 +111,22 @@ private:
     bool abandoned_ = false;           // capsule told to leave
     bool urgent_ = false;              // come down now, never mind where
     double holdPitch_ = 0;
+
+    // Where it comes down: the base, or land under the path when there is no time to wait for that
+    Vec3 site_ = planet::kLandingSite;
+    bool divert_ = false;
+    double homeAt_ = 1e18;             // mission seconds of the next chance to head for the base
+    bool hands_ = true;                // may press switches. False while a person flies
+    std::vector<Job> jobs_;
+    std::array<double, size_t(AlarmId::Count)> workedAt_{};
+    double busyUntil_ = 0;             // reading and pressing takes time
+    double uneasy_ = -1;               // when they first knew that something is wrong
+    AlarmId firstAlarm_ = AlarmId::Count;
+    int nextCheck_ = 0;
+    double sorted_ = -1;               // the last comparison of sensors they acted on
+    double nextJudge_ = 0;
+    Switch trial_ = Switch::Count;     // the thruster group that is shut to see whether it was the one
+    std::string shortOf_;              // what runs out first, once they have said so
 
     Command advice_[2];
     bool wouldEscape_ = false;

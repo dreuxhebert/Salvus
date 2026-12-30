@@ -80,6 +80,16 @@ struct Alert {
 
 enum class Switch;
 enum class Check;
+// What a question asks, for a crew or an AI that works through the book by itself.
+enum class Ask {
+    None, BothBaysHot, BayHot, BayCooling, BoosterAttached,
+    BothCabinFalling, AirFlowHigh, CabinHolds, AirSupplyFalling, MuchAirGoingIn,
+    BothOxygenFalling, BothMethaneFalling, TanksFallAlike, EnginesOff, OxygenGasOpen, MethaneGasOpen, OxygenFalling, MethaneFalling,
+    TwoMainsWork, Engine1Failed, Engine2Failed, Engine3Failed, Engine4Failed, Engine5Failed, Engine6Failed, Engine7Failed,   // three mains, four backups
+    BusAShort, BusBShort, CellAIdle, CellBIdle, AnyBusAlive, BusALow, BusBLow, Above60, PumpsFine, StillHeating,
+    BothGyrosTurn, ThrusterFuelFalling, ThrustersBusy, PushStopped, FuelStopped,
+    SeveralLost, InTheAir, TwoMainChutes, FreeOfBooster
+};
 struct Step {
     enum Kind { Question, Flip, Test, Wait, End } kind = End;
     std::string text;
@@ -87,6 +97,8 @@ struct Step {
     Switch flip{}; bool on = false;                // Flip: what to set
     Check test{};                                  // Test: what to start
     int yes = -1, no = -1;                         // the next step. Flip, Test and Wait go on to `yes`
+    Ask ask = Ask::None;                           // Question: what is asked
+    double wait = 0;                               // Question: s to watch the gauges before answering
 };
 struct Checklist { std::string title; std::vector<Step> steps; };
 const Checklist& checklist(AlarmId id);            // may have a single step that says to keep watching
@@ -169,6 +181,7 @@ public:
     double joltSize() const { return joltSize_; }                          // 0..1
     double shieldSeen() const { return shieldSeen_; }                      // share of the heat shield that looked good on camera, < 0 not looked yet
 
+    int suspect(Read r) const { return suspect_[size_t(r)]; }             // the sensor that looked wrong in the last comparison, -1 neither
     bool isOn(Switch s) const { return switches_[size_t(s)]; }
     const CheckState& check(Check c) const { return checks_[size_t(c)]; }
     const std::vector<Action>& log() const { return log_; }
@@ -176,7 +189,7 @@ public:
 private:
     friend class Sim;
     std::array<std::array<Reading, 2>, size_t(Read::Count)> channels_{};
-    std::array<int, size_t(Read::Count)> source_{};
+    std::array<int, size_t(Read::Count)> source_{}, suspect_{};
     std::array<State, 16> engines_{};
     std::array<State, 3> computers_{};
     std::array<State, 5> chutes_{};
