@@ -266,7 +266,7 @@ void Cockpit::flight(Drawing& d) {
         Vec3 H = normalize(cross(u, A));
         if (H.z < 0) H = -H;
         DrawCircleV(mid, r, {30, 92, 156, 255});
-        for (int i = 0; i < 40; ++i) {
+        for (int i = 0; i < 40 && u.z < 0.99999; ++i) {        // straight up is all sky
             const double t0 = kPi * i / 40, t1 = kPi * (i + 1) / 40;
             const Vector2 q[4] = {at(A * std::cos(t0) + H * std::sin(t0)), at(A * std::cos(t1) + H * std::sin(t1)), at(A * std::cos(t1) + G * std::sin(t1)), at(A * std::cos(t0) + G * std::sin(t0))};
             const Color earth{92, 66, 42, 255};

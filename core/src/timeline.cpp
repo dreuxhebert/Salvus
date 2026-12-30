@@ -236,7 +236,8 @@ Step burn(Step::Kind k, const char* text, int next) { Step s; s.kind = k; s.text
 Step end(const char* text) { Step s; s.text = text; return s; }
 
 std::vector<Checklist> writeRoutines() {
-    std::vector<Checklist> all(size_t(Work::Count));
+    std::vector<Checklist> all;
+    all.resize(size_t(Work::Count));
     auto put = [&](Work w, const char* title, std::vector<Step> steps) { all[size_t(w)] = {title, std::move(steps)}; };
     put(Work::Orbit, "Check the orbit", {
         log(Read::OrbitLow, 200, 230, "Write down the low point", 1),

@@ -350,7 +350,7 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
         f.items.push_back(g);
         g.fixed = false;
         g.mesh = &models_.arm;
-        g.pos = {-12.6, 6.0 + 44 + 22 + 1.6, 0};
+        g.pos = {-12.6 - (insideCapsule ? 2.2 : 0), 6.0 + 44 + 22 + 1.6, 0};     // its end reaches into the hull, which would show on board
         g.rot = axisAngle({0, 1, 0}, -smoothstep(0, 1, arm_) * 115 * kDeg);
         f.items.push_back(g);
     }
