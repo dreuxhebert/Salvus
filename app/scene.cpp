@@ -90,7 +90,7 @@ void Scene::afterStep(const Sim& sim, double dt) {
                         best = d;
                         auto& list = scars_[{int(m.kind), 0}];
                         if (list.size() < 6) list.push_back({});
-                        const double r = 0.8 * std::cbrt(e.size / 1e6) + 0.3;
+                        const double r = e.secret ? 0.12 + 0.12 * std::cbrt(e.size / 1e6) : 0.8 * std::cbrt(e.size / 1e6) + 0.3;
                         const Vec3 on = normalize(Vec3{at.x, 0, at.z}, {1, 0, 0}) * m.radius + Vec3{0, clamp(at.y, 0, m.length), 0};
                         list.back() = {float(on.x), float(on.y), float(on.z), float(r)};
                     }
@@ -308,7 +308,7 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
         rock.mesh = &models_.rock;
         rock.pos = p.pos + p.rot.rotate(in.point - Vec3{0, b.cg, 0}) - closing * (in.impactTime - f.time);
         rock.rot = axisAngle(normalize(Vec3{0.3, 0.8, 0.5}), f.time * 5);
-        const double r = std::max(in.radius * 4, 0.6);   // drawn bigger than life so it can be seen
+        const double r = in.hazard.grain() ? in.radius : std::max(in.radius * 4, 0.6);   // rocks are drawn bigger than life so they can be seen
         rock.scale = {r, r, r};
         rock.heat = planet::atmosphere(planet::altitude(b.pos)).density > 0.0005 ? 2100 : 288;
         rock.castsShadow = false;

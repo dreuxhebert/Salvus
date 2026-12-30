@@ -140,6 +140,8 @@ void Soundscape::events(const Sim& sim, const Listener& ear, const Body* own) {
     if (seen_ > all.size()) seen_ = 0;
     for (; seen_ < all.size(); ++seen_) {
         const Event& e = all[seen_];
+        // Of a hit nobody saw, only the knock is heard, and only when it was loud enough
+        if (e.secret && (e.type != EventType::Impact || sim.panel().jolt() < e.time - 0.05)) continue;
         if (now_ - e.time > 0.6 + 1.5 * warp_ / 30) continue;       // a recording that starts mid-flight
         const bool wreck = e.type == EventType::Explosion || e.type == EventType::Breakup || e.type == EventType::Crash;
         Pending p{e, -1, false};
@@ -191,7 +193,7 @@ void Soundscape::play(const Pending& p, const Listener& ear) {
         case EventType::Staging: strike(Hit::Staging, 0.9, 1, 200); break;
         case EventType::CapsuleSeparation: strike(Hit::Staging, 1.0, 1, 200); break;
         case EventType::StagingFailed: strike(Hit::Clunk, 0.9, 1, 120); break;
-        case EventType::Impact: strike(Hit::Impact, clamp(0.55 + 0.2 * std::log10(1 + e.size / 1e4), 0.5, 1.2), 1, 420); break;
+        case EventType::Impact: if (e.secret) { strike(Hit::Clang, clamp(0.35 + 0.12 * std::log10(1 + e.size / 1e3), 0.3, 0.9), 0.6, 60); break; } strike(Hit::Impact, clamp(0.55 + 0.2 * std::log10(1 + e.size / 1e4), 0.5, 1.2), 1, 420); break;
         case EventType::Damage: strike(Hit::Clang, e.size > 0 ? 0.9 : 0.45, e.size > 0 ? 1.4 : 0.9, 150); break;
         case EventType::Breakup: strike(Hit::Tearing, 1.0, 1, 500); break;
         case EventType::Crash: strike(Hit::Crash, 1.2, 1, 900); break;

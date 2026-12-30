@@ -296,13 +296,18 @@ void Particles::burst(const Event& e) {
             break;
         }
         case EventType::Impact:
+            if (e.secret) {          // a grain: a flash, and a spray of bright dust that is gone at once
+                cloud({26, 70, 1.3, 0.45, 1.3, 0.2, 0.15, 0.9});
+                sparks(150, 260, 0.9);
+                break;
+            }
             cloud({60, 42, 5.5, 1.3, 1.25, 0.5, 0.25, 0.8});
             cloud({26, 16, 7, 4, 0.5, 0.5, 0.25, 0.5});
             sparks(240, 150, 1.8);
             scatter(16, 60, 0.6);
             break;
         case EventType::Damage:
-            if (e.size > 0) { cloud({44, 30, 7, 1.5, 1.2, 0.6, 0.16, 0.8}); sparks(120, 90, 1.4); scatter(8, 40, 0.5); }
+            if (e.size > 0 && !e.secret) { cloud({44, 30, 7, 1.5, 1.2, 0.6, 0.16, 0.8}); sparks(120, 90, 1.4); scatter(8, 40, 0.5); }
             break;
         case EventType::Breakup:
             cloud({60, 50, 10, 3, 1.0, 0.7, 0.4, 0.6}); sparks(200, 120, 2.2); scatter(26, 70, 1.4);

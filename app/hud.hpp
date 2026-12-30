@@ -30,6 +30,7 @@ public:
     bool inside = false;      // in the cabin the crew says what is going on, so leave the panels out
 
 private:
+    void alarms(const Sim& sim, float x, float y);
     void emergency(const Sim& sim, const Emergency& e, float x, float y);
     void views(const Director& director);
     void ending(const Sim& sim, const Autopilot& pilot);

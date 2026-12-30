@@ -65,6 +65,7 @@ public:
     double decisionTime() const { return decisionTime_; }
     const std::vector<Decision>& decisions() const { return decisions_; }
     const Emergency& emergency() const { return emergency_; }
+    bool diverted() const { return divert_; }   // comes down away from the base
     Verdict explain(const Sim& sim) const;      // once the flight is over
 
     Plan plan = Plan::Judge;                    // kept by reset()

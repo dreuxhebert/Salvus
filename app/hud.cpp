@@ -1,5 +1,6 @@
 #include "hud.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include "assets.hpp"
 
@@ -126,6 +127,46 @@ void Hud::vehicle(const Body& b, float x, float y, float h) {
     }
 }
 
+// What is ringing on the flight deck, and which tests are running. Signs, never causes.
+void Hud::alarms(const Sim& sim, float x, float y) {
+    const Panel& p = sim.panel();
+    const float u = u_, wide = 430 * u, row = 34 * u;
+    std::vector<const Alert*> shown;
+    for (const Alert& a : p.alarms()) shown.push_back(&a);
+    std::stable_sort(shown.begin(), shown.end(), [](const Alert* a, const Alert* b) { return a->level < b->level; });
+    const size_t more = shown.size() > 7 ? shown.size() - 7 : 0;
+    if (more) shown.resize(7);
+    std::vector<std::string> tests;
+    for (int i = 0; i < int(Check::Count); ++i) {
+        const CheckState& c = p.check(Check(i));
+        if (c.running) tests.push_back(std::string(info(Check(i)).label) + print(", %.0f s", std::max(0.0, c.ends - sim.time())));
+        else if (c.done && sim.time() - c.ends < 20) tests.push_back(c.result);
+    }
+    if (shown.empty() && tests.empty()) return;
+    const bool blink = std::fmod(GetTime(), 0.8) < 0.45;
+    if (!shown.empty()) {
+        const float tall = 54 * u + row * float(shown.size() + (more ? 1 : 0));
+        DrawRectangleRounded({x, y, wide, tall}, 0.05f, 8, Fade(Color{8, 12, 18, 255}, 0.74f));
+        text("ALARMS ON BOARD", x + 20 * u, y + 12 * u, 24, kDim, true);
+        float at = y + 46 * u;
+        for (const Alert* a : shown) {
+            const Color c = a->level <= Level::Warning ? kBad : Color{255, 196, 74, 255};
+            const float k = !a->active ? 0.4f : a->acknowledged || blink ? 1.0f : 0.35f;
+            DrawRectangleRec({x, at + 4 * u, 5 * u, 24 * u}, Fade(c, k));
+            text(a->text, x + 20 * u, at, 27, Fade(kText, k), true);
+            at += row;
+        }
+        if (more) text("and " + std::to_string(more) + " more", x + 20 * u, at, 24, kDim);
+        y += tall + 12 * u;
+    }
+    for (const std::string& s : tests) {
+        const float tall = paragraph(s, 0, 0, 24, wide - 40 * u, BLANK) + 18 * u;
+        DrawRectangleRounded({x, y, wide, tall}, 0.1f, 8, Fade(Color{8, 12, 18, 255}, 0.6f));
+        paragraph(s, x + 20 * u, y + 8 * u, 24, wide - 40 * u, kText);
+        y += tall + 8 * u;
+    }
+}
+
 // The booster is in trouble: what the gauges say, and which way out was picked.
 void Hud::emergency(const Sim& sim, const Emergency& e, float x, float y) {
     const float u = u_, wide = 470 * u, now = float(e.active ? sim.time() : e.end);
@@ -244,7 +285,9 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
     if (main) stats(*main, pad, main == cap ? "CAPSULE" : main->has(ModuleKind::Booster) ? "BOOSTER + SHIP" : "SHIP");
     if (ship && cap && !ship->atRest() && !cap->atRest()) stats(*cap, pad + 620 * u, "CAPSULE");
 
-    // Diagram and condition
+    // Diagram and condition. In orbit only what the flight computer knows about itself
+    const bool strike = sim.scenario().strike;
+    if (strike) if (const Body* known = sim.seen(ship ? kStack : kCapsule)) main = known;
     if (main) vehicle(*main, w - 96 * u, h - 104 * u, (main->has(ModuleKind::Booster) ? 250 : 190) * u);
     if (main) {
         float y = h - 104 * u;
@@ -260,10 +303,12 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
             const Module& m = main->modules[size_t(s)];
             double hull = 1;
             for (const Module& k : main->modules) hull = std::min(hull, k.hull);
-            row("Heat shield", m.shield);
-            row("Hull", hull);
+            if (!strike) {
+                row("Heat shield", m.shield);
+                row("Hull", hull);
+            } else if (sim.panel().shieldSeen() >= 0) row("Heat shield", sim.panel().shieldSeen());
             row("Propellant", main->modules[0].prop / main->modules[0].propCapacity);
-        } else {
+        } else if (!strike) {
             row("Hull", main->modules[0].hull);
         }
     }
@@ -271,7 +316,7 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
     // What just happened, newest at the bottom, fading out
     float y = 190 * u;
     std::vector<const Event*> recent;
-    for (const Event& e : sim.events()) if (!e.text.empty() && t - e.time < 14) recent.push_back(&e);
+    for (const Event& e : sim.events()) if (!e.text.empty() && !e.secret && t - e.time < 14) recent.push_back(&e);
     const size_t first = recent.size() > 7 ? recent.size() - 7 : 0;
     for (size_t i = first; i < recent.size(); ++i) {
         const Event& e = *recent[i];
@@ -289,6 +334,16 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
         DrawRectangleRounded({w / 2 - wide / 2 - 26 * u, by, wide + 52 * u, tall + 24 * u}, 0.12f, 8, Fade(Color{12, 16, 24, 255}, 0.76f * a));
         DrawRectangleRec({w / 2 - wide / 2 - 26 * u, by + 12 * u, 5 * u, tall}, Fade(kAccent, a));
         paragraph(words, w / 2, by + 12 * u, 32, wide, Fade(kText, a), true, 0.5f);
+    }
+    if (!inside && strike && !sim.outcome().finished) alarms(sim, w - pad - 430 * u, 200 * u);
+    // Told to the person outside only. Whoever sits at the controls finds out like the crew does.
+    if (strike && !inside && flier != Flier::You) for (const Event& e : sim.events()) {
+        if (!e.secret || e.type != EventType::Impact || t - e.time > 12) continue;
+        const float a = float(clamp((12 - (t - e.time)) / 2, 0, 1)), wide = 900 * u, by = h * 0.62f;
+        const float tall = paragraph(e.text, 0, 0, 30, wide - 60 * u, BLANK, true);
+        DrawRectangleRounded({w / 2 - wide / 2, by, wide, tall + 58 * u}, 0.1f, 8, Fade(Color{12, 16, 24, 255}, 0.8f * a));
+        text("ONLY YOU SAW THIS", w / 2, by + 12 * u, 22, Fade(kAccent, a), true, 0.5f);
+        paragraph(e.text, w / 2, by + 40 * u, 30, wide - 60 * u, Fade(kText, a), true, 0.5f);
     }
     const Emergency& e = pilot.emergency();
     if (!inside && (e.active || (e.end >= 0 && t - e.end < 7))) emergency(sim, e, w - pad - 470 * u, 118 * u);
@@ -447,10 +502,10 @@ void Hud::drawHelp() {
     u_ = h / 1080.0f;
     const float u = u_;
     const char* rows[][2] = {
-        {"Esc", "Pause and menu"}, {"M", "Mission select"}, {"N", "Random disaster"}, {"R", "Fly this mission again, with new luck"}, {"Space", "Pause"},
+        {"Esc", "Pause and menu"}, {"M", "Mission select"}, {"R", "Fly this mission again, with new luck"}, {"Space", "Pause"},
         {", and .", "Slow down, speed up time"}, {"F", "Fast forward, in slow moments"}, {"T", "Skip the quiet parts automatically"},
         {"B, - and =", "Sound on or off, quieter, louder"}, {"L", "Time of day"}, {"G", "Graphics quality"}, {"C", "Cinema bars"},
-        {"Tab", "Follow the ship or the capsule"}, {"U", "Throw a meteoroid at it"}, {"J", "Break something at random"},
+        {"Tab", "Follow the ship or the capsule"},
         {"H", "Hide all text, for recording"}, {"P", "Save a screenshot"}, {"F11", "Borderless full screen or window"}};
     const char* mouse[][2] = {{"Drag", "Move round the rocket, or turn a fixed camera"}, {"Wheel", "Zoom"}, {"Right drag", "Look higher or lower along the rocket"}, {"Same key again", "Put the camera back"}};
     const float col = 700 * u, pw = 2 * col + 72 * u, x = w / 2 - pw / 2;

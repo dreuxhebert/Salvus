@@ -399,11 +399,13 @@ void Sim::handleSwitches() {
         for (size_t i = 0; i < chutes.size(); ++i) {
             Parachute& p = chutes[i];
             if (p.deployed || !(controls.chutes[i] || pressed(p.main ? Switch::Mains : Switch::Drogues))) continue;
-            flipped(p.main ? Switch::Mains : Switch::Drogues);
             if (!p.working) continue;
             p.deployed = true;
             (p.main ? openedMain : openedDrogue) = true;
         }
+        // The panel shows a set as out once all of it is
+        if (chutes[0].deployed && chutes[1].deployed) flipped(Switch::Drogues);
+        if (chutes[2].deployed && chutes[3].deployed && chutes[4].deployed) flipped(Switch::Mains);
         if (openedMain) emit(EventType::ChuteOpen, b, "Main parachutes out");
         if (openedDrogue) emit(EventType::ChuteOpen, b, "Drogue parachutes out");
     }

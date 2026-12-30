@@ -235,10 +235,6 @@ public:
         atHome_ = true;
         menu_.open(Menu::Page::Home);
     }
-    void randomFlight() {
-        seed_ = uint64_t(GetTime() * 1000) + seed_ * 31 + 1;
-        start(randomScenario(seed_));
-    }
 
     void setFlier(Flier f) {
         flier_ = f;
@@ -314,16 +310,19 @@ public:
     double smartWarp() const {
         const Body* b = sim_.stack() ? sim_.stack() : sim_.crewBody();
         if (!b || sim_.outcome().finished) return 1;
-        if (!sim_.incoming().empty()) return sim_.incoming()[0].impactTime - sim_.time() < 0.45 ? 0.35 : 1;
         const double t = sim_.time();
+        const bool strike = scenario_.strike;
+        if (strike && alert()) return 1;
+        if (!sim_.incoming().empty() && (!strike || foreseen())) return sim_.incoming()[0].impactTime - t < 0.45 ? 0.35 : 1;
         const Emergency& e = pilot_.emergency();
         // Slow motion for the moment of impact
-        for (const Event& e : sim_.events()) if (e.type == EventType::Impact && t >= e.time && t - e.time < 0.8) return 0.35;
-        for (const Event& e : sim_.events()) if (!e.text.empty() && t - e.time < 7 && t >= e.time) return 1;
+        for (const Event& e : sim_.events()) if (e.type == EventType::Impact && (!e.secret || foreseen()) && t >= e.time && t - e.time < 0.8) return 0.35;
+        for (const Event& e : sim_.events()) if (!e.text.empty() && (!e.secret || foreseen()) && t - e.time < 7 && t >= e.time) return 1;
         if (e.active || (e.end >= 0 && t - e.end < 8)) return 1;   // every second counts
         if (t - pilot_.decisionTime() < 6 && pilot_.decisionTime() > 0) return 1;
         double next = 1e9;  // never skip past the next disaster
         for (const Hazard& h : scenario_.hazards) if (h.time > t) next = std::min(next, h.time - t);
+        if (foreseen() && sim_.nextStrike() > t) next = std::min(next, sim_.nextStrike() - t);
         double w = 1;
         if (byHand()) return 1;             // nothing passes by itself while somebody is flying
         const double alt = planet::altitude(b->pos);
@@ -333,7 +332,7 @@ public:
             w = ca > 130000 ? 60 : ca > 9000 ? 8 : pilot_.capsulePhase() == CapsulePhase::Mains && ca > 250 ? 12 : 1;
             if (pilot_.phase() == Phase::Landing) w = 1;
         } else switch (pilot_.phase()) {
-            case Phase::Orbit: w = 60; break;
+            case Phase::Orbit: w = strike && busy() ? 8 : 60; break;
             case Phase::ShipBurn: w = 8; break;
             case Phase::Ascent: w = alt > 11000 ? 4 : 1; break;
             case Phase::Return: w = 3; break;
@@ -342,6 +341,21 @@ public:
         }
         return std::min(w, std::max(1.0, next / 2));
     }
+    // The person outside may see the hit coming. In a seat, or with the controls in hand, nobody does.
+    bool foreseen() const { return scenario_.strike && !byHand() && !inCabin(); }
+    // A new alarm or a knock ends every kind of fast forward.
+    bool alert() const {
+        const Panel& p = sim_.panel();
+        if (p.jolt() >= 0 && sim_.time() - p.jolt() < 12) return true;
+        for (const Alert& a : p.alarms()) if (sim_.time() - a.since < 12 || (!a.acknowledged && a.active)) return true;
+        return false;
+    }
+    // The crew is working on something
+    bool busy() const {
+        for (const CheckState* c : {&sim_.panel().check(Check::FindHole), &sim_.panel().check(Check::PatchHole)}) if (c->running) return true;
+        const std::vector<Action>& log = sim_.panel().log();
+        return !log.empty() && sim_.time() - log.back().time < 20;
+    }
     double normalWarp() const { return smart_ ? smartWarp() * warp_ : warp_; }
     double warp() const { return fast_ && canSkip() ? skipWarp() : normalWarp(); }
 
@@ -349,11 +363,12 @@ public:
     bool quiet() const {
         const double t = sim_.time();
         const Emergency& em = pilot_.emergency();
-        if (sim_.outcome().finished || !sim_.incoming().empty() || em.active || (em.end >= 0 && t - em.end < 8)) return false;
+        if (scenario_.strike && alert()) return false;
+        if (sim_.outcome().finished || (!sim_.incoming().empty() && (!scenario_.strike || foreseen())) || em.active || (em.end >= 0 && t - em.end < 8)) return false;
         for (const Event& e : sim_.events()) {
             const bool trouble = e.type == EventType::Impact || e.type == EventType::Damage || e.type == EventType::Explosion ||
                                  e.type == EventType::Breakup || e.type == EventType::ChuteTorn || e.type == EventType::StagingFailed;
-            if (trouble && !e.text.empty() && t - e.time < 7) return false;
+            if (trouble && !e.text.empty() && (!e.secret || foreseen()) && t - e.time < 7) return false;
         }
         if (pilot_.phase() == Phase::Landing) return false;
         if (const Body* c = sim_.capsule(); c && !c->atRest())
@@ -372,6 +387,7 @@ public:
     double skipWarp() const {
         double next = 1e9;
         for (const Hazard& h : scenario_.hazards) if (h.time > sim_.time()) next = std::min(next, h.time - sim_.time());
+        if (foreseen() && sim_.nextStrike() > sim_.time()) next = std::min(next, sim_.nextStrike() - sim_.time());
         if (byHand()) {
             const Body* b = sim_.capsule() ? sim_.capsule() : sim_.stack();
             const double alt = b ? planet::altitude(b->pos) : 0;
@@ -471,7 +487,6 @@ public:
             return;
         }
         if (hit(KEY_R)) startFresh(scenario_);
-        if (hit(KEY_N)) randomFlight();
         if (hit(KEY_SPACE)) paused_ = !paused_;
         if (hit(KEY_PERIOD)) warp_ = std::min(64.0, warp_ * 2);
         if (hit(KEY_COMMA)) warp_ = std::max(0.125, warp_ / 2);
@@ -509,7 +524,7 @@ public:
         }
         if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && !inCabin()) director_.slideBy(GetMouseDelta().y * 0.001);
         if (const float wheel = GetMouseWheelMove(); wheel != 0 && !inCabin()) director_.zoomBy(std::pow(0.88, wheel));
-        if (hit(KEY_U) || hit(KEY_J)) {
+        if (!scenario_.strike && (hit(KEY_U) || hit(KEY_J))) {
             Rng r(uint64_t(GetTime() * 1e6));
             Hazard h;
             h.type = hit(KEY_U) ? HazardType::Meteoroid : HazardType(r.index(int(HazardType::Count)));
