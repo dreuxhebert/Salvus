@@ -41,7 +41,7 @@ void Cabin::reset() {
     toyAt_ = {0.66, 0.86, -1.0}; toySpeed_ = {}; toyTurn_ = {}; toySpin_ = 0;
     for (auto& j : jobs_) j.clear();
     satDown_ = -100;
-    closer_ = -1; leaned_ = 0;
+    closer_ = -1; leaned_ = 0; moved_ = 1;
     for (int i = 0; i < CrewModels::kPeople; ++i) {
         Person& p = crew_[size_t(i)];
         p = Person{};
@@ -241,7 +241,6 @@ void Cabin::update(const Sim& sim, const Autopilot& pilot, double dt) {
     if (!pilot.sticks().byHand) for (Room::SticksState& s : room_.sticks) { s.turn = s.turn * std::exp(-dt * 10); s.push = s.push * std::exp(-dt * 10); }
     setPages(sim, pilot);
     act(sim, pilot, dt);
-    leaned_ += ((closer_ >= 0 ? 1.0 : 0.0) - leaned_) * (1 - std::exp(-dt * 7));
 
     // Red light while an emergency lasts, stronger until somebody has seen it
     bool danger = pilot.capsulePhase() == CapsulePhase::Escape, unseen = false;
@@ -290,13 +289,22 @@ const Angle kAngles[] = {
 }  // namespace
 
 void Cabin::takeSeat(int who) {
+    // From seat to seat the eyes travel, so that it is clear which way the new one is
+    if (sitting_) { left_ = eye(); moved_ = 0; } else { moved_ = 1; satDown_ = clock_; }
     seat_ = std::clamp(who, 0, CrewModels::kPeople - 1);
     headYaw_ = headPitch_ = 0; headZoom_ = 1;
     closer_ = -1; leaned_ = 0;
-    satDown_ = clock_;
+}
+int Cabin::beside(int who, int way) {
+    const int n = int(kRow.size()), at = int(std::find(kRow.begin(), kRow.end(), who) - kRow.begin());
+    return kRow[size_t(((at + way) % n + n) % n)];
+}
+void Cabin::glide(double dt) {
+    leaned_ += ((closer_ >= 0 ? 1.0 : 0.0) - leaned_) * (1 - std::exp(-dt * 7));
+    moved_ = std::min(1.0, moved_ + dt / 0.45);
 }
 void Cabin::nextAngle() {
-    if (sitting_) { takeSeat((seat_ + 1) % CrewModels::kPeople); return; }
+    if (sitting_) { takeSeat(beside(seat_, 1)); return; }
     angle_ = (angle_ + 1) % int(std::size(kAngles)); yaw_ = pitch_ = 0; zoom_ = 1;
 }
 const char* Cabin::angleName() const { return sitting_ ? kRoles[seat_] : kAngles[angle_].name; }
@@ -334,6 +342,13 @@ Pose Cabin::pose(const Sim& sim, double blend) const {
 }
 
 Cabin::Eye Cabin::eye() const {
+    const Eye to = eyeAt();
+    if (!sitting_ || moved_ >= 1) return to;
+    const double k = smoothstep(0, 1, moved_);
+    return {lerp(left_.at, to.at, k), normalize(lerp(left_.ahead, to.ahead, k)), normalize(lerp(left_.up, to.up, k)), lerp(left_.fov, to.fov, k)};
+}
+
+Cabin::Eye Cabin::eyeAt() const {
     auto noise = [&](double f, double s) { return std::sin(clock_ * f + s) * 0.6 + std::sin(clock_ * f * 1.7 + s * 3) * 0.4; };
     if (!sitting_) {
         // Bolted to the wall, so it shakes with the ship
@@ -409,7 +424,11 @@ void Cabin::build(const Sim& sim, double blend, Frame& f) {
     in.items.push_back({&room_.toy, toyAt_, toyTurn_, 0, true});
     in.items.push_back({&room_.thread, top, lookAlong(normalize(up), anyPerpendicular(normalize(up))), 0, false});
     in.items.back().stretch = float(length(up));
-    for (int i = 0; i < CrewModels::kPeople; ++i) if (present(sim, i)) people_.add(crew_[size_t(i)], i, rattle_, sitting_ && i == seat_, in);
+    const double x = eye().at.x;
+    for (int i = 0; i < CrewModels::kPeople; ++i) if (present(sim, i)) {
+        const bool passing = moved_ < 1 && std::abs(kSeats[size_t(i)].x - x) < 0.32;       // on the way to another seat, through somebody's helmet
+        people_.add(crew_[size_t(i)], i, rattle_, sitting_ && (i == seat_ || passing), in);
+    }
 
     // Smoke and spray stay outside
     std::erase_if(f.puffs, [&](const Puff& p) { return length(p.pos - f.view.pos) < 3.5 + p.size + length(p.streak); });
@@ -433,15 +452,48 @@ void Cabin::drawScreens(Hud& hud, const Sim& sim, const Autopilot& pilot, const 
     hud.width = w; hud.height = h;
 }
 
+// Left and right key, and the four seats between them
+Rectangle Cabin::seatButton(const Hud& hud, int place) {
+    const float u = float(hud.height) / 1080.0f, seat = 196 * u, key = 78 * u, gap = 6 * u, tall = 48 * u, y = 12 * u;
+    const float row = 4 * seat + 3 * gap, x = float(hud.width) / 2 - row / 2;
+    if (place == kLeftKey) return {x - gap - key, y, key, tall};
+    if (place == kRightKey) return {x + row + gap, y, key, tall};
+    return {x + float(place) * (seat + gap), y, seat, tall};
+}
+int Cabin::seatUnder(const Hud& hud, Vector2 mouse) {
+    const float half = 3 * float(hud.height) / 1080.0f;       // the gaps count too, so that no click falls through to the cabin
+    for (int i = 0; i <= kRightKey; ++i) {
+        const Rectangle r = seatButton(hud, i);
+        if (CheckCollisionPointRec(mouse, {r.x - half, r.y, r.width + 2 * half, r.height})) return i;
+    }
+    return -1;
+}
+void Cabin::pressSeat(int place) {
+    if (place == kLeftKey || place == kRightKey) takeSeat(beside(seat_, place == kLeftKey ? -1 : 1));
+    else if (place >= 0) takeSeat(kRow[size_t(place)]);
+}
+
 void Cabin::drawSeat(Hud& hud, const Sim& sim, Vector2 mouse, bool pointer) const {
     const float u = float(hud.height) / 1080.0f, w = float(hud.width), h = float(hud.height);
-    // Whose seat this is, for a moment
-    const float a = float(1 - smoothstep(5, 7, clock_ - satDown_));
-    if (a > 0 && !talk.speaking()) {
-        const std::string who = std::string(kRoles[seat_]) + "'S SEAT";
-        hud.text(who, w / 2, h - 118 * u, 40, Fade(kInk, a), true, 0.5f);
-        hud.text("Click screens and switches.  Drag to look.  Right-click to lean in.  Wheel zooms.  K for the next seat. V to go outside", w / 2, h - 68 * u, 26, Fade(kDim, a), false, 0.5f);
+    // The seats from left to right, as they stand in the cabin. The white one is yours
+    const int under = pointer ? seatUnder(hud, mouse) : -1;
+    const Color plate{8, 12, 18, 255}, dark{14, 15, 17, 255};
+    for (int i = 0; rowShown() && i <= kRightKey; ++i) {
+        const Rectangle r = seatButton(hud, i);
+        const bool mine = i < kLeftKey && kRow[size_t(i)] == seat_, over = i == under;
+        const Color ink = mine ? dark : over ? WHITE : kInk;
+        DrawRectangleRounded(r, 0.22f, 8, mine ? Color{232, 235, 240, 255} : Fade(plate, over ? 0.95f : 0.78f));
+        if (over && !mine) DrawRectangleRoundedLinesEx(r, 0.22f, 8, 2 * u, WHITE);
+        const float mid = r.x + r.width / 2, y = r.y + 10 * u;
+        if (i < kLeftKey) { hud.text(kRoles[kRow[size_t(i)]], mid, y, 28, ink, true, 0.5f); continue; }
+        const float s = i == kLeftKey ? -1.0f : 1.0f, tip = mid + s * 26 * u, back = mid + s * 11 * u, line = r.y + r.height / 2;
+        if (s < 0) DrawTriangle({tip, line}, {back, line + 10 * u}, {back, line - 10 * u}, ink);
+        else DrawTriangle({back, line - 10 * u}, {back, line + 10 * u}, {tip, line}, ink);
+        hud.text(s < 0 ? "J" : "K", mid - s * 14 * u, y, 28, ink, true, 0.5f);
     }
+    // What the mouse does, for a moment after sitting down
+    const float a = float(1 - smoothstep(6, 8, clock_ - satDown_));
+    if (a > 0 && !talk.speaking()) hud.text("Click screens and switches.  Right-click to lean in.  Drag to look.  J and K change seats.  V to go outside", w / 2, h - 68 * u, 26, Fade(kDim, a), false, 0.5f);
     const std::string s = pointer ? cockpit.hint(sim, cockpit.hovered()) : "";
     if (s.empty()) return;
     const float wide = MeasureTextEx(hud.font(true), s.c_str(), 26 * u, 0.78f * u).x + 28 * u, x = clamp(mouse.x + 22 * u, 8 * u, w - wide - 8 * u), y = std::min(mouse.y + 26 * u, h - 50 * u);

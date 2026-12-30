@@ -70,7 +70,8 @@ Some time after reaching orbit a grain of rock or old debris, a few millimetres 
 | 6 | Flap and heat shield |
 | 7, 8 | On the ground: long lens, launch pad. Near the station: its truss, its docking port |
 | 9 | Cabin: inside with the crew. Press 9 again to move to the next of seven corners |
-| K | Cockpit: look through the eyes of one of the crew, with every screen and switch in reach. Press K again for the next seat |
+| K | Cockpit: look through the eyes of one of the crew, with every screen and switch in reach |
+| J, K in the cockpit | Move to the seat on the left, on the right |
 | 0 | Automatic: cuts between shots by itself. Drag or zoom to take over |
 | V | Switch between your seat in the cockpit and third person |
 | N | Free camera: WASD to move, Q and E for down and up, Shift for fast, Ctrl for slow, drag to look |
@@ -80,7 +81,7 @@ Some time after reaching orbit a grain of rock or old debris, a few millimetres 
 | G | Graphics quality: low, medium, high, ultra |
 | C | Widescreen cinema bars |
 | Tab | Follow the ship or the capsule |
-| U, J | Older missions only: throw a meteoroid at it, break something at random |
+| U, J | Older missions only, J not in the cockpit: throw a meteoroid at it, break something at random |
 | Y | Take the controls, or give them back to the crew |
 | H | Hide all text, for recording |
 | P | Save a screenshot |
@@ -145,7 +146,7 @@ The displays say who is in charge. Today that is always the crew. `--in-charge s
 
 ### In your seat
 
-Press **K** to sit down as the commander, the pilot, the engineer or the specialist. Five displays show two pages each, and everything you see can be used with the mouse:
+Press **K** to sit down. The row at the top of the screen shows the four seats from left to right, as they stand in the cabin: specialist, commander, pilot, engineer. The white one is yours. **Click** another to move there, or press **J** for the seat on your left and **K** for the one on your right. It works while paused too. Leaning in on a display hides the row, the keys still work. Five displays show two pages each, and everything you see can be used with the mouse:
 
 - **Click** a button on a display, one of the page keys under it, or a switch on the console. Switches under a red cover need a second click within five seconds.
 - **Drag** to look round, use the **wheel** to zoom, and **right-click** a display or a switch to lean in. Right-click again to lean back.

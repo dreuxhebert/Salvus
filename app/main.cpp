@@ -546,9 +546,9 @@ public:
     void setView(Shot s) {
         if (inside(s) && !cabin_.available(sim_)) return;
         if (inside(s)) {
-            cabin_.sit(s == Shot::Seat);
             if (director_.shot == s) cabin_.nextAngle();
-            else if (s == Shot::Seat) cabin_.takeSeat(cabin_.seat());
+            else { cabin_.sit(false); cabin_.takeSeat(cabin_.seat()); }                   // straight there, no gliding
+            cabin_.sit(s == Shot::Seat);
         }
         director_.pick(s);
     }
@@ -586,9 +586,10 @@ public:
             if (dragged_ > 9 && !pressedButton_) cabin_.look(d.x * 0.0026, d.y * 0.0026);
         }
         if (p.wheel != 0) cabin_.zoom(std::pow(0.90, p.wheel));
-        const Cockpit::Spot spot = p.down && dragged_ > 9 ? Cockpit::Spot{} : under(p.at);
+        const int place = opt_.hud && !help_ && cabin_.rowShown() ? Cabin::seatUnder(hud_, p.at) : -1;            // the row of seats lies over the cabin
+        const Cockpit::Spot spot = place >= 0 || (p.down && dragged_ > 9) ? Cockpit::Spot{} : under(p.at);
         cabin_.cockpit.hover(spot);
-        if (p.up && dragged_ <= 9) cabin_.click(sim_, spot);
+        if (p.up && dragged_ <= 9) { if (place >= 0) cabin_.pressSeat(place); else cabin_.click(sim_, spot); }
         if (p.right) { if (cabin_.leaning()) cabin_.leanBack(); else cabin_.lean(spot); }
         // The pilot's own button on the flight page does what the keys do
         if (cabin_.cockpit.stepAsked && byHand()) press_.step = true;
@@ -658,6 +659,8 @@ public:
         }
         if (hit(KEY_H)) opt_.hud = !opt_.hud;
         if (hit(KEY_TAB)) director_.toggleSubject();
+        const bool seated = inSeat();
+        if (hit(KEY_J) && seated) cabin_.pressSeat(Cabin::kLeftKey);      // K, to the right, is in the list of views
         if (hit(KEY_V)) setView(director_.shot == Shot::Seat ? Shot::Orbit : Shot::Seat);        // your seat, or outside
         for (const ViewKey& v : kViews) if (hit(v.key)) setView(v.shot == Shot::Free && director_.shot == Shot::Free ? Shot::Orbit : v.shot);
         if (director_.shot == Shot::Free) {
@@ -678,7 +681,7 @@ public:
         }
         if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && !inCabin()) director_.slideBy(GetMouseDelta().y * 0.001);
         if (const float wheel = GetMouseWheelMove(); wheel != 0 && !inCabin()) director_.zoomBy(std::pow(0.88, wheel));
-        if (!scenario_.strike && (hit(KEY_U) || hit(KEY_J))) {
+        if (!scenario_.strike && (hit(KEY_U) || (hit(KEY_J) && !seated))) {
             Rng r(uint64_t(GetTime() * 1e6));
             Hazard h;
             h.type = hit(KEY_U) ? HazardType::Meteoroid : HazardType(r.index(int(HazardType::Count)));
@@ -745,6 +748,7 @@ public:
             const double passed = menu_.isOpen() || paused_ ? 0 : dt * std::min(1.0, warp());
             cabin_.update(sim_, pilot_, passed);
             cabin_.sit(director_.shot == Shot::Seat);
+            cabin_.glide(menu_.isOpen() ? 0 : dt);
             if (inside(director_.shot) && !cabin_.available(sim_)) { setView(Shot::Orbit); say("The cabin camera is gone"); }
             scene_.insideCapsule = inCabin();
             const View v = inCabin() ? cabin_.view(sim_, blend) : director_.view();

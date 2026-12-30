@@ -1,7 +1,7 @@
 // The first-person cockpit without a window: can everything be pointed at and pressed?
 #include "doctest.h"
 
-#include "cockpit.hpp"
+#include "cabin.hpp"
 
 using namespace salvus;
 
@@ -27,6 +27,26 @@ TEST_CASE("every switch on the console can be pointed at from the seat in front 
         CAPTURE(k.label);
         CHECK(spot.kind == Cockpit::Spot::Knob);
         CHECK(spot.index == int(i));
+    }
+}
+
+TEST_CASE("the row of seats goes from left to right like the seats themselves") {
+    for (size_t i = 1; i < Cabin::kRow.size(); ++i) CHECK(kSeats[size_t(Cabin::kRow[i])].x > kSeats[size_t(Cabin::kRow[i - 1])].x);
+    CHECK(Cabin::beside(Cabin::Commander, 1) == Cabin::Pilot);
+    CHECK(Cabin::beside(Cabin::Commander, -1) == Cabin::Specialist);
+    CHECK(Cabin::beside(Cabin::Engineer, 1) == Cabin::Specialist);       // round again at the wall
+    CHECK(Cabin::beside(Cabin::Specialist, -1) == Cabin::Engineer);
+    // Each button answers where it is drawn, and none lies on another or off a small screen
+    Hud hud;
+    for (auto [w, h] : {std::pair{1920, 1080}, {1280, 720}, {1024, 768}}) {
+        hud.width = w; hud.height = h;
+        for (int i = 0; i <= Cabin::kRightKey; ++i) {
+            const Rectangle r = Cabin::seatButton(hud, i);
+            CHECK(r.x >= 0);
+            CHECK(r.x + r.width <= float(w));
+            CHECK(Cabin::seatUnder(hud, {r.x + r.width / 2, r.y + r.height / 2}) == i);
+        }
+        CHECK(Cabin::seatUnder(hud, {float(w) / 2, float(h) / 2}) == -1);
     }
 }
 
