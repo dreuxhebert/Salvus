@@ -20,7 +20,7 @@ const Mount kConsole{{0, 0.415, -0.795}, kConsoleTurn};
 const Mount kShelf{{0, 0.092, -0.640}, axisAngle({1, 0, 0}, -0.98)};   // the sloping switch panel under them
 Mount sideOf(double s) { return {{s * 1.015, 0.415, -0.760}, axisAngle({0, 1, 0}, -s * 0.20) * kConsoleTurn}; }
 Mount sideShelf(double s) { return {{s * 1.015 - s * 0.030, 0.092, -0.610}, axisAngle({0, 1, 0}, -s * 0.20) * kShelf.rot}; }
-constexpr double kLampX = -0.336, kLampStep = 0.056;             // warning lights along the brow
+constexpr double kLampX = -0.3445, kLampStep = 0.053;             // warning lights along the brow
 Mount on(const Mount& m, double x, double y, double z = 0) { return {m.out(x, y, z), m.rot}; }
 
 constexpr double kUpper = 0.034, kLower = -0.046, kStep = 0.056;           // two rows of switches
@@ -56,6 +56,8 @@ std::vector<KnobInfo> listKnobs() {
     // On the brow over the displays, within reach of both pilots
     for (double x : {-0.430, 0.430}) all.push_back({K::Button, K::Acknowledges, {}, on(brow, x, 0), "MASTER ALARM", false});
     all.push_back({K::Button, K::Silences, {}, on(brow, 0.545, 0), "SILENCE", false});
+    // The specialist's side: the docking gear
+    row(left, -0.165, kLower, {{Switch::NoseCover, "COVER"}, {Switch::DockingRing, "RING"}, {Switch::DockingHooks, "HOOKS"}, {Switch::Hatch, "HATCH"}, {Switch::DockingLights, "LIGHTS"}});
     all.push_back({K::Toggle, K::Lamps, {}, on(left, -0.165, kUpper, 0.004), "LAMPS", false});
     return all;
 }
@@ -63,9 +65,9 @@ std::vector<KnobInfo> listKnobs() {
 }  // namespace
 
 const std::array<Mount, kDisplays> kDisplayAt{sideOf(-1), on(kConsole, -0.430, 0), kConsole, on(kConsole, 0.430, 0), sideOf(1)};
-const std::array<Sheet, kSheets> kPageKeyOrder{Sheet::Flight, Sheet::Orbit, Sheet::Engines, Sheet::Tanks, Sheet::Thrusters, Sheet::Power, Sheet::Cooling,
-                                               Sheet::Cabin, Sheet::Shield, Sheet::Chutes, Sheet::Cameras, Sheet::Checklist, Sheet::Alarms};
-const std::array<const char*, kSheets> kPageKeyNames{"FLY", "ORB", "ENG", "TNK", "THR", "PWR", "COOL", "AIR", "SHLD", "CHUT", "CAM", "CHK", "ALRM"};
+const std::array<Sheet, kSheets> kPageKeyOrder{Sheet::Flight, Sheet::Orbit, Sheet::Burn, Sheet::Docking, Sheet::Engines, Sheet::Tanks, Sheet::Thrusters, Sheet::Power, Sheet::Cooling,
+                                               Sheet::Cabin, Sheet::Shield, Sheet::Chutes, Sheet::Cameras, Sheet::Radio, Sheet::Checklist, Sheet::Alarms};
+const std::array<const char*, kSheets> kPageKeyNames{"FLY", "ORB", "BURN", "DOCK", "ENG", "TNK", "THR", "PWR", "COOL", "AIR", "SHLD", "CHUT", "CAM", "COM", "CHK", "ALRM"};
 const std::vector<KnobInfo> kKnobs = listKnobs();
 
 const char* KnobInfo::about() const {
@@ -78,7 +80,7 @@ const char* KnobInfo::about() const {
     return "";
 }
 
-namespace { const std::array<const char*, kLamps> kLampNames{"FIRE", "ENGINES", "TANKS", "STAGES", "SPIN", "THRUSTERS", "POWER", "COMPUTER", "COOLING", "CABIN AIR", "SHIELD", "CHUTES", "SENSORS"}; }
+namespace { const std::array<const char*, kLamps> kLampNames{"FIRE", "ENGINES", "TANKS", "STAGES", "SPIN", "THRUSTERS", "POWER", "COMPUTER", "COOLING", "CABIN AIR", "SHIELD", "CHUTES", "DOCKING", "SENSORS"}; }
 
 Lamp lampOf(const Alert& a) {
     switch (a.id) {
@@ -98,6 +100,7 @@ Lamp lampOf(const Alert& a) {
         case Page::Thrusters: return Lamp::Thrusters;
         case Page::Shield: return Lamp::Shield;
         case Page::Chutes: return Lamp::Chutes;
+        case Page::Docking: return Lamp::Docking;
         default: return Lamp::Sensors;
     }
 }
@@ -249,6 +252,17 @@ void Room::load() {
         bevel(b, {0, -0.0425, 0.014}, {0.0150, 0.0012, 0.0095}, 0.0006, hood);
         bevel(b, {0, -0.0445, 0.0215}, {0.0075, 0.0035, 0.0014}, 0.001, hood);
         cover_ = b.upload();
+    }
+    {   // The moving halves of the sticks, hinged at the origin
+        const Mount m{};
+        b.pipe({{0, 0.020, 0}, {0, 0.050, 0.002}, {0, 0.076, 0.001}, {0, 0.100, -0.005}}, 0.0175, kBlackPart, 16);
+        b.sphere({0, 0.102, -0.006}, 0.0215, kBlackPart, 12);
+        rod(b, m, {0.006, 0.118, -0.004}, {0.006, 0.126, -0.004}, 0.0055, kRed, 10);
+        rod(b, m, {-0.008, 0.118, -0.006}, {-0.008, 0.125, -0.006}, 0.0045, kAlloy, 10);
+        turnGrip_ = b.upload();
+        rod(b, m, {0, 0, 0.012}, {0, 0.050, -0.004}, 0.006, kAlloy);
+        rod(b, m, {-0.024, 0.052, -0.005}, {0.024, 0.052, -0.005}, 0.0125, kBlackPart, 14);
+        pushGrip_ = b.upload();
     }
     softBox(b, {0, 0, 0.0035}, {0.0125, 0.0125, 0.0065}, 0.003, paint(206, 210, 214, kButton, 0.35f));
     button_ = b.upload();
@@ -518,6 +532,20 @@ void Room::stowage(MeshBuilder& b, MeshBuilder& text) {
     sign(text, "OPEN", on(hatch, -0.16, 0.115, 0.0612), 0.022, {170, 30, 24, 255});
 }
 
+namespace {
+constexpr Vec3 kStickAt{0.292, 0.068, -0.302}, kBarAt{-0.292, 0.068, -0.300};
+const Quat kStickTurn = axisAngle({1, 0, 0}, 0.10);
+}  // namespace
+// Pull back for nose up, lean it to roll, twist it to yaw
+Mount Room::turnGrip(int who, const Vec3& t) {
+    const Mount base{kSeats[size_t(who)] + kStickAt, kStickTurn};
+    return {base.out(0, 0.016, 0), base.rot * axisAngle({1, 0, 0}, 0.32 * t.x) * axisAngle({0, 0, 1}, -0.32 * t.z) * axisAngle({0, 1, 0}, -0.35 * t.y)};
+}
+// This one does not tilt, it slides the way the ship should go
+Mount Room::pushGrip(int who, const Vec3& p) {
+    return {kSeats[size_t(who)] + kBarAt + Vec3{0.012 * p.x, 0.016 + 0.010 * p.y, -0.022 * p.z}, {}};
+}
+
 // Seats: a moulded shell, cushions, armrests with hand controllers, and a bar for the feet
 void Room::seats(MeshBuilder& b, MeshBuilder& text) {
     const char* const roles[] = {"COMMANDER", "PILOT", "ENGINEER", "SPECIALIST"};
@@ -548,18 +576,12 @@ void Room::seats(MeshBuilder& b, MeshBuilder& text) {
         sign(text, roles[who], {at + Vec3{0, 0.823, 0.178}, axisAngle({0, 1, 0}, kPi)}, 0.034, {70, 74, 80, 255});
         if (who > 1) continue;
         // Right hand: the stick that turns the ship. Left hand: the lever for the engines.
-        const Mount stick{at + Vec3{0.292, 0.068, -0.302}, axisAngle({1, 0, 0}, 0.10)};
+        const Mount stick{kStickAt + at, kStickTurn};
         soft(b, stick, {0, 0.004, 0}, {0.034, 0.014, 0.036}, 0.008, kDark);
         for (int i = 0; i < 4; ++i) b.tube(stick.out(0, 0.016 + i * 0.006, 0), stick.out(0, 0.022 + i * 0.006, 0), 0.025 - i * 0.003, kRubber, 18, 0.022 - i * 0.003);
-        b.pipe({stick.out(0, 0.036, 0), stick.out(0, 0.066, 0.002), stick.out(0, 0.092, 0.001), stick.out(0, 0.116, -0.005)}, 0.0175, kBlackPart, 16);
-        b.sphere(stick.out(0, 0.118, -0.006), 0.0215, kBlackPart, 12);
-        rod(b, stick, {0.006, 0.134, -0.004}, {0.006, 0.142, -0.004}, 0.0055, kRed, 10);
-        rod(b, stick, {-0.008, 0.134, -0.006}, {-0.008, 0.141, -0.006}, 0.0045, kAlloy, 10);
-        const Mount lever{at + Vec3{-0.292, 0.068, -0.300}, {}};
+        const Mount lever{at + kBarAt, {}};
         soft(b, lever, {0, 0.006, 0}, {0.030, 0.014, 0.058}, 0.006, kDark);
         bevel(b, lever, {0, 0.0205, 0}, {0.004, 0.001, 0.048}, 0.0005, kRubber);
-        rod(b, lever, {0, 0.016, 0.012}, {0, 0.066, -0.004}, 0.006, kAlloy);
-        rod(b, lever, {-0.024, 0.068, -0.005}, {0.024, 0.068, -0.005}, 0.0125, kBlackPart, 14);
     }
 }
 
@@ -588,7 +610,7 @@ void Room::console(MeshBuilder& b, MeshBuilder& text) {
         for (int k = 0; k < kSheets; ++k) {
             const double x = (k - (kSheets - 1) / 2.0) * kKeyPitch;
             bevel(b, m, {x, kKeyY, 0.0115}, {kKeyW, kKeyH, 0.0040}, 0.0022, kFace);
-            sign(text, kPageKeyNames[size_t(k)], on(m, x, kKeyY, 0.0161), 0.0122, kPrint);
+            sign(text, kPageKeyNames[size_t(k)], on(m, x, kKeyY, 0.0161), 0.0104, kPrint);
         }
         for (double s : {-1.0, 1.0}) for (double t : {-1.0, 1.0}) screw(b, m, s * (kDisplayW + 0.0062), t * (kDisplayH - 0.02), 0.0128, 0.003);
     }
@@ -610,7 +632,8 @@ void Room::console(MeshBuilder& b, MeshBuilder& text) {
         // Flight cards, clipped down
         for (int k = 0; k < 2; ++k) {
             const bool low = m == &right;           // lying across, under the engineer's switches
-            const Mount card{m->out(low ? -0.080 + k * 0.165 : -0.055 + k * 0.125, low ? -0.047 : -0.002, 0.0060 + k * 0.0012), m->rot * axisAngle({0, 0, 1}, (k ? -0.03 : 0.02) + (low ? kPi / 2 : 0))};
+            if (!low && k == 0) continue;           // the other side has its switches there
+            const Mount card{m->out(low ? -0.080 + k * 0.165 : 0.150, low ? -0.047 : -0.002, 0.0060 + k * 0.0012), m->rot * axisAngle({0, 0, 1}, (k ? -0.03 : 0.02) + (low ? kPi / 2 : 0))};
             bevel(b, card, {0, 0, 0}, {low ? 0.041 : 0.050, 0.070, 0.0006}, 0.0003, paint(214, 211, 196, kPart, 0.8f));
             for (int l = 0; l < 9; ++l) bevel(b, card, {-0.004 - 0.006 * ((l * 5 + k) % 4), 0.036 - l * 0.0112, 0.0008}, {0.036 - 0.006 * ((l * 5 + k) % 4), 0.0010, 0.0003}, 0.0001, paint(70, 74, 80, kPart, 0.8f));
             sign(text, k ? "ENTRY" : "ASCENT", on(card, 0, 0.055, 0.0011), 0.014, kInk);
@@ -638,6 +661,7 @@ void Room::console(MeshBuilder& b, MeshBuilder& text) {
     group(kShelf, 0.305, 0.420, 0.034, "PARACHUTES");
     group(kShelf, 0.139, 0.359, -0.046, "POWER");
     group(kShelf, 0.508, 0.616, -0.046, "CABIN");
+    group(left, -0.193, 0.087, -0.046, "DOCKING");
     group(right, -0.196, 0.024, 0.034, "COOLING");
     group(right, 0.089, 0.197, 0.034, "TANK GAS");
     // The fixed half of every switch
@@ -666,13 +690,18 @@ void Room::console(MeshBuilder& b, MeshBuilder& text) {
         if (k.guarded) for (double s : {-1.0, 1.0}) bevel(b, m, {s * 0.0178, 0.0205, 0.004}, {0.0016, 0.0035, 0.006}, 0.0008, kSatin);     // hinge of the cover
     }
     // Sockets of the warning lights
-    for (int i = 0; i < kLamps; ++i) bevel(b, kConsole, {kLampX + i * kLampStep, kDisplayH + 0.049, 0.0055}, {0.0268, 0.0135, 0.0038}, 0.0015, kBlackPart);
+    for (int i = 0; i < kLamps; ++i) bevel(b, kConsole, {kLampX + i * kLampStep, kDisplayH + 0.049, 0.0055}, {0.0252, 0.0135, 0.0038}, 0.0015, kBlackPart);
 }
 
 void Room::build(Interior& in) const {
     in.items.push_back({&room, {}, {}, 0, true});
     in.items.push_back({&words, {}, {}, 0.12f, false});
     in.glass.push_back({&panes, {}, {}, 0, false});
+    for (int who = 0; who < 2; ++who) {
+        const Mount t = turnGrip(who, sticks[size_t(who)].turn), p = pushGrip(who, sticks[size_t(who)].push);
+        in.items.push_back({&turnGrip_, t.at, t.rot, 0, true});
+        in.items.push_back({&pushGrip_, p.at, p.rot, 0, true});
+    }
     for (size_t i = 0; i < kKnobs.size(); ++i) {
         const KnobInfo& k = kKnobs[i];
         const KnobState& s = knobs[i];

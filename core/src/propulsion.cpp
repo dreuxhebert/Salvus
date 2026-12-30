@@ -113,10 +113,11 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
         }
         for (size_t i = 0; i < c.jets.size(); ++i) {
             Jet& j = c.jets[i];
-            const bool asked = seat != kNobody && (ship ? controls.shipJets : controls.capsuleJets)[i];
-            j.firing = (asked || j.stuck) && j.health >= 0.5 && !c.podClosed[i / 3] && c.rcsProp > 0;
+            const bool asked = seat != kNobody && (ship ? controls.shipJets[i] : controls.capsuleJets[i]);
+            j.firing = (asked || j.stuck) && j.health >= 0.5 && !c.podClosed[podOf(i)] && c.rcsProp > 0;
             if (!j.firing) continue;
             c.rcsProp = std::max(0.0, c.rcsProp - j.thrust / (kJetIsp * planet::kG0) * kStep);
+            if (ship && asked) jetsUsed_ += j.thrust / (kJetIsp * planet::kG0) * kStep / 12;
             force += j.push * j.thrust;
             torque += cross(j.pos + Vec3{0, base, 0}, j.push * j.thrust);
         }

@@ -30,7 +30,7 @@ void main() {
 
     float grow = pow(b / max(a, 60.0), 1.0 / float(uSteps)) - 1.0;
     float jitter = dither(gl_FragCoord.xy);
-    vec3 sun = sunlightAt(2600.0, uCamUp), amb = skyAmbient(2600.0, uCamUp);
+    vec3 sun = sunlightAt(2600.0, uCamUp), amb = skyAmbient(2600.0, uCamUp) + moonlightAt(2600.0, uCamUp) * 0.8;
     float mu = dot(dir, uSun);
     float phase = 0.55 * (1.0 - 0.36) / pow(1.36 - 1.2 * mu, 1.5) + 0.45 * (1.0 - 0.04) / pow(1.04 + 0.4 * mu, 1.5);
     float T = 1.0, meanT = 0.0, w = 0.0;

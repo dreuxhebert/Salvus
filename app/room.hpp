@@ -34,12 +34,13 @@ constexpr double kDisplayW = 0.200, kDisplayH = 0.250;      // half sizes, m
 constexpr int kDisplayPxW = 1024, kDisplayPxH = 1280;
 extern const std::array<Mount, kDisplays> kDisplayAt;       // left to right
 
-// What a display can show: the pages of the flight deck, and three more
-enum class Sheet { Flight, Alarms, Engines, Tanks, Power, Cooling, Cabin, Thrusters, Shield, Chutes, Orbit, Checklist, Cameras, Count };
+// What a display can show: the pages of the flight deck, and five more
+enum class Sheet { Flight, Alarms, Engines, Tanks, Power, Cooling, Cabin, Thrusters, Shield, Chutes, Docking, Orbit, Checklist, Cameras, Burn, Radio, Count };
+static_assert(int(Sheet::Docking) == int(Page::Docking) && int(Sheet::Orbit) == int(Page::Count));
 constexpr int kSheets = int(Sheet::Count);
 extern const std::array<Sheet, kSheets> kPageKeyOrder;       // the keys on the frame below every display
 extern const std::array<const char*, kSheets> kPageKeyNames;
-constexpr double kKeyY = -(kDisplayH + 0.021), kKeyPitch = 0.0304, kKeyW = 0.0138, kKeyH = 0.0105;
+constexpr double kKeyY = -(kDisplayH + 0.021), kKeyPitch = 0.0249, kKeyW = 0.0114, kKeyH = 0.0105;
 
 // Everything to press, throw or pull that is not on a display
 struct KnobInfo {
@@ -54,7 +55,7 @@ struct KnobInfo {
 extern const std::vector<KnobInfo> kKnobs;
 
 // Little words along the top of the console that light up, one for every system
-enum class Lamp { Fire, Engines, Tanks, Stages, Spin, Thrusters, Power, Computer, Cooling, CabinAir, Shield, Chutes, Sensors, Count };
+enum class Lamp { Fire, Engines, Tanks, Stages, Spin, Thrusters, Power, Computer, Cooling, CabinAir, Shield, Chutes, Docking, Sensors, Count };
 constexpr int kLamps = int(Lamp::Count);
 Lamp lampOf(const Alert& a);
 
@@ -70,7 +71,12 @@ public:
     std::vector<KnobState> knobs = std::vector<KnobState>(kKnobs.size());
     struct LampState { float glow = 0; Level level = Level::Caution; };
     std::array<LampState, kLamps> lamps{};
+    // The commander's and the pilot's sticks: x pitch, y yaw, z roll, and x right, y up, z ahead, all -1..1
+    struct SticksState { Vec3 turn, push; };
+    std::array<SticksState, 2> sticks{};
     void build(Interior& in) const;
+    static Mount turnGrip(int who, const Vec3& turn);     // the right hand's stick, tilted. z is up along it
+    static Mount pushGrip(int who, const Vec3& push);     // the left hand's bar
 
     Mesh room{}, panes{}, words{}, toy{}, thread{};
 
@@ -84,7 +90,7 @@ private:
     void console(MeshBuilder& b, MeshBuilder& text);
 
     std::vector<std::string> words_;
-    Mesh lever_{}, cover_{}, button_{}, red_{}, handle_{}, lamp_[kLamps][3]{};     // lamps in red, yellow and white
+    Mesh turnGrip_{}, pushGrip_{}, lever_{}, cover_{}, button_{}, red_{}, handle_{}, lamp_[kLamps][3]{};     // lamps in red, yellow and white
 };
 
 }  // namespace salvus

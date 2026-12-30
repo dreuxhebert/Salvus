@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include "internal.hpp"
 
 namespace salvus {
 namespace {
@@ -15,12 +16,17 @@ constexpr double kMaxSteer = 24 * kDeg;
 // back gently. The middle value leaves room to stretch or shorten the glide.
 constexpr double kEntryDragArea = 205;     // flaps and all, square to very fast air
 constexpr double kEntryLift = 0.28, kLeastLift = 0.12, kMostLift = 0.42;
-constexpr double kDeorbitBurn = 68;         // m/s, brings the low point of the orbit down to about the ground
 
 double maxThrust(const Module& m, EngineGroup g, double pressure) {
     double t = 0;
     for (const Engine& e : m.engines) if (e.group == g) t += e.maxThrust(pressure);
     return t;
+}
+// Which way to push to end up in the station's plane: along it, and gently back towards it.
+Vec3 inPlane(const Station& s, const Body& b) {
+    const Vec3 right = s.rot.rotate({0, 0, 1}), up = normalize(b.pos);
+    const double off = dot(b.pos, right), drift = dot(b.vel, right);
+    return normalize(cross(up, right) - right * clamp((drift + off / 120) / 400, -0.12, 0.12));
 }
 // Velocity change left in a module's tanks for a vehicle of the given total mass.
 double deltaV(const Module& m, double totalMass, double isp) {
@@ -46,6 +52,12 @@ std::string seconds(double t) { return std::to_string(std::max(1, int(std::lroun
 
 }  // namespace
 
+// Speed to take off so that the low point of the orbit comes down to about the ground.
+double burnDown(const Body& b) {
+    const double r = length(b.pos), low = planet::kRadius - 6000;
+    return std::max(20.0, length(reject(b.vel, b.pos / r)) - std::sqrt(2 * planet::kMu * low / (r * (r + low))));
+}
+
 const char* name(Plan p) {
     switch (p) {
         case Plan::Judge: return "Deciding";
@@ -67,6 +79,14 @@ const char* name(Phase p) {
         case Phase::Countdown: return "Countdown";
         case Phase::Ascent: return "Ascent";
         case Phase::ShipBurn: return "Second stage";
+        case Phase::Phasing: return "Catching up";
+        case Phase::Rendezvous: return "Rendezvous";
+        case Phase::Approach: return "Approach";
+        case Phase::Hold: return "Holding";
+        case Phase::FinalApproach: return "Final approach";
+        case Phase::Docked: return "Docked";
+        case Phase::Undocking: return "Undocking";
+        case Phase::Departing: return "Leaving the station";
         case Phase::Orbit: return "In orbit";
         case Phase::Deorbit: return "Deorbit burn";
         case Phase::Return: return "Return burn";
@@ -76,6 +96,10 @@ const char* name(Phase p) {
         case Phase::Lost: return "Ship lost";
     }
     return "";
+}
+const char* name(Gate g) {
+    static const char* names[] = {"rendezvous", "approach", "the keep-out zone", "docking", "opening the hatch", "undocking", "the way home"};
+    return names[int(g)];
 }
 const char* name(CapsulePhase p) {
     switch (p) {
@@ -149,6 +173,12 @@ void Autopilot::catchUp(const Sim& sim) {
         endEmergency(sim);
         enter(sim, hurt ? Phase::Return : Phase::ShipBurn);
     }
+    if (travelling()) {
+        // Docked, or on the way down, whatever the plan was
+        if (s->status == BodyStatus::Docked || perigee > 100000) return;
+        trip_.leg = Leg::Free;
+        enter(sim, Phase::Orbit);
+    } else if (s->status == BodyStatus::Docked) { trip_.leg = Leg::Secure; trip_.since = sim.time(); enter(sim, Phase::Docked); return; }
     if (perigee > 120000 && phase_ != Phase::Orbit && phase_ != Phase::Deorbit && phase_ != Phase::ShipBurn) enter(sim, Phase::Orbit);
     if (phase_ == Phase::Deorbit && perigee > 150000 && sim.time() - phaseStart_ > 60) { lastMiss_ = 0; enter(sim, Phase::Orbit); }  // missed it: next time round
     if (phase_ == Phase::Orbit && perigee < 100000) { fromOrbit_ = true; enter(sim, Phase::Entry); }
@@ -160,7 +190,9 @@ void Autopilot::advise(Sim& sim) {
     const bool purges[2] = {sim.controls.boosterPurge, sim.controls.shipPurge};
     catchUp(sim);
     const Emergency before = emergency_;
-    const bool free = sim.capsule() != nullptr;
+    const Trip trip = trip_;
+    const Phase phase = phase_;
+    const bool burnt = burn_.over, free = sim.capsule() != nullptr;
     sim.command[kStack] = sim.command[kCapsule] = {};
     hands_ = shareWork;
     update(sim);
@@ -171,6 +203,8 @@ void Autopilot::advise(Sim& sim) {
     sim.command[kCapsule] = held[kCapsule];
     sim.controls.boosterPurge = purges[0];
     sim.controls.shipPurge = purges[1];
+
+    if (burn_.over && !burnt && length(trip_.left) > std::max(0.5, 0.15 * burn_.wanted)) burnMissed(sim, trip, phase);
 
     // It believes that its own orders were carried out. Take back what has not happened.
     const Body* s = sim.stack();
@@ -189,7 +223,7 @@ void Autopilot::advise(Sim& sim) {
 // ---- Judgement ---------------------------------------------------------------------
 
 void Autopilot::abandon(const Sim& sim, const Body& b, Command& c, const std::string& why) {
-    if (abandoned_ || !b.has(ModuleKind::Capsule)) return;
+    if (abandoned_ || !b.has(ModuleKind::Capsule) || b.status == BodyStatus::Docked) return;
     // Without its computer the capsule cannot turn its shield to the wind.
     const Panel& p = sim.panel();
     if (sim.scenario().strike && p.computer(2) != State::On && (p.computer(0) == State::On || p.computer(1) == State::On)) {
@@ -360,12 +394,14 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
 
     auto abandon = [&](const std::string& why) { this->abandon(sim, b, c, why); };
 
+    const double inTanks = strike ? std::min(sim.panel().reading(Read::ShipOxygen).value, sim.panel().reading(Read::ShipMethane).value) / 100
+                                  : std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level);
     if (crewAboard && !abandoned_) {
         const bool landing = phase_ == Phase::Landing;
         if (shipHot_ > 7) abandon("Fire is spreading: getting the crew off");
         else if (hull < 0.3) abandon("Hull is failing: getting the crew off");
         else if (spinning_ > 2.5) abandon("Tumbling out of control: getting the crew off");
-        else if (!boosting && orbit.perigee > 90000 && std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level) < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
+        else if (!boosting && orbit.perigee > 90000 && !(travelling() && trip_.leg >= Leg::Approach) && inTanks < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
         else if (phase_ == Phase::Ascent && alt < 50000 && dot(b.vel, normalize(b.pos)) < (alt < 3000 ? -4 : -25)) abandon("Falling back: getting the crew off");
         else if (!landing && !boosting && phase_ != Phase::ShipBurn && phase_ != Phase::Orbit && phase_ != Phase::Return && alt < 9000 && alt > 2500) {
             // Last calm moment: would the ship land safely?
@@ -433,6 +469,10 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
     c.useMain = true;
     c.useLanding = c.useAbort = false;
     c.maxRate = 0.12;
+    c.shove = {};
+    c.fine = false;
+    c.follow = {};
+    sticks_ = {};
     if (givenUp_ && b.has(ModuleKind::Booster)) {
         c.thrust = 0;
         c.nose = b.rot.rotate({0, 1, 0});
@@ -449,7 +489,8 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             break;
 
         case Phase::Ascent: {
-            const Vec3 east = normalize(cross(planet::spinVector(), b.pos));
+            // To the station: stay in the plane it goes round in. Else straight east.
+            const Vec3 east = sim.station() ? inPlane(*sim.station(), b) : normalize(cross(planet::spinVector(), b.pos));
             // Tip over as the air thins, but never point far from where we are going
             // while the air is thick: that is what tears rockets apart.
             const double f = clamp((alt - 400) / 34000, 0, 1);
@@ -507,7 +548,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
         }
 
         case Phase::ShipBurn: {
-            const Vec3 east = normalize(reject(horizontal, up));
+            const Vec3 east = sim.station() ? inPlane(*sim.station(), b) : normalize(reject(horizontal, up));
             const double full = maxThrust(first, EngineGroup::Main, 0);
             c.useLanding = full < 600000;
             double avail = full + (c.useLanding ? maxThrust(first, EngineGroup::Landing, 0) : 0);
@@ -532,36 +573,38 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             c.belly = -up;
             c.thrust = remaining < accel * 1.5 ? std::max(avail * 0.15, b.mass * remaining / 1.5) : avail;
             const Orbit o = orbitOf(b.pos, b.vel);
-            if (remaining <= 0.5 || (o.perigee > kTargetAltitude - 25000)) {
+            if (remaining <= 0.5 || (o.perigee > kTargetAltitude - (sim.station() ? 6000 : 25000))) {
                 c.thrust = 0;
                 decide(sim, "Orbit reached");
-                enter(sim, Phase::Orbit);
+                if (sim.station()) go(sim, Leg::WaitBoost, Phase::Phasing);
+                else enter(sim, Phase::Orbit);
             }
             break;
         }
+
+        case Phase::Phasing: case Phase::Rendezvous: case Phase::Approach: case Phase::Hold: case Phase::FinalApproach:
+        case Phase::Docked: case Phase::Undocking: case Phase::Departing:
+            flyStation(sim, b, c);
+            break;
 
         case Phase::Orbit: {
             c.thrust = 0;
             c.nose = -normalize(horizontal);
             c.belly = -up;
             c.maxRate = 0.06;
+            if (sim.station()) { c.maxRate = 0.03; c.fine = true; c.follow = cross(b.pos, b.vel) / dot(b.pos, b.pos); }
             if (t < nextPredict_) break;
             nextPredict_ = t + 1.0;
-            const Impact hitPoint = predictImpact(b.pos, b.vel - normalize(horizontal) * kDeorbitBurn, t, b.mass, kEntryDragArea, kEntryLift);
-            if (!hitPoint.valid) break;
-            impact_ = hitPoint;
-            // Along-track miss: positive while a burn now would fall short of the base.
-            const Vec3 centre{0, planet::kRadius, 0};
-            const Vec3 a = normalize(hitPoint.pos + centre), s = normalize(site_ + centre);
-            const Quat g = planet::groundRotation(t);
-            const Vec3 track = g.unrotate(normalize(cross(b.pos, b.vel)));
-            const double miss = std::atan2(dot(cross(a, s), track), dot(a, s)) * planet::kRadius;
+            const Pass pass = lookHome(b, t);
+            if (!pass.hit.valid) break;
+            impact_ = pass.hit;
             // Looking ahead is expensive, so only do it often when the moment is close.
-            const double ahead = miss > 0 ? miss : miss + 2 * kPi * planet::kRadius;
+            const double ahead = pass.miss > 0 ? pass.miss : pass.miss + 2 * kPi * planet::kRadius;
             nextPredict_ = t + clamp(ahead / 7300 * 0.4, 1.0, 60.0);
-            if (!divert_) homeAt_ = t + ahead / 7300;
-            const bool crossed = lastMiss_ > 0 && miss <= 0 && lastMiss_ - miss < 200000;
-            lastMiss_ = miss;
+            if (!divert_) homeAt_ = pass.start;
+            const bool close = divert_ || std::abs(asideAt(b, t + pass.hit.time)) < kMostAside;
+            const bool crossed = lastMiss_ > 0 && pass.miss <= 0 && lastMiss_ - pass.miss < 200000 && close;
+            lastMiss_ = pass.miss;
             const bool settled = dot(b.rot.rotate({0, 1, 0}), c.nose) > 0.98;
             if (urgent_ || crossed) {
                 if (!urgent_ || settled) {
@@ -661,6 +704,35 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
     }
 }
 
+// How far to the side of this orbit the base will be, in metres.
+double Autopilot::asideAt(const Body& b, double t) const {
+    const Vec3 base = normalize(planet::toInertial(site_, t));
+    return std::asin(dot(base, normalize(cross(b.pos, b.vel)))) * planet::kRadius;
+}
+
+// The base turns with the planet, the orbit does not. Only some passes come close enough to glide over.
+double Autopilot::passHome(const Body& b, double next, double descent) const {
+    const Orbit o = orbitOf(b.pos, b.vel);
+    const double a = planet::kRadius + 0.5 * (o.perigee + o.apogee), round = 2 * kPi / (std::sqrt(planet::kMu / (a * a * a)) - length(planet::spinVector()));
+    for (int i = 0; i < 20; ++i) if (std::abs(asideAt(b, next + i * round + descent)) < kMostAside) return next + i * round;
+    return next + 20 * round;
+}
+
+// Where would a burn right now end, and how long until one would end at the base?
+Autopilot::Pass Autopilot::lookHome(const Body& b, double t) const {
+    const Vec3 along = normalize(reject(b.vel, normalize(b.pos)));
+    Pass p;
+    p.hit = predictImpact(b.pos, b.vel - along * burnDown(b), t, b.mass, kEntryDragArea, kEntryLift);
+    if (!p.hit.valid) return p;
+    const Vec3 centre{0, planet::kRadius, 0};
+    const Vec3 a = normalize(p.hit.pos + centre), s = normalize(site_ + centre);
+    const Vec3 track = planet::groundRotation(t).unrotate(normalize(cross(b.pos, b.vel)));
+    // Positive while a burn now would fall short of the base
+    p.miss = std::atan2(dot(cross(a, s), track), dot(a, s)) * planet::kRadius;
+    p.start = passHome(b, t + (p.miss > 0 ? p.miss : p.miss + 2 * kPi * planet::kRadius) / 7300, p.hit.time);
+    return p;
+}
+
 // Belly to the wind. Tilting the nose into the airflow makes lift, which steers.
 void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     const double t = sim.time(), alt = planet::altitude(b.pos);
@@ -742,8 +814,8 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     const double thrust = std::max(main, backup) * 0.7;
     const double speed = -dot(wind, up);
     const double brake = std::max(1.0, thrust / b.mass - planet::kG0);
-    const double flipHeight = speed * 7.0 + speed * speed / (2 * brake) + 60;
-    if (alt < clamp(flipHeight, 250.0, 5000.0)) enter(sim, Phase::Landing);
+    flipHeight_ = clamp(speed * 7.0 + speed * speed / (2 * brake) + 60, 250.0, 5000.0);
+    if (alt < flipHeight_) enter(sim, Phase::Landing);
 }
 
 // From orbital speed: how much lift reaches the base? Fly the rest of the entry in the head

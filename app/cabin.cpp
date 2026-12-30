@@ -11,7 +11,6 @@ const Color kInk{238, 241, 245, 255}, kDim{150, 164, 178, 255}, kAi{84, 190, 255
 const Vec3 kCentre = kDisplayAt[2].at;                // middle of the centre display
 constexpr Vec3 kHook{0.66, 1.16, -0.98};              // where the toy hangs
 
-std::string print(const char* f, double a) { char b[96]; std::snprintf(b, sizeof b, f, a); return b; }
 Vec3 faceOf(int who) { return kSeats[size_t(who)] + Vec3{0, 0.60, -0.10}; }
 
 }  // namespace
@@ -29,17 +28,18 @@ void Cabin::load(Texture2D logo) {
     reset();
 }
 
-// ---- What the crew says ------------------------------------------------------------------------
+// ---- A new flight ---------------------------------------------------------------------------------
 
 void Cabin::reset() {
-    lines_.clear();
-    known_ = {};
+    talk.reset();
+    cockpit.talk = &talk;
     cockpit.reset();
-    clock_ = 0; lastTime_ = -1;
+    clock_ = 0; lastTime_ = jolt_ = -1; log_ = 0; phase_ = Phase::Countdown;
+    room_.sticks = {};
     alarm_ = plasma_ = rattle_ = thump_ = 0; lamps_ = 1;
     weight_ = {0, 0, 1};
     toyAt_ = {0.66, 0.86, -1.0}; toySpeed_ = {}; toyTurn_ = {}; toySpin_ = 0;
-    jobs_.fill({});
+    for (auto& j : jobs_) j.clear();
     satDown_ = -100;
     closer_ = -1; leaned_ = 0;
     for (int i = 0; i < CrewModels::kPeople; ++i) {
@@ -52,142 +52,6 @@ void Cabin::reset() {
     }
 }
 
-// Lines wait their turn. A heavy one pushes aside everything that is not as important.
-void Cabin::say(Speaker who, const std::string& text, int weight) {
-    if (weight > 1) while (lines_.size() > 1 || (!lines_.empty() && lines_.front().start < 0)) lines_.pop_back();
-    if (weight > 1 && !lines_.empty() && lines_.front().start >= 0) lines_.front().end = std::min(lines_.front().end, clock_ + 0.1);
-    if (weight < 1 && !lines_.empty()) return;             // small talk only when it is quiet
-    if (lines_.size() > 4) return;
-    lines_.push_back({who, text, -1, 1.1 + 0.046 * double(text.size())});     // `end` is a length until it starts
-}
-
-const Cabin::Line* Cabin::speaking() const {
-    return !lines_.empty() && lines_.front().start >= 0 && clock_ >= lines_.front().start ? &lines_.front() : nullptr;
-}
-
-namespace {
-// Reading an alarm out loud: who does it, and in which words. Only what the display says.
-struct Spoken { Cabin::Speaker who; const char* text; int read; };
-Spoken spoken(AlarmId id) {
-    using C = Cabin;
-    const auto r = [](Read x) { return int(x); };
-    switch (id) {
-        case AlarmId::Fire: return {C::Engineer, "Engine bay is hot. %.0f degrees.", r(Read::ShipBayTemp)};
-        case AlarmId::CabinFalling: return {C::Specialist, "Cabin pressure is falling. %.1f.", r(Read::CabinPressure)};
-        case AlarmId::CabinLow: return {C::Specialist, "Cabin pressure is low! %.0f.", r(Read::CabinPressure)};
-        case AlarmId::AirSupplyFalling: return {C::Specialist, "Air supply is down to %.0f kilos.", r(Read::AirSupply)};
-        case AlarmId::AirFlowHigh: return {C::Specialist, "We're using too much air. Why?", -1};
-        case AlarmId::SuitLow: return {C::Specialist, "Suit oxygen, %.0f minutes left.", r(Read::SuitOxygen)};
-        case AlarmId::CabinHot: return {C::Specialist, "It's getting hot in here. %.0f degrees.", r(Read::CabinTemp)};
-        case AlarmId::ShipOxygenFalling: return {C::Pilot, "Oxygen is going down. %.1f percent.", r(Read::ShipOxygen)};
-        case AlarmId::ShipMethaneFalling: return {C::Pilot, "Methane is going down. %.1f percent.", r(Read::ShipMethane)};
-        case AlarmId::ShipOxygenPressure: return {C::Pilot, "Oxygen tank pressure is low. %.0f.", r(Read::ShipOxygenPressure)};
-        case AlarmId::ShipMethanePressure: return {C::Pilot, "Methane tank pressure is low. %.0f.", r(Read::ShipMethanePressure)};
-        case AlarmId::BoosterOxygen: return {C::Pilot, "Booster oxygen, %.0f percent.", r(Read::BoosterOxygen)};
-        case AlarmId::BoosterEngine: return {C::Pilot, "We lost a booster engine.", -1};
-        case AlarmId::EngineFailed: return {C::Pilot, "Engine failure light.", -1};
-        case AlarmId::BusA: return {C::Engineer, "Bus A is dropping. %.1f volts.", r(Read::VoltsA)};
-        case AlarmId::BusB: return {C::Engineer, "Bus B is dropping. %.1f volts.", r(Read::VoltsB)};
-        case AlarmId::BatteryLow: return {C::Engineer, "Capsule battery, %.0f percent.", r(Read::Battery)};
-        case AlarmId::Computer1: return {C::Engineer, "Computer one just dropped out.", -1};
-        case AlarmId::Computer2: return {C::Engineer, "Computer two just dropped out.", -1};
-        case AlarmId::Computer3: return {C::Engineer, "The backup computer is out.", -1};
-        case AlarmId::NoComputer: return {C::Commander, "No computers. Nobody is flying this thing.", -1};
-        case AlarmId::CoolantAFalling: return {C::Engineer, "Loop A coolant is falling. %.0f percent.", r(Read::CoolantA)};
-        case AlarmId::CoolantBFalling: return {C::Engineer, "Loop B coolant is falling. %.0f percent.", r(Read::CoolantB)};
-        case AlarmId::ElectronicsHot: return {C::Engineer, "Electronics are heating up. %.0f degrees.", r(Read::BayElectronics)};
-        case AlarmId::SpinHigh: return {C::Pilot, "We're spinning.", -1};
-        case AlarmId::SpinCreeping: return {C::Pilot, "Something keeps turning us.", -1};
-        case AlarmId::ThrusterFuelFalling: return {C::Pilot, "Thruster fuel is going down. %.0f percent.", r(Read::ThrusterFuel)};
-        case AlarmId::SensorsDisagree: return {C::Engineer, "Two sensors don't agree. Which one is right?", -1};
-        case AlarmId::SignalLost: return {C::Engineer, "I just lost some readings.", -1};
-        case AlarmId::ShieldHot: return {C::Specialist, "It's hot behind the heat shield. %.0f degrees.", r(Read::ShieldTemp)};
-        case AlarmId::ChuteCircuit: return {C::Specialist, "I have a parachute circuit light.", -1};
-        case AlarmId::StageStuck: return {C::Pilot, "The stages didn't split!", -1};
-        case AlarmId::Count: break;
-    }
-    return {C::Commander, "New alarm.", -1};
-}
-}  // namespace
-
-void Cabin::listen(const Sim& sim, const Autopilot& pilot) {
-    const double t = sim.time();
-    const Panel& panel = sim.panel();
-    const Emergency& e = pilot.emergency();
-    const Body* home = sim.crewBody();
-    const Body* stack = sim.stack();
-    const bool aboard = home && home == stack;             // the capsule still sits on the ship
-    const bool ai = inCharge == Flier::Salvus;
-    const bool well = sim.outcome().crewHealth > 0.05 && sim.outcome().crew != CrewFate::Lost;
-    auto count = [](int n) { static const char* const w[] = {"No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"}; return std::string(w[std::clamp(n, 0, 9)]); };
-    for (; known_.log < panel.log().size(); ++known_.log) if (panel.log()[known_.log].time > t - 1) follow(panel.log()[known_.log]);
-    if (!well) { lines_.clear(); return; }
-
-    for (; known_.events < sim.events().size(); ++known_.events) {
-        const Event& v = sim.events()[known_.events];
-        if (v.secret || v.time < t - 3) continue;          // nobody on board knows about those
-        if (v.type == EventType::Liftoff) say(Commander, "Liftoff.");
-        if (v.type == EventType::ChuteTorn && !aboard) say(Engineer, "A parachute just tore!");
-        if (v.type == EventType::StagingFailed) say(Pilot, "The booster is still attached!", 2);
-    }
-    if (panel.jolt() >= 0 && panel.jolt() != known_.jolt) {
-        known_.jolt = panel.jolt();
-        if (t - known_.jolt < 3) {
-            thump_ = std::max(thump_, 0.25 + 0.75 * panel.joltSize());
-            if (panel.joltSize() > 0.5) say(Pilot, "What was that?!", 2); else say(Specialist, "Did you hear that?", 2);
-            say(Commander, panel.joltSize() > 0.5 ? "I felt it. Check your screens." : "Something knocked. Check your screens.");
-        }
-    }
-    if (aboard && stack->has(ModuleKind::Booster)) {
-        // Reading the gauges out loud while the decision is being made
-        if (e.active && !known_.emergency) { known_.emergency = true; known_.lost = 0; }
-        if (e.active && e.lost > known_.lost) {
-            say(Pilot, count(e.lost) + (e.lost == 1 ? " engine" : " engines") + " out, " + std::to_string(e.engines) + " still running.");
-            known_.lost = e.lost;
-        }
-        if (e.active && e.fire && !known_.fire) say(Engineer, "Engine bay is hot, " + print("%.0f degrees.", e.bayTemp - 273));
-        if (e.active && e.leak && !known_.leak) say(Specialist, e.emptyIn < 600 ? "Oxygen is dropping fast. " + print("Empty in %.0f seconds.", e.emptyIn) : "Oxygen is dropping faster than it should.");
-        if (e.active && e.lift < 1 && !known_.weak) { known_.weak = true; say(Pilot, "We can't hold our own weight."); }
-        if (e.active && e.choice == Plan::Judge && !known_.thinking && t - e.start > 1.2) {
-            known_.thinking = true;
-            if (ai) say(Specialist, "What do we do, Salvus?"); else say(Commander, "Everyone keep reading. I need the numbers.");
-        }
-        if (known_.fire && !e.fire && e.active) say(Engineer, "The bay is cooling down.");
-        if (e.active && e.thinAir && !known_.thin && e.choice == Plan::HoldThenSplit) { known_.thin = true; say(Pilot, "The air is thin enough now."); }
-        known_.fire = e.fire; known_.leak = known_.leak || e.leak;
-    } else if (aboard) {
-        if (known_.booster && sim.scenario().start == StartPoint::Pad) say(Engineer, "We're clear of the booster.");
-        known_.booster = false;
-        if (pilot.phase() == Phase::Orbit && !known_.orbit) { known_.orbit = true; say(Specialist, "Would you look at that.", 0); }
-    }
-    // New alarms, the worst first. The crew only gets to a few of them; the display has them all.
-    for (Level level : {Level::Emergency, Level::Warning, Level::Caution}) for (const Alert& a : panel.alarms()) {
-        if (a.level != level || !a.active || known_.alerts[size_t(a.id)] || t - a.since < 0.5) continue;
-        known_.alerts[size_t(a.id)] = true;
-        if (known_.emergency && e.active && (a.id == AlarmId::Fire || a.id == AlarmId::BoosterEngine || a.id == AlarmId::BoosterOxygen)) continue;   // said above
-        const Spoken s = spoken(a.id);
-        say(s.who, s.read < 0 ? s.text : print(s.text, sim.panel().reading(a.id == AlarmId::Fire && stack && stack->has(ModuleKind::Booster) ? Read::BoosterBayTemp : Read(s.read)).value), level == Level::Emergency ? 2 : 1);
-    }
-    if (home->heatFlux > 120000 && !known_.plasma) { known_.plasma = true; say(Specialist, "Fire outside the windows. That's just the air.", 0); }
-
-    if (pilot.decisionTime() > 0 && pilot.decisionTime() != known_.decision) {
-        known_.decision = pilot.decisionTime();
-        const bool fresh = t - known_.decision < 5;
-        if (fresh && inCharge != Flier::You) say(ai ? Salvus : Commander, pilot.decision(), 2);   // whoever flies decides for themselves
-        if (fresh && ai && (e.active || pilot.capsulePhase() == CapsulePhase::Escape)) say(Commander, "Copy, Salvus.");
-    }
-    if (const CapsulePhase c = pilot.capsulePhase(); c != known_.capsule) {
-        known_.capsule = c;
-        if (c == CapsulePhase::Drogues) say(Pilot, "Small parachutes are out.");
-        if (c == CapsulePhase::Mains) say(Pilot, "Main parachutes open. Hang on.");
-    }
-    if (home->atRest() && !known_.landed && sim.outcome().crew != CrewFate::Lost) {
-        known_.landed = true;
-        say(Commander, "We're down. Is everyone okay?", 2);
-        say(Pilot, sim.outcome().crewHealth > 0.9 ? "All good here." : "Bruised, but still here.");
-    }
-}
-
 // ---- What the crew does --------------------------------------------------------------------------
 
 int Cabin::nearest(Vec3 at) const {
@@ -196,23 +60,56 @@ int Cabin::nearest(Vec3 at) const {
     return best;
 }
 
-void Cabin::reach(int who, Vec3 at, Vec3 out, bool grip, double length) {
-    const double off = at.x - kSeats[size_t(who)].x;
-    jobs_[size_t(who)] = {at, out, clock_, length, grip, off > 0.02 || (who == Commander && off > -0.02) ? 1 : 0};
+constexpr double kTravel = 0.55;                       // s for a hand from the lap to a switch
+
+double Cabin::reach(int who, Vec3 at, Vec3 out, bool grip, double length) {
+    std::deque<Job>& todo = jobs_[size_t(who)];
+    if (todo.size() > 3) return 0;                     // in fast forward nobody can keep up
+    const double off = at.x - kSeats[size_t(who)].x, start = todo.empty() ? clock_ : std::max(clock_, todo.back().start + todo.back().length);
+    todo.push_back({at, out, start, length, grip, off > 0.02 || (who == Commander && off > -0.02) ? 1 : 0});
+    return start - clock_ + kTravel;
 }
 
+// Something was switched, tested or opened: somebody's hand goes there, and the switch moves when the finger arrives
 void Cabin::follow(const Action& a) {
     if (a.who == Who::Computer || a.who == Who::Salvus) return;           // nobody's hand
     if (a.who == Who::You && sitting_) return;                            // click() has sent it already
-    const auto knob = [&](auto is) { for (const KnobInfo& k : kKnobs) if (is(k)) return &k; return (const KnobInfo*)nullptr; };
-    const KnobInfo* k = nullptr;
-    if (a.what == Action::Flipped) k = knob([&](const KnobInfo& i) { return i.does == KnobInfo::Flips && i.flips == a.flip; });
-    if (a.what == Action::Acknowledged) k = knob([](const KnobInfo& i) { return i.does == KnobInfo::Acknowledges; });
-    if (a.what == Action::Silenced) k = knob([](const KnobInfo& i) { return i.does == KnobInfo::Silences; });
-    if (k) { reach(a.who == Who::You ? seat_ : nearest(k->mount.at), k->mount.out(0, 0, 0.02), k->mount.rot.rotate({0, 0, 1}), k->kind == KnobInfo::Handle, k->kind == KnobInfo::Handle ? 1.6 : 0.9); return; }
-    const Mount& m = kDisplayAt[2];                                        // touched on the centre display
-    if (std::min(clock_ - jobs_[Commander].start, clock_ - jobs_[Pilot].start) < 0.6) return;      // one hand is enough
-    reach(clock_ > jobs_[Commander].start + 4 ? Commander : Pilot, m.out(0.05, 0.12, 0.004), m.rot.rotate({0, 0, 1}));
+    const Cockpit::Place p = cockpit.placeOf(a);
+    if (!p.known) return;
+    const double wait = reach(a.who == Who::You ? seat_ : nearest(p.at), p.at, p.out, p.handle, p.handle ? 1.6 : 0.95);
+    if (a.what == Action::Flipped) cockpit.hold(a.flip, wait);
+}
+
+// Before each part of the flight the crew puts the pages up that it is flown by
+void Cabin::setPages(const Sim& sim, const Autopilot& pilot) {
+    const Phase f = pilot.phase();
+    if (f == phase_) return;
+    phase_ = f;
+    if (!sim.station() || inCharge == Flier::You) return;                 // whoever flies picks their own
+    auto put = [&](int display, int half, Sheet s) {
+        const Cockpit::Place p = cockpit.show(display, half, s);
+        if (p.known && inCharge != Flier::Salvus) reach(nearest(p.at), p.at, p.out);
+    };
+    switch (f) {
+        case Phase::Phasing: put(1, 1, Sheet::Burn); break;
+        case Phase::Rendezvous: put(1, 1, Sheet::Burn); put(3, 1, Sheet::Thrusters); break;
+        case Phase::Approach: put(2, 0, Sheet::Docking); put(3, 1, Sheet::Thrusters); break;
+        case Phase::Hold: case Phase::FinalApproach: put(2, 0, Sheet::Docking); break;
+        case Phase::Docked: put(1, 1, Sheet::Alarms); put(3, 1, Sheet::Tanks); break;
+        case Phase::Undocking: put(2, 0, Sheet::Docking); put(3, 1, Sheet::Thrusters); break;
+        case Phase::Orbit: put(1, 1, Sheet::Burn); put(3, 1, Sheet::Tanks); break;
+        case Phase::Deorbit: put(2, 0, Sheet::Engines); break;
+        case Phase::Entry: put(1, 1, Sheet::Alarms); put(2, 0, Sheet::Shield); break;
+        case Phase::Landing: put(2, 0, Sheet::Engines); break;
+        default: break;
+    }
+}
+
+bool Cabin::present(const Sim& sim, int who) const {
+    const Station* s = sim.station();
+    if (!s || s->link == Link::Free) return true;
+    if (s->crewInside) return false;
+    return !(s->hatchOpen && s->unloaded < 0.999 && who > Pilot);          // these two carry the boxes
 }
 
 void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
@@ -226,7 +123,7 @@ void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
     bool alarmed = false;
     for (const Alert& a : panel.alarms()) alarmed |= a.active && a.level <= Level::Warning;
     const bool fighting = e.active || escaping || alarmed, bracing = (e.active && boosting) || escaping || panel.ringing();
-    const Line* line = speaking();
+    const Talk::Line* line = talk.speaking();
 
     for (int i = 0; i < CrewModels::kPeople; ++i) {
         Person& p = crew_[size_t(i)];
@@ -243,7 +140,16 @@ void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
             p.hand[k] = grip ? Reach{at + Vec3{s * 0.292, 0.090, -0.23}, {0, -0.12, -1}, {0, -1, 0}, false}
                              : Reach{at + Vec3{s * 0.125, 0.155, -0.26}, {-s * 0.25, -0.05, -1}, {0, -1, 0}, false};
         }
-        if (i <= Pilot && !ai && flying) p.hand[1] = {at + Vec3{0.292, 0.128, -0.292}, {-0.55, -0.15, -0.8}, {-0.8, 0.1, 0.5}, false};      // on the stick
+        if (i == Pilot && !ai && flying && pilot.sticks().byHand) {
+            // Both hands on the sticks, and they go where the sticks go
+            Room::SticksState& s = room_.sticks[Pilot];
+            const double k = 1 - std::exp(-dt * 14);
+            s.turn = lerp(s.turn, pilot.sticks().turn, k);
+            s.push = lerp(s.push, pilot.sticks().push, k);
+            const Mount r = Room::turnGrip(i, s.turn), l = Room::pushGrip(i, s.push);
+            p.hand[1] = {r.out(0, 0.046, 0.010), r.rot.rotate(normalize(Vec3{-0.55, -0.15, -0.8})), r.rot.rotate(normalize(Vec3{-0.8, 0.1, 0.5})), false};
+            p.hand[0] = {l.out(0, 0.060, 0.012), {0.1, -0.25, -1}, {0.1, -1, 0}, false};
+        } else if (i <= Pilot && !ai && flying) p.hand[1] = {at + Vec3{0.292, 0.128, -0.292}, {-0.55, -0.15, -0.8}, {-0.8, 0.1, 0.5}, false};      // on the stick
 
         // Eyes: mostly the displays, sometimes a window or each other
         const double beat = std::fmod(p.clock * 0.29 + i * 0.37, 1.0);
@@ -255,11 +161,13 @@ void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
             look = i > Pilot || (int(p.clock * 0.29 + i * 0.37) & 1) ? wallAt(a, kWindowZ) : faceOf(i ^ 1);
         }
         if (plasma_ > 0.3 && beat > 0.4 && i >= Pilot) look = wallAt(kWindows[i == Engineer ? 0 : i == Specialist ? 3 : 1], kWindowZ);
-        if (line && line->who != i) {      // look at whoever speaks, Salvus being the centre display
-            if (line->who == Salvus) look = kCentre;
-            else if (clock_ - line->start < 1.3 + 0.2 * i || beat < 0.35) look = faceOf(line->who);
+        const double spoken = line ? talk.clock() - line->start : 0;
+        if (line && int(line->who) != i) {      // look at whoever speaks. Voices from outside come out of the helmet: eyes on the numbers they are about
+            if (line->who >= Voice::Salvus) { if (spoken < 1.2 || beat < 0.5) look = kCentre; }
+            else if (!line->radio && (spoken < 1.3 + 0.2 * i || beat < 0.35)) look = faceOf(int(line->who));
         }
-        if (line && line->who == i && fighting) look = beat > 0.5 ? kCentre : faceOf(i ^ 1);
+        if (line && int(line->who) == i && fighting && !line->radio) look = beat > 0.5 ? kCentre : faceOf(i ^ 1);
+        if (!jobs_[size_t(i)].empty() && clock_ >= jobs_[size_t(i)].front().start) look = jobs_[size_t(i)].front().at;      // nobody presses anything without looking
         p.lookAt = look;
     }
 
@@ -286,12 +194,15 @@ void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
         if (!aboard && flying && pilot.capsulePhase() == CapsulePhase::Coast && alt < 12000) hover(Pilot, 0, Switch::Drogues);
         if (pilot.capsulePhase() == CapsulePhase::Drogues && alt < 3500) hover(Pilot, 0, Switch::Mains);
         for (int i = 0; i < CrewModels::kPeople; ++i) {
-            const Job& j = jobs_[size_t(i)];
-            const double since = clock_ - j.start;
-            if (since < j.length) touch(i, j.side, j.at, j.out, j.grip, j.grip ? 0.055 * smoothstep(0, 0.2, since) : since < 0.55 * j.length ? 0.0 : 0.03);
+            std::deque<Job>& todo = jobs_[size_t(i)];
+            while (!todo.empty() && clock_ > todo.front().start + todo.front().length) todo.pop_front();
+            if (todo.empty() || clock_ < todo.front().start) continue;
+            const Job& j = todo.front();
+            const double since = clock_ - j.start;     // comes up to it, presses, lets go
+            touch(i, j.side, j.at, j.out, j.grip, j.grip ? 0.055 * smoothstep(0, 0.2, since) : since < kTravel - 0.18 ? 0.035 : since < kTravel + 0.15 ? 0.0 : 0.03);
         }
         // Pointing at the reading they are talking about
-        if (line && fighting && line->who == Engineer && clock_ - line->start < 1.8 && load < 3.5 && !(sitting_ && seat_ == Engineer) && clock_ - jobs_[Engineer].start > 1)
+        if (line && fighting && line->who == Voice::Engineer && talk.clock() - line->start < 1.8 && load < 3.5 && !(sitting_ && seat_ == Engineer) && jobs_[Engineer].empty())
             touch(Engineer, 0, kDisplayAt[3].out(0.12, 0.05), kDisplayAt[3].rot.rotate({0, 0, 1}), false, 0.03);
     }
     if (sitting_) crew_[size_t(seat_)].lean = 0;
@@ -304,7 +215,8 @@ bool Cabin::available(const Sim& sim) const {
 }
 
 void Cabin::update(const Sim& sim, const Autopilot& pilot, double dt) {
-    if (!available(sim)) { lines_.clear(); return; }
+    talk.update(sim, pilot, inCharge, dt);
+    if (!available(sim)) return;
     clock_ += dt;
     cockpit.update(sim, dt, inCharge != Flier::You);
     const Body& home = *sim.crewBody();
@@ -319,12 +231,15 @@ void Cabin::update(const Sim& sim, const Autopilot& pilot, double dt) {
     rattle_ += (to - rattle_) * (1 - std::exp(-dt * 5));
     thump_ *= std::exp(-dt * 3.2);
 
-    const bool late = lastTime_ < 0 && sim.time() > 3;      // looking in for the first time in the middle of a flight
-    listen(sim, pilot);
-    if (late) { lines_.clear(); jobs_.fill({}); }
+    const Panel& panel = sim.panel();
+    for (; log_ < panel.log().size(); ++log_) if (panel.log()[log_].time > sim.time() - 1 && lastTime_ >= 0) follow(panel.log()[log_]);
+    if (panel.jolt() >= 0 && panel.jolt() != jolt_) {
+        jolt_ = panel.jolt();
+        if (sim.time() - jolt_ < 3) thump_ = std::max(thump_, 0.25 + 0.75 * panel.joltSize());
+    }
     lastTime_ = sim.time();
-    if (!lines_.empty() && lines_.front().start >= 0 && clock_ > lines_.front().end) lines_.pop_front();
-    if (!lines_.empty() && lines_.front().start < 0) { Line& l = lines_.front(); l.start = clock_ + 0.15; l.end += l.start; }
+    if (!pilot.sticks().byHand) for (Room::SticksState& s : room_.sticks) { s.turn = s.turn * std::exp(-dt * 10); s.push = s.push * std::exp(-dt * 10); }
+    setPages(sim, pilot);
     act(sim, pilot, dt);
     leaned_ += ((closer_ >= 0 ? 1.0 : 0.0) - leaned_) * (1 - std::exp(-dt * 7));
 
@@ -494,7 +409,7 @@ void Cabin::build(const Sim& sim, double blend, Frame& f) {
     in.items.push_back({&room_.toy, toyAt_, toyTurn_, 0, true});
     in.items.push_back({&room_.thread, top, lookAlong(normalize(up), anyPerpendicular(normalize(up))), 0, false});
     in.items.back().stretch = float(length(up));
-    for (int i = 0; i < CrewModels::kPeople; ++i) people_.add(crew_[size_t(i)], i, rattle_, sitting_ && i == seat_, in);
+    for (int i = 0; i < CrewModels::kPeople; ++i) if (present(sim, i)) people_.add(crew_[size_t(i)], i, rattle_, sitting_ && i == seat_, in);
 
     // Smoke and spray stay outside
     std::erase_if(f.puffs, [&](const Puff& p) { return length(p.pos - f.view.pos) < 3.5 + p.size + length(p.streak); });
@@ -522,10 +437,10 @@ void Cabin::drawSeat(Hud& hud, const Sim& sim, Vector2 mouse, bool pointer) cons
     const float u = float(hud.height) / 1080.0f, w = float(hud.width), h = float(hud.height);
     // Whose seat this is, for a moment
     const float a = float(1 - smoothstep(5, 7, clock_ - satDown_));
-    if (a > 0 && !speaking()) {
+    if (a > 0 && !talk.speaking()) {
         const std::string who = std::string(kRoles[seat_]) + "'S SEAT";
         hud.text(who, w / 2, h - 118 * u, 40, Fade(kInk, a), true, 0.5f);
-        hud.text("Click screens and switches.  Drag to look.  Right-click to lean in.  Wheel zooms.  K for the next seat", w / 2, h - 68 * u, 26, Fade(kDim, a), false, 0.5f);
+        hud.text("Click screens and switches.  Drag to look.  Right-click to lean in.  Wheel zooms.  K for the next seat. V to go outside", w / 2, h - 68 * u, 26, Fade(kDim, a), false, 0.5f);
     }
     const std::string s = pointer ? cockpit.hint(sim, cockpit.hovered()) : "";
     if (s.empty()) return;
@@ -534,15 +449,23 @@ void Cabin::drawSeat(Hud& hud, const Sim& sim, Vector2 mouse, bool pointer) cons
     hud.text(s, x + 14 * u, y + 6 * u, 26, kInk, true);
 }
 
-void Cabin::drawTalk(Hud& hud) const {
+void Cabin::drawTalk(Hud& hud, bool inside) const {
+    const Talk::Line* l = talk.speaking();
+    if (!l || (!inside && !l->radio)) return;
     const float u = float(hud.height) / 1080.0f, w = float(hud.width);
-    const Line* l = speaking();
-    if (!l) return;
-    const float a = float(clamp(std::min((clock_ - l->start) / 0.12, (l->end - clock_) / 0.25), 0, 1));
-    const Color who = l->who == Salvus ? kAi : l->who == Commander ? Color{255, 206, 96, 255} : Color{150, 226, 184, 255};
-    const float wide = 1120 * u, tall = hud.paragraph(l->text, 0, 0, 36, wide, BLANK, true), y = float(hud.height) - (sitting_ ? 34 : inCharge == Flier::You ? 400 : 236) * u - tall;
+    const double t = talk.clock();
+    const float a = float(clamp(std::min((t - l->start) / 0.12, (l->end - t) / 0.25), 0, 1));
+    const Color who = l->who == Voice::Salvus ? kAi : l->who == Voice::Control ? Color{122, 196, 255, 255} : l->who == Voice::Station ? Color{214, 170, 255, 255}
+                    : l->who == Voice::Commander ? Color{255, 206, 96, 255} : Color{150, 226, 184, 255};
+    const bool seated = inside && sitting_;
+    const float wide = 1120 * u, tall = hud.paragraph(l->text, 0, 0, 36, wide, BLANK, true), y = float(hud.height) - (seated ? 34 : inCharge == Flier::You ? 400 : 236) * u - tall;
     DrawRectangleRounded({w / 2 - wide / 2 - 28 * u, y - 44 * u, wide + 56 * u, tall + 60 * u}, 0.10f, 8, Fade(Color{8, 12, 18, 255}, 0.70f * a));
-    hud.text(kRoles[l->who], w / 2, y - 36 * u, 24, Fade(who, a), true, 0.5f);
+    const std::string label = std::string(name(l->who)) + (l->radio && aboard(l->who) ? ", ON THE RADIO" : "");
+    hud.text(label, w / 2, y - 36 * u, 24, Fade(who, a), true, 0.5f);
+    if (l->radio) for (int i = 0; i < 4; ++i) {            // the loudness of the voice, so that a radio call looks like one
+        const float half = MeasureTextEx(hud.font(true), label.c_str(), 24 * u, 0.72f * u).x / 2 + 18 * u, high = float(4 + 7 * std::abs(std::sin(t * (9 + 2.3 * i) + i * 1.9))) * u;
+        for (float s : {-1.0f, 1.0f}) DrawRectangleRec({w / 2 + s * (half + float(i) * 7 * u) - 1.5f * u, y - 24 * u - high, 3 * u, 2 * high}, Fade(who, a * 0.8f));
+    }
     hud.paragraph(l->text, w / 2, y - 4 * u, 36, wide, Fade(kInk, a), true, 0.5f);
 }
 

@@ -15,7 +15,7 @@
 
 namespace salvus {
 
-enum class Page { Flight, Alarms, Engines, Tanks, Power, Cooling, Cabin, Thrusters, Shield, Chutes, Count };
+enum class Page { Flight, Alarms, Engines, Tanks, Power, Cooling, Cabin, Thrusters, Shield, Chutes, Docking, Count };
 const char* name(Page p);
 
 // ---- Readings ---------------------------------------------------------------------------
@@ -35,6 +35,8 @@ enum class Read {
     CabinPressure, CabinTemp, CabinAirFlow, AirSupply, SuitPressure, SuitOxygen,
     // Skin
     ShieldTemp, HullTemp,
+    // Docking: the nose against the station's port. Two sensors, a radar and a laser
+    Range, RangeRate, OffsetRight, OffsetUp, AnglePitch, AngleYaw, AngleRoll,
     Count
 };
 enum class Health { Good, OffScale, Dead };       // Dead: no signal, the value is the last one seen
@@ -64,6 +66,7 @@ enum class AlarmId {
     CoolantAFalling, CoolantBFalling, ElectronicsHot,
     SpinHigh, SpinCreeping, ThrusterFuelFalling,
     SensorsDisagree, SignalLost, ShieldHot, ChuteCircuit, StageStuck,
+    ClosingFast, OffCorridor, NotCaught,                                     // docking
     Count
 };
 struct Alert {
@@ -88,7 +91,8 @@ enum class Ask {
     TwoMainsWork, Engine1Failed, Engine2Failed, Engine3Failed, Engine4Failed, Engine5Failed, Engine6Failed, Engine7Failed,   // three mains, four backups
     BusAShort, BusBShort, CellAIdle, CellBIdle, AnyBusAlive, BusALow, BusBLow, Above60, PumpsFine, StillHeating,
     BothGyrosTurn, ThrusterFuelFalling, ThrustersBusy, PushStopped, FuelStopped,
-    SeveralLost, InTheAir, TwoMainChutes, FreeOfBooster
+    SeveralLost, InTheAir, TwoMainChutes, FreeOfBooster,
+    PortSensorsAgree, NoseCoverOpen, RingOut
 };
 struct Step {
     enum Kind { Question, Flip, Test, Wait, End } kind = End;
@@ -119,6 +123,7 @@ enum class Switch {
     Computer1, Computer2, Computer3, PowerSaver,   // 3 is the backup, in the capsule
     PumpA, PumpB, CoolantValveA, CoolantValveB,
     CabinAir, SuitsSealed,
+    NoseCover, DockingRing, DockingHooks, Hatch, DockingLights,                 // On: cover open, ring out, hooks closed, hatch open
     // One-shot. They cannot be taken back.
     SplitStage, BackupSplit, Escape, Drogues, Mains, Legs,
     ComeHomeNow,                                   // the flight program for home: at once, wherever that ends. Off: at the next pass over the base
@@ -135,7 +140,7 @@ const SwitchInfo& info(Switch s);
 
 // ---- Tests: finding out costs time -----------------------------------------------------------
 
-enum class Check { Engines, Thrusters, Shield, FindHole, PatchHole, Chutes, Sensors, Count };
+enum class Check { Engines, Thrusters, Shield, FindHole, PatchHole, Chutes, Sensors, Seal, Count };
 struct CheckInfo { const char* id; const char* label; const char* about; Page page; double seconds; };
 const CheckInfo& info(Check c);
 struct CheckState {
@@ -168,7 +173,8 @@ public:
     State engine(int i) const { return engines_[size_t(i)]; }             // booster 0-8, mains 9-11, backups 12-15
     State computer(int i) const { return computers_[size_t(i)]; }
     State chute(int i) const { return chutes_[size_t(i)]; }               // 0-1 small, 2-4 large
-    bool jet(int i) const { return jets_[size_t(i)]; }                    // the ship's 12, three to a pod: firing now
+    bool jet(int i) const { return jets_[size_t(i)]; }                    // the ship's 20, order as in Controls: firing now
+    State pod(int i) const { return !isOn(Switch(int(Switch::PodA) + i)) ? State::Off : podFailed_[size_t(i)] ? State::Failed : State::On; }   // the ship's thruster groups, as far as anybody knows
     bool powered(int bus) const { return powered_[size_t(bus)]; }         // screens on that bus are lit. Left and centre on A, right on B; the battery keeps the centre one alive
     bool ship() const { return ship_; }                                    // the ship is still attached
 
@@ -193,7 +199,8 @@ private:
     std::array<State, 16> engines_{};
     std::array<State, 3> computers_{};
     std::array<State, 5> chutes_{};
-    std::array<bool, 12> jets_{};
+    std::array<bool, 20> jets_{};
+    std::array<bool, 4> podFailed_{};
     std::array<bool, 2> powered_{true, true};
     bool ship_ = true;
     std::vector<Alert> alarms_;

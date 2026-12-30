@@ -8,7 +8,7 @@
 namespace salvus {
 
 const char* name(Page p) {
-    static const char* names[] = {"Flight", "Alarms", "Engines", "Tanks", "Power", "Cooling", "Cabin", "Thrusters", "Shield", "Parachutes"};
+    static const char* names[] = {"Flight", "Alarms", "Engines", "Tanks", "Power", "Cooling", "Cabin", "Thrusters", "Shield", "Parachutes", "Docking"};
     return names[int(p) % int(Page::Count)];
 }
 const char* name(State s) {
@@ -68,7 +68,15 @@ const ReadInfo& info(Read r) {
         {"suit-oxygen", "Suit oxygen", "min", Page::Cabin, 1, 0, 240, 0},
 
         {"shield-temp", "Behind the shield", "C", Page::Shield, 2, -150, 600, 0},
-        {"hull-temp", "Hull", "C", Page::Shield, 1, -150, 1800, 0}};
+        {"hull-temp", "Hull", "C", Page::Shield, 1, -150, 1800, 0},
+
+        {"range", "Range", "m", Page::Docking, 2, 0, 200000, 1},
+        {"range-rate", "Range rate", "m/s", Page::Docking, 2, -100, 100, 2},
+        {"offset-right", "Right of the axis", "m", Page::Docking, 2, -500, 500, 2},
+        {"offset-up", "Above the axis", "m", Page::Docking, 2, -500, 500, 2},
+        {"angle-pitch", "Pitch off", "deg", Page::Docking, 1, -180, 180, 1},
+        {"angle-yaw", "Yaw off", "deg", Page::Docking, 1, -180, 180, 1},
+        {"angle-roll", "Roll off", "deg", Page::Docking, 1, -180, 180, 1}};
     static_assert(std::size(table) == size_t(Read::Count));
     return table[size_t(r)];
 }
@@ -103,6 +111,11 @@ const SwitchInfo& info(Switch s) {
         {"valve-a", "Loop A valve", "OPEN", "SHUT", K, false, false}, {"valve-b", "Loop B valve", "OPEN", "SHUT", K, false, false},
         {"cabin-air", "Cabin air supply", "OPEN", "SHUT", C, false, false},
         {"suits", "Visors and suits", "SEALED", "OPEN", C, false, false},
+        {"nose-cover", "Nose cover", "OPEN", "SHUT", Page::Docking, false, false},
+        {"docking-ring", "Docking ring", "OUT", "FOLDED", Page::Docking, false, false},
+        {"docking-hooks", "Docking hooks", "CLOSED", "OPEN", Page::Docking, true, false},
+        {"hatch", "Hatch", "OPEN", "SHUT", Page::Docking, true, false},
+        {"docking-lights", "Docking lights", "ON", "OFF", Page::Docking, false, false},
         {"split", "Split stages", "DONE", "READY", Page::Flight, true, true},
         {"backup-split", "Backup release", "DONE", "READY", Page::Flight, true, true},
         {"escape", "Escape", "DONE", "READY", Page::Flight, true, true},
@@ -122,7 +135,8 @@ const CheckInfo& info(Check c) {
         {"find-hole", "Search for a leak in the cabin", "One of the crew floats along the walls with a leak detector.", Page::Cabin, 240},
         {"patch", "Patch the hole", "Sealant and a patch, pressed on by hand. Find the hole first.", Page::Cabin, 150},
         {"chutes", "Test the parachute circuits", "Sends a tiny current through each release. Nothing opens.", Page::Chutes, 25},
-        {"sensors", "Compare the sensors", "Every pair of sensors against each other and against what makes sense.", Page::Alarms, 30}};
+        {"sensors", "Compare the sensors", "Every pair of sensors against each other and against what makes sense.", Page::Alarms, 30},
+        {"seal", "Check the docking seal", "Lets a little air between the two hatches and watches whether it stays.", Page::Docking, 900}};
     static_assert(std::size(table) == size_t(Check::Count));
     return table[size_t(c)];
 }
@@ -310,6 +324,23 @@ std::vector<Checklist> writeBook() {
         ask(Ask::FreeOfBooster, "Are you free of the booster?", Page::Flight, 2, 3),
         end("Carry on to orbit.", Page::Flight),
         end("Leave in the capsule.", Page::Flight)});
+    constexpr Page D = Page::Docking;
+    put(AlarmId::ClosingFast, "Closing too fast", {
+        ask(Ask::PortSensorsAgree, "Do both docking sensors show the same range and rate?", D, 2, 1),
+        test("Compare the sensors", Check::Sensors, 3),
+        end("Push back until the rate is a hundredth of the range or less. Inside 20 m never faster than 0.1 m/s.", D),
+        end("Hold where you are. Fly on when you know which sensor is right.", D)});
+    put(AlarmId::OffCorridor, "Outside the approach corridor", {
+        ask(Ask::PortSensorsAgree, "Do both docking sensors show the same offsets?", D, 2, 1),
+        test("Compare the sensors", Check::Sensors, 3),
+        end("Stop closing. Slide back to the middle first, then go on.", D),
+        end("Hold where you are. Fly on when you know which sensor is right.", D)});
+    put(AlarmId::NotCaught, "No capture", {
+        ask(Ask::NoseCoverOpen, "Is the nose cover open?", D, 2, 1),
+        flip("Open the nose cover", Switch::NoseCover, true, 2),
+        ask(Ask::RingOut, "Is the docking ring out?", D, 4, 3),
+        flip("Reach out with the docking ring. It takes 30 seconds", Switch::DockingRing, true, 4),
+        end("Back out to 20 m and stop. Try again inside 10 cm and 4 degrees, at 0.05 to 0.10 m/s.", D)});
     return all;
 }
 }  // namespace
@@ -334,6 +365,16 @@ bool Panel::disagree(Read r) const {
     const auto& c = channels_[size_t(r)];
     if (c[0].health != Health::Good || c[1].health != Health::Good) return false;
     const double span = info(r).high - info(r).low;
+    if (r >= Read::Range && r <= Read::AngleRoll) {      // both docking sensors see the port from 8 km in, the closer the better
+        const double far = std::min(reading(Read::Range, 0).value, reading(Read::Range, 1).value);
+        if (far > 8000) return false;
+        if (r <= Read::OffsetUp) {
+            const double size = std::max(std::abs(c[0].value), std::abs(c[1].value));
+            return std::abs(c[0].value - c[1].value) > (r == Read::RangeRate ? 0.04 + 1.5e-4 * far : 0.25 + 1e-3 * far) + 0.03 * size;
+        }
+    }
+    // Two good gyros agree to a hair, and the computer steers by them
+    if (r >= Read::SpinX && r <= Read::SpinZ) return std::abs(c[0].value - c[1].value) > 0.12;
     return std::abs(c[0].value - c[1].value) > (r == Read::ShipOxygen || r == Read::ShipMethane ? 0.012 : 0.03) * span;
 }
 

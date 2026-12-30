@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 
 namespace salvus {
 namespace {
@@ -73,7 +74,8 @@ bool Player::waiting(const Sim& sim) const {
 Stick Player::demo() const {
     const Guide& g = guide_;
     Stick s;
-    auto key = [](double d) { return d > 0.03 ? 1.0 : d < -0.03 ? -1.0 : 0.0; };
+    const double slack = trip_ && thrusters_ ? 0.008 : 0.03;
+    auto key = [&](double d) { return d > slack ? 1.0 : d < -slack ? -1.0 : 0.0; };
     if (g.steer) {
         s.yaw = key(g.aim.x - g.nose.x);
         s.pitch = key(g.aim.y - g.nose.y);
@@ -82,6 +84,16 @@ Stick Player::demo() const {
     const double gap = g.wanted - g.throttle;
     if (g.throttle > 0 && std::abs(gap) > 0.05) s.throttle = gap > 0 ? 1 : -1;
     s.step = g.ready;
+    if (trip_) {
+        s.roll = key(g.tilt.z);
+        s.right = key(hint_.x); s.up = key(hint_.y);
+        if (g.wanted <= 0 && g.throttle > 0) s.cut = true;
+        else if (g.thrusters) s.throttle = key(hint_.z);
+        else if (g.wanted > 0 && g.throttle <= 0 && g.off < 5 * kDeg) s.throttle = 1;
+    } else if (manual_) {
+        if (g.wanted > 0 && g.throttle <= 0) { if (g.off < (phase_ == Phase::Landing ? 60 : 15) * kDeg) s.throttle = 1; }
+        else if (g.wanted <= 0 && g.throttle > 0) s.cut = true;
+    }
     return s;
 }
 
@@ -109,16 +121,27 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
         }
         ahead_ = normalize(reject(ahead_, up), normalize(cross(planet::spinVector(), b->pos)));
         right_ = cross(ahead_, up);
+        const bool wasTrip = std::exchange(trip_, trip(crew));
+        if (trip_) {
+            // To the station the keys go by the pilot's seat, not by the horizon
+            if (!wasTrip) belly_ = b->rot.rotate({0, 0, 1});
+            right_ = b->rot.rotate({-1, 0, 0});
+            const Burn& burn = crew.burn();
+            const bool far = length(b->pos - sim.station()->pos) > 2000;
+            thrusters_ = !(far && burn.engines && !burn.name.empty() && !burn.over);
+        } else thrusters_ = false;
 
         // Steering: the stick moves the aim, and the flight computer holds the nose there,
         // measured from the horizon, so that nothing drifts on the way round the planet.
-        if (length(up_) > 0.5) aim_ = normalize(aim_ + cross(cross(up_, up), aim_));
+        if (length(up_) > 0.5) for (Vec3* v : {&aim_, &belly_}) *v = normalize(*v + cross(cross(up_, up), *v));
         up_ = up;
         const Vec3 side = normalize(reject(right_, aim_), anyPerpendicular(aim_)), over = cross(side, aim_);
-        const double rate = phase_ == Phase::Landing ? 0.7 : 0.21;
         const bool pushed = stick.pitch != 0 || stick.yaw != 0;
+        // Next to the station a tap moves the nose by a hair, and a long push gets faster: every start costs fuel
+        turning_ = pushed || stick.roll != 0 ? turning_ + h : 0;
+        const double rate = phase_ == Phase::Landing ? 0.7 : trip_ ? (thrusters_ ? std::min(0.03, 0.003 + 0.008 * turning_) : 0.08) : 0.21;
         if (pushed) aim_ = normalize(aim_ + (over * stick.pitch + side * stick.yaw) * (rate * h));
-        else if (autosteer) aim_ = advice.nose;
+        else if (autosteer) { aim_ = advice.nose; belly_ = advice.belly; }
         if (pushed) aim_ = swing(nose, aim_, 35 * kDeg);           // not further ahead than it can follow
         if (b->status == BodyStatus::Clamped) aim_ = up;
         roll_ += stick.roll * 0.4 * h;
@@ -131,7 +154,8 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
             if (angleBetween(v, aim_) > most) { aim_ = swing(v, aim_, most); held_ = pushed; }
         }
 
-        throttle_ = clamp(throttle_ + stick.throttle * 0.7 * h, 0, 1);
+        const bool small = thrusters_ && throttle_ <= 0;
+        if (!small) throttle_ = clamp(throttle_ + stick.throttle * 0.7 * h, 0, 1);
         if (stick.full) throttle_ = 1;
         if (stick.cut) throttle_ = 0;
 
@@ -144,6 +168,17 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
         // The computer keeps the belly where it belongs; the roll keys add to that.
         c.belly = axisAngle(aim_, roll_).rotate(normalize(reject(advice.belly, aim_), anyPerpendicular(aim_)));
         c.maxRate = std::max(advice.maxRate, 0.2);
+        if (trip_) {
+            belly_ = axisAngle(aim_, stick.roll * rate * h).rotate(normalize(reject(belly_, aim_), anyPerpendicular(aim_)));
+            c.belly = belly_;
+            c.maxRate = !thrusters_ ? 0.05 : autosteer ? advice.maxRate : clamp(2 * rate, 0.01, 0.05);
+            c.fine = true;
+            c.follow = autosteer && !pushed ? advice.follow : cross(b->pos, b->vel) / dot(b->pos, b->pos);
+            // On or off, like the real ones: how long the key is down is what counts
+            const Vec3 push{stick.right, stick.up, small ? stick.throttle : 0};
+            c.shove = b->rot.rotate({-push.x, push.z, -push.y});
+            crew.show({push, {stick.pitch, stick.yaw, stick.roll}, true});
+        }
         c.thrust = throttle_ * mostPush(*b, c);
         if (safety) c.thrust = std::min(c.thrust, b->mass * planet::kG0 * 4);
         c.isolateRcs = old.isolateRcs || advice.isolateRcs;
@@ -190,6 +225,11 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
     g = {};
     next(sim, crew, g);
     explain(sim, crew, g);
+    if (trip_ && b) {        // which way the crew's hands would push now
+        const Vec3 v = b->rot.unrotate(advice.shove);
+        hint_ = {-v.x, -v.z, v.y};
+    }
+    manual_ = sim.station() != nullptr;
     if (done) g.ready = false;
     if (t - askedStep_ < kAskAgain) g.warning = "It is early for that. Press Enter again to do it anyway.";
     if (t - askedEscape_ < kAskAgain) g.warning = "Really leave the ship? Press Backspace again.";
@@ -209,6 +249,7 @@ void Player::act(Sim& sim, Autopilot& crew, Step s) {
         case Step::Legs: legs_ = true; break;
         case Step::Drogues: drogues_ = true; break;
         case Step::Mains: mains_ = true; break;
+        case Step::Shelter: sim.shelter(Who::You); crew.record(sim, "You brought everybody over to the station and shut the hatch."); break;
     }
 }
 
@@ -228,6 +269,11 @@ Player::Step Player::next(const Sim& sim, const Autopilot& crew, Guide& g) const
     const Emergency& e = crew.emergency();
     if (b->status == BodyStatus::Clamped) return throttle_ > 0 ? Step::None : offer(Step::Light, "Light the engines", true);
     const Module& m = b->modules[0];
+    if (b->status == BodyStatus::Docked) {
+        std::string why;
+        const Station& s = *sim.station();
+        return s.hatchOpen ? offer(Step::Shelter, "Everybody stays on the station", !crew.fitForHome(sim, *b, why)) : Step::None;
+    }
     if (splitting_) return Step::None;
     if (b->has(ModuleKind::Booster)) {
         if (e.active && e.fire && !m.purged) return offer(Step::Bottle, "Use the fire bottle", true);
@@ -237,12 +283,102 @@ Player::Step Player::next(const Sim& sim, const Autopilot& crew, Guide& g) const
     }
     if (sim.gauges().shipBayTemp > 450 && !m.purged) return offer(Step::Bottle, "Use the fire bottle", true);
     if (!legs_ && phase_ != Phase::ShipBurn && planet::altitude(b->pos) < 5000 && dot(through(*b), b->pos) < 0) return offer(Step::Legs, "Fold out the legs", true);
+    if (sim.station()) return Step::None;           // the throttle is a lever, not a button
     if (a.thrust > 0 && throttle_ <= 0) {
         // Not before the nose is round: a burn the wrong way costs dearly.
         return offer(Step::Light, "Light the engines", angleBetween(b->rot.rotate({0, 1, 0}), a.nose) < (phase_ == Phase::Landing ? 60 : 15) * kDeg);
     }
     if (a.thrust <= 0 && throttle_ > 0) return offer(Step::Cut, "Cut the engines", true);
     return Step::None;
+}
+
+// Out there nobody offers the next step. The numbers are here, and what they mean. The rest is up to the hands.
+void Player::explainTrip(const Sim& sim, const Autopilot& crew, const Body& b, Guide& g) const {
+    const double t = sim.time();
+    const Station& s = *sim.station();
+    auto pilots = [&](const Vec3& inertial) { const Vec3 v = b.rot.unrotate(inertial); return Vec3{-v.x, -v.z, v.y}; };
+    auto spoken = [](double seconds) { char c[32]; const int n = int(std::max(0.0, seconds)); std::snprintf(c, sizeof c, "%d:%02d", n / 60, n % 60); return std::string(c); };
+    g.thrusters = thrusters_;
+    if (s.link != Link::Free) {
+        g.steer = false;
+        g.title = "Docked";
+        const Panel& p = sim.panel();
+        if (s.link == Link::Captured) g.text = s.ring > 0 ? "The latches hold. Pull the ship in: docking ring in, on the docking page." : s.hooks < 1 ? "Now close the hooks." : "";
+        else if (s.crewInside) g.text = "Everybody is on the station and the hatch is shut.";
+        else if (!s.tight) g.text = p.check(Check::Seal).running ? "The seal is being checked. That takes a quarter of an hour. Fast forward with F." : "Twelve hooks hold. Check the docking seal before anybody opens a hatch.";
+        else if (!s.hatchOpen) g.text = s.unloaded < 1 ? "The seal is tight. Open the hatch." : "Hatch shut. Nose cover open, lights on, then open the hooks to leave.";
+        else if (s.unloaded < 1) g.text = "The supplies go over. Fast forward with F.";
+        else g.text = t < crew.undockAt() ? "All delivered. The base comes under the orbit in " + spoken((crew.undockAt() - t) / 60) + " hours. Fast forward with F, then test thrusters, engines and shield."
+                                          : "Time to go. Test thrusters, engines and shield, shut the hatch, then open the hooks.";
+        return;
+    }
+    const Burn& burn = crew.burn();
+    g.burn = !burn.name.empty() && !burn.over && (burn.burning || t > burn.time - 150);
+    if (g.burn) {
+        g.left = pilots(crew.burnLeft());
+        const double most = mostPush(b, crew.advice(kStack));
+        g.title = burn.name + " burn";
+        if (burn.engines) {
+            g.aim = toDial(burn.direction, b.rot.rotate({0, 1, 0}));
+            g.off = angleBetween(b.rot.rotate({0, 1, 0}), burn.direction);
+        }
+        if (!burn.burning && t < burn.time)
+            g.text = burn.engines ? "In " + spoken(burn.time - t) + ". Nose on the ring first. " + print("Then %.1f m/s with the engines: Shift opens the throttle, X cuts.", burn.wanted)
+                                  : "In " + spoken(burn.time - t) + print(". Only %.2f m/s, so use the thrusters.", burn.wanted);
+        else if (burn.engines && g.left.z > 2) g.text = print("%.1f m/s to go. ", g.left.z) + (g.left.z < 6 * most / b.mass ? "Throttle down now and be ready to cut." : "Keep the nose on the ring.");
+        else g.text = "Engines off. Bring what is left to zero with the thrusters: Shift and Ctrl ahead and back, arrow keys sideways.";
+        return;
+    }
+    const Goal& goal = crew.goal();
+    const Relative& at = sim.seenPort();
+    if (!goal.on && crew.phase() == Phase::Departing) {
+        g.title = "Drifting away";
+        g.text = "Leave the engines off until the station is 1,500 m away. Their flame would hit it. Nose cover shut and ring in for the way home.";
+        return;
+    }
+    if (!goal.on) {
+        g.title = "Catching up";
+        if (throttle_ > 0) g.warning = "The engines are still running: X cuts them";
+        const std::string next = burn.name.empty() || burn.over || burn.time < t ? "The computer works out the next burn. " : "Next: " + burn.name + " in " + spoken(burn.time - t) + print(", %.1f m/s. ", burn.wanted);
+        const double far = length(s.pos - b.pos) / 1000;
+        g.text = print("The station is %.0f km away. ", far) + next + (crew.phase() == Phase::Approach ? "Keep the nose on the station from here on. Fast forward with F." : "A lower orbit is a faster one, so the gap closes by itself. Fast forward with F.");
+        return;
+    }
+    // Close by. Everything as the pilot sees it out of the window
+    const auto port = [&](const Vec3& v) { return s.rot.rotate({v.z, v.y, -v.x}); };          // right, up, ahead of the port -> inertial
+    g.near = true;
+    g.away = pilots(port(goal.at - Vec3{at.right, at.up, at.ahead}));
+    g.speed = pilots(port(at.speed));
+    g.facing = std::hypot(at.pitch, at.yaw) < 60 * kDeg;
+    if (g.facing) g.tilt = {-at.pitch, -at.yaw, -at.roll};           // roll means nothing while the nose points up at it
+    g.within = goal.within; g.slower = goal.slower;
+    const bool there = length(g.away) < goal.within, still = length(g.speed) < goal.slower;
+    const Poll* poll = crew.polls().empty() ? nullptr : &crew.polls().back();
+    const bool go = poll && poll->go, asked = poll && poll->answered < 0;
+    const double last = station::kFastest;
+    switch (crew.phase()) {
+        case Phase::Hold:
+            g.title = there && still ? "Hold it there" : there ? "Stop here" : "Fly to the hold point";
+            g.text = there && still ? (asked ? "Control is asking around. Do not drift." : "Steady. Control wants to see it stand still first.")
+                                    : print("Be within %.1f m ", goal.within) + print("and slower than %.2f m/s. Short taps: nothing slows you down but you.", goal.slower);
+            break;
+        case Phase::Approach:
+            g.title = "Round to the front";
+            g.text = "A quarter circle from below to 220 m in front of the port. Half a metre a second is plenty, and keep the nose on the station.";
+            break;
+        case Phase::FinalApproach:
+            g.title = goal.at.z > 1 ? "Straight in" : "The last metres";
+            g.text = goal.at.z > 1 ? "Down the middle to 20 m, no faster than 0.4 m/s. Nose cover open, ring out and lights on by now."
+                                   : print("Under 10 cm off the line, less than 4 degrees off square, and between 0.03 and %.2f m/s. Outside that it bounces.", last);
+            if (goal.at.z < 1 && !go) g.text = "Wait for the go.";
+            break;
+        case Phase::Departing: g.title = "Backing away"; g.text = "Straight out to 200 m, less than half a metre a second near the port."; break;
+        default: g.title = "Near the station"; break;
+    }
+    const double limit = std::max(0.12, 0.02 * at.ahead);
+    if (at.ahead < 150 && at.ahead > 0 && -at.speed.z > limit * 1.3 && crew.phase() != Phase::Departing) g.warning = print("Too fast: %.2f m/s", -at.speed.z) + print(", should be %.2f", limit);
+    else if (at.ahead < 40 && !sim.panel().isOn(Switch::NoseCover)) g.warning = "The nose cover is shut";
+    else if (at.ahead < 40 && s.ring < 0.98) g.warning = "The docking ring is not out";
 }
 
 void Player::explain(const Sim& sim, const Autopilot& crew, Guide& g) const {
@@ -275,6 +411,7 @@ void Player::explain(const Sim& sim, const Autopilot& crew, Guide& g) const {
     g.wanted = most > 0 ? clamp(a.thrust / most, 0, 1) : 0;
 
     if (splitting_) { g.title = "Letting go"; g.text = "Engines off first, or the booster would run into the ship."; return; }
+    if (trip(crew)) { explainTrip(sim, crew, *b, g); return; }
     switch (crew.phase()) {
         case Phase::Countdown:
             g.title = "On the pad";

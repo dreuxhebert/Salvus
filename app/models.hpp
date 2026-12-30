@@ -8,7 +8,7 @@ namespace salvus {
 
 // Surface types understood by lit.fs
 enum Surface { kPlain = 0, kHull = 1, kTiles = 2, kBell = 3, kWindow = 4, kConcrete = 5, kShipHull = 6, kLamp = 7, kLettering = 8,
-               kFoliage = 9, kCladding = 10, kSteelwork = 11, kColdTank = 12, kGlass = 13, kStone = 14, kFoil = 15 };
+               kFoliage = 9, kCladding = 10, kSteelwork = 11, kColdTank = 12, kGlass = 13, kStone = 14, kFoil = 15, kSolar = 16, kQuilt = 17 };
 
 // Pieces of assets/logo.png, in texture coordinates. The menu draws from the same picture.
 struct LogoPart { float u, v, w, h, aspect; };
@@ -23,6 +23,8 @@ struct Paint {
 
 class MeshBuilder {
 public:
+    // Everything added from now on is turned by `rot` and then moved to `at`
+    void place(Vec3 at = {}, Quat rot = {}) { at_ = at; turn_ = rot; }
     void triangle(Vec3 a, Vec3 b, Vec3 c, const Paint& p);
     void quad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, const Paint& p);
     // Spin a (radius, y) outline around the Y axis.
@@ -48,6 +50,8 @@ public:
 
 private:
     void vertex(Vec3 pos, Vec3 normal, double u, double v, const Paint& p);
+    Vec3 at_;
+    Quat turn_;
     std::vector<float> pos_, normal_, uv_, uv2_;
     std::vector<unsigned char> color_;
 };
@@ -62,7 +66,11 @@ struct Models {
     Mesh ground, arm;        // launch site, and the swinging access arm (hinge at the origin)
     Mesh plants;             // palms, bushes and grass around the base
     Mesh ball;               // unit sphere
+    Mesh noseCap, dockRing;  // hinge at the origin; and the docking ring that reaches out of the tunnel under it
+    Mesh station, stationWings, stationHatch;    // axes as in station.hpp. The wings turn about z through station::kWings
     void load();
+private:
+    void loadStation();      // station_model.cpp
 };
 
 // For building other sets out of the same parts

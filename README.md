@@ -1,6 +1,6 @@
 # Salvus
 
-A 3D rocket simulation written in C++. A crewed two-stage rocket launches from a pad on the coast and reaches orbit. There, something smaller than a marble goes through it. Nobody on board knows what happened. They have gauges, alarms and checklists, any of which can be wrong, and have to find out what is broken and how to get home.
+A 3D rocket simulation written in C++. A crewed two-stage rocket launches from a pad on the coast and brings four people and two tonnes of supplies to a space station, and home again. Somewhere on the way, something smaller than a marble goes through it. Nobody on board knows what happened. They have gauges, alarms and checklists, any of which can be wrong, and have to find out what is broken and how to get home.
 
 ![Liftoff](docs/launch.jpg)
 
@@ -19,24 +19,37 @@ cmake --build build --config Release --parallel
 
 Then run `build/bin/salvus` (`build\bin\salvus.exe` on Windows). The first build downloads raylib, so it takes a few minutes. Linux also needs `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
 
-It opens in borderless full screen on the home page. **Play** starts First flight, the one mission that is finished. The other missions and the planets are gray until they are rebuilt the same way; they still start by name (`salvus meteor-ascent`). Esc during a flight pauses it and brings up the menu.
+It opens in borderless full screen on the home page. **Play** starts the supply flight to the space station, the one mission that is finished. The other missions and the planets are gray until they are rebuilt the same way; they still start by name (`salvus meteor-ascent`). Esc during a flight pauses it and brings up the menu.
 
 It lowers its own sharpness if your computer can't keep up. Press G to pick a graphics quality, or start with `salvus --quality low`.
 
 ![The home page](docs/home.jpg)
 
-## First flight
+## To the space station
 
-Launch, once round the planet, and home. Some time after reaching orbit a grain of rock or old debris, 4 to 25 mm across, hits at 7 to 22 km/s. When it comes, where it goes in and what stands in its way are different on every flight: tanks, pipes, power, cooling, computers, sensors, thrusters, the heat shield, the cabin wall, the parachutes, the people. Sometimes it breaks nothing.
+The countdown is set to the second in which the base turns through the station's orbit. After that it goes the way real crew ships go:
+
+1. **Launch** into a low orbit, and one to two hours down there. Lower is faster, so the gap closes by itself.
+2. **Climb** in two steps, with burns worked out for this flight, to 400 m below the station.
+3. **Round to the front**, half a metre a second, to 220 m before the docking port. Then straight in, with a stop at 20 m.
+4. **Dock.** The port only catches a ship that comes at 3 to 12 cm/s, less than 10 cm off the line and less than 4 degrees crooked. Then ring, hooks, seal check, hatch.
+5. **Unload** for five hours, wait until the base comes round under the orbit, test everything, undock, and land on the engines.
+
+Nobody goes past a stop without a go, and there is no go when the gauges don't allow it. All in all it is 21 hours, and every quiet stretch can be hurried (F).
+
+Some time after reaching orbit a grain of rock or old debris, 4 to 25 mm across, hits at 7 to 22 km/s. It can come on the way there, at the port or on the way home. Where it goes in and what stands in its way are different on every flight: tanks, pipes, power, cooling, computers, sensors, thrusters, the heat shield, the cabin wall, the parachutes, the people. Sometimes it breaks nothing.
 
 - **You know, they don't.** Watching from outside, you see the hit. On board there is a knock at most, then a gauge that moves, then an alarm. The cause is named only when the flight is over.
 - **Gauges can lie.** Most readings have two sensors. A sensor can stick, drift or die, and an alarm can ring for nothing.
 - **Every switch does something.** Pumps, valves, fuel cells, computers, thruster groups, single engines, suits, cabin air. Shut the wrong one and you live with it.
-- **No answer is always right.** Over 200 flights each: ignoring the alarms loses the crew in 32 of 100, always leaving in the capsule nearly always loses the ship, and working the checklists brings 98 of 100 crews and 78 of 100 ships home.
+- **The crew has to choose.** Go on, turn back, come down early somewhere else, or stay on the station and give up the ship. A ship that can't be trusted to stop has no business near other people.
+- **Thinking pays.** Over 100 flights each: ignoring the alarms loses the crew in 65, leaving in the capsule at once brings the ship home in 10, and coming down at once delivers all the supplies in 34. Judging from the gauges loses 1 crew, delivers in 71 and brings 64 ships home, with 19 more left safe at the station.
+
+![Straight in](docs/docking.jpg)
+
+`salvus station --seed 49` flies the same luck every time, `--calm` flies without a hit, and `salvus_cli station --seed 49` prints what happened, the hidden parts too. First flight, once round the planet and home, still starts by name: `salvus orbit-strike`.
 
 ![The pilot's seat, ten seconds after the first alarm](docs/cockpit.jpg)
-
-`salvus orbit-strike --seed 49` flies the same luck every time, and `salvus_cli orbit-strike --seed 49` prints what happened, the hidden parts too.
 
 ## Controls
 
@@ -55,11 +68,12 @@ Launch, once round the planet, and home. Some time after reaching orbit a grain 
 | 4 | Engines: on a fin, looking at the bells |
 | 5 | Stage joint: inside, where the stages come apart |
 | 6 | Flap and heat shield |
-| 7, 8 | On the ground: long lens, launch pad |
+| 7, 8 | On the ground: long lens, launch pad. Near the station: its truss, its docking port |
 | 9 | Cabin: inside with the crew. Press 9 again to move to the next of seven corners |
 | K | Cockpit: look through the eyes of one of the crew, with every screen and switch in reach. Press K again for the next seat |
 | 0 | Automatic: cuts between shots by itself. Drag or zoom to take over |
-| V | Free camera: WASD to move, Q and E for down and up, Shift for fast, Ctrl for slow, drag to look |
+| V | Switch between your seat in the cockpit and third person |
+| N | Free camera: WASD to move, Q and E for down and up, Shift for fast, Ctrl for slow, drag to look |
 | Mouse drag, wheel | Work in every view: a fixed camera turns on its mount and zooms. Press its key again to put it back |
 | B, - and = | Sound on or off, quieter, louder (or the slider under **Settings** in the menu) |
 | L | Time of day: morning, day, sunset, twilight |
@@ -84,14 +98,17 @@ Mission select has a row that says who flies: the crew, or you. Salvus AI is sho
 | W, S | Nose over, nose up |
 | A, D | Nose left, right |
 | Q, E | Roll |
-| Shift, Ctrl | Throttle up, down |
+| Shift, Ctrl | Throttle up, down. Near the station: thrusters ahead, back |
+| Arrow keys | Thrusters: slide left, right, up, down |
 | Z, X | Full power, engines off |
-| Enter | Do the next step: light the engines, drop the booster, use the fire bottle, open parachutes. When it is too early it asks you to press again |
+| Enter | Do the next step: light the engines, drop the booster, use the fire bottle, open parachutes. When it is too early it asks you to press again. On the station flight the engines are yours after the launch: no step lights or cuts them |
 | Backspace | Send the crew off in the capsule |
 | O | Let the computer steer, while you do the throttle and the decisions |
 | I | Safety limits on or off. On, they hold the nose close to the airflow in thick air and the push under 4 g |
 
-You don't need to know how to fly a rocket. The cross on the dial is where the nose points, the ring is where it should point, and the letters round it are the keys that move it there. The arrow beside the throttle shows the right power, and the box explains what is going on. The clock waits on the pad until you light the engines.
+For the launch you don't need to know how to fly a rocket. The cross on the dial is where the nose points, the ring is where it should point, and the letters round it are the keys that move it there. The arrow beside the throttle shows the right power, and the box explains what is going on. The clock waits on the pad until you light the engines.
+
+From orbit on you do. The panel shows how far, how fast and how crooked, and what the port accepts. Nothing slows you down but you, so tap and wait. The nose cover, docking ring, hooks, seal check and hatch are switches in the cockpit (V). If the ship is no longer fit to go home, Enter with the hatch open brings everybody over to the station.
 
 ![Flying it yourself](docs/fly.jpg)
 
@@ -133,9 +150,14 @@ Press **K** to sit down as the commander, the pilot, the engineer or the special
 - **Click** a button on a display, one of the page keys under it, or a switch on the console. Switches under a red cover need a second click within five seconds.
 - **Drag** to look round, use the **wheel** to zoom, and **right-click** a display or a switch to lean in. Right-click again to lean back.
 - An alarm comes with its own checklist. It asks questions, opens the page that answers them, and moves on when you flip the switch it asks for.
-- Pages: flight, orbit, engines, tanks, thrusters, power, cooling, cabin air, heat shield, parachutes, hull cameras, checklist and alarms.
+- Pages: flight, orbit, burn, docking, engines, tanks, thrusters, power, cooling, cabin air, heat shield, parachutes, hull cameras, radio, checklist and alarms. **Burn** has the next push on the engines and the way to the station. **Docking** is the view out of the port with distance, speed, how far off the line and how crooked, and the switches for nose cover, lights, ring, hooks and hatch.
+- The crew opens the page it needs, flips each switch by hand, and the two grips move with the hands that fly.
 
 The displays only know what the sensors say. Sensors can be wrong, and nothing on board names the cause of a problem. When the crew flies, their hands do the same things on the same switches, and you can watch them or step in. The pages are in `app/cockpit.cpp`, the room in `app/room.cpp`.
+
+### On the radio
+
+Mission control talks to the crew all the way: it gives the go for each step, reads up the burns, and hears what the crew finds. The crew asks for its next go, and near the station the station answers too. Everybody only knows what the gauges and reports say. In the glowing air of the re-entry there is no signal, and nobody hears anybody for some minutes. The last calls stand on the radio page, and `app/talk.cpp` has the lines.
 
 For recordings: `--camera cockpit --seat 1 --mouse "1:0.5:0.4c,3:0.3:0.6r"` sits in the pilot's seat, moves the mouse and clicks (c) or right-clicks (r) at those times.
 
@@ -166,7 +188,9 @@ Add any of these to change the look:
 
 ## Sound
 
-Every sound is made by the program while it runs, from noise and tones. There are no recordings, so there is nothing to license when you post a clip.
+Every sound except the voices is made by the program while it runs, from noise and tones.
+
+The crew, mission control and the station speak with computer-generated voices. No person was recorded for this project: the phrases were spoken ahead of time by the open speech model [Supertonic 3](https://huggingface.co/Supertone/supertonic-3), and the program puts them together and adds the radio: clicks, hiss, and the beeps at the start and end of a call from the ground. The model's licence claims no rights in what it says, so clips can be posted, but asks that people are told the voices are machine generated. So when you post a clip with voices, say so in the description. Details are in [app/assets/voices/CREDITS.md](app/assets/voices/CREDITS.md), and [tools/voices/speak.py](tools/voices/speak.py) shows how to record new lines.
 
 - Outside, sound takes time to arrive. From the far camera the engines light in silence and the roar rolls in afterwards. Over 3 seconds the wait is shortened.
 - Distance and thin air take away loudness and high notes. In space, outside views are silent. Cameras on the hull and in the cabin still hear the engines through the structure.
@@ -182,7 +206,7 @@ Every sound is made by the program while it runs, from noise and tones. There ar
 ```
 salvus_cli --list                 # all missions
 salvus_cli shield-orbit --log 60  # fly one, print the state every 60 s
-salvus_cli orbit-strike --batch 200   # 200 flights of First flight
+salvus_cli station --batch 100        # 100 flights to the station, takes some minutes
 salvus_cli random --batch 400     # 400 random disasters and how they ended
 salvus_cli meteor-ascent --plan hold --batch 200   # always make the same choice after the strike
 ```

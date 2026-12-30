@@ -4,6 +4,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace salvus {
@@ -45,6 +46,8 @@ struct Mix {
     float echo = 0;                  // how much the land throws back
     float speed = 1;                 // below 1 in slow motion: everything deeper
     float volume = 1;
+    float voice = 1;                 // how loud people talk
+    float hiss = 0;                  // 0..1, how much of the radio signal is lost
     bool paused = false;
 };
 
@@ -54,6 +57,9 @@ public:
     void set(const Mix& m) { mix_ = m; }
     struct Strike { Hit what = Hit::Clang; float gain = 1, size = 1, cutoff = 18000, pan = 0; };
     void strike(const Strike& s);
+    // Somebody talks, one at a time: a new voice cuts off the last one
+    struct Speech { std::shared_ptr<const std::vector<float>> pcm; bool radio = false, ground = false; };
+    void speak(Speech s);
     void silence();                              // cut everything off, for a new flight
     void render(float* stereo, int frames);      // interleaved left, right, always inside -1..1
 
@@ -108,6 +114,7 @@ private:
     float alarm();
     float bigSiren();
     float smallSiren(int which);
+    float speech();
 
     Mix mix_;
     uint32_t seed_ = 0x5A17u;
@@ -120,6 +127,13 @@ private:
     Alarm alarmNow_ = Alarm::None;
     float alarmGain_ = 0, alarmPhase_[2]{}, thin_ = 0;
     Filter radio_;
+    // The voice: cut to what a small microphone and a radio carry. Control opens and closes with a beep
+    Speech said_;
+    size_t saidAt_ = 0;
+    double saidClock_ = 0;
+    bool talking_ = false;
+    float beep_ = 0, voice_ = 0, hiss_ = 0, open2_ = 0, duck_ = 1;
+    Filter low_, high_, air_;
     struct Echo { std::vector<float> line; size_t at = 0; LowPass damp; };
     std::array<Echo, 8> echoes_;
     double humClock_ = 0;                         // clock of the hum in the cabin fans

@@ -168,6 +168,8 @@ vec3 water(vec3 dir, vec3 rel, vec3 q, vec3 up, float t, float foot, float depth
     }
     color = mix(color, sky, fres);
     color += sun * shade * ggx(n, -dir, uSun, rough) * mix(0.35, 0.045, far) * 4.3 * (1.0 - seen);
+    vec3 moon = moonlightAt(0.0, up);
+    if (moon.b > 0.0) color += moon * (body * max(dot(up, moonDir()), 0.0) * 4.3 + ggx(n, -dir, moonDir(), max(rough, 0.2)) * mix(0.35, 0.10, far) * 4.3 * (1.0 - seen));
     if (calm < 0.5 && dist < 30000.0) {   // Surf
         float waveLine = sin(depth * 0.16 - uTime * 0.7 + detail(q.xz, 30.0, foot) * 7.0);
         float surf = smoothstep(0.55, 1.0, waveLine) * exp(-depth / 42.0) + smoothstep(5.0, 0.0, depth);
@@ -212,6 +214,14 @@ vec3 surface(vec3 dir, float t, vec3 up) {
         float ridge = 1.0 - abs(fbm3(q / 210000.0 + 31.0, 6) * 2.0 - 0.95) * 2.4;
         far = mix(far, vec3(0.16, 0.13, 0.10), smoothstep(0.75, 1.0, ridge) * 0.7);
         far = mix(far, vec3(0.75), smoothstep(0.80, 0.90, abs(up.z) + 0.12 * veg));
+        // Close by: woods, clearings, dry stream beds, so that a landing out here has a ground to look at
+        if (foot < 900.0) {
+            float woods = fbm3(q / 2600.0 + 17.0, 6), beds = 1.0 - abs(fbm3(q / 5200.0 + 71.0, 5) * 2.0 - 1.0);
+            float grain = foot < 25.0 ? fbm3(q / 90.0, 4) : 0.5;
+            vec3 near = mix(far * vec3(0.42, 0.55, 0.40), far * vec3(1.45, 1.35, 1.20), smoothstep(0.40, 0.58, woods + (grain - 0.5) * 0.22));
+            near = mix(near, vec3(0.27, 0.23, 0.17), smoothstep(0.93, 0.985, beds) * 0.6) * (0.75 + 0.5 * grain);
+            far = mix(near, far, smoothstep(150.0, 900.0, foot));
+        }
         albedo = mix(albedo, far, smoothstep(30000.0, 160000.0, dist));
     }
     vec3 n = up;
@@ -225,6 +235,7 @@ vec3 surface(vec3 dir, float t, vec3 up) {
     float ndl = max(dot(n, uSun), 0.0);
     vec3 color = albedo * (sun * ndl * shade * 4.3 + amb * 0.85);
     color += sun * shade * ggx(n, -dir, uSun, max(rough, 0.12)) * 0.04 * ndl * 4.3;
+    color += albedo * moonlightAt(0.0, up) * max(dot(n, moonDir()), 0.0) * 4.3;
     if (rough < 0.6) {
         float fres = 0.02 + 0.6 * pow(1.0 - max(dot(n, -dir), 0.0), 5.0);
         vec3 sky = surroundings(reflect(dir, n), up, 0.0, rough, sun, amb);
@@ -281,6 +292,14 @@ void main() {
         float c = dot(dir, uSun);
         color += vec3(1.0, 0.95, 0.88) * (smoothstep(0.99995, 0.999975, c) * 900.0 + 0.9 * pow(max(c, 0.0), 1800.0) + 0.05 * pow(max(c, 0.0), 160.0));
     }
+    if (!ground) {
+        float m = dot(dir, moonDir()), night = nightAt(uCamH, uCamUp);
+#ifndef WORLD
+        float maria = m > 0.9999 ? 0.62 + 0.38 * smoothstep(0.35, 0.60, fbm3(dir * 420.0, 4)) : 1.0;
+        color += vec3(1.0, 0.97, 0.90) * smoothstep(0.999986, 0.9999885, m) * mix(0.25, 1.1, night) * maria;
+        color += MOON_TINT * night * (0.030 * pow(max(m, 0.0), 6000.0) + 0.0035 * pow(max(m, 0.0), 200.0));
+#endif
+    }
     color = color * T + air;
     // Airglow: the thin green line above the horizon at night
     vec2 a0 = shell(dir, 88000.0), a1 = shell(dir, 104000.0);
@@ -304,7 +323,7 @@ void main() {
             float thick = 1.0 - exp(-cover * (0.6 + 3.4 * texture) * 1.5 / max(slant, 0.18));
             vec3 sun = sunlightAt(3200.0, up);
             vec3 lit = sun * (max(dot(up, uSun), 0.0) * 0.8 + 0.2) * smoothstep(-0.05, 0.12, dot(up, uSun)) *
-                       (3.6 * exp(-1.3 * max(towards - cover + 0.35, 0.0)) * (0.65 + 0.7 * texture) + 0.5) + skyAmbient(3200.0, up) * 0.9;
+                       (3.6 * exp(-1.3 * max(towards - cover + 0.35, 0.0)) * (0.65 + 0.7 * texture) + 0.5) + skyAmbient(3200.0, up) * 0.9 + moonlightAt(3200.0, up) * (max(dot(up, moonDir()), 0.0) * 0.8 + 0.2) * 1.8;
             vec3 Tc;
             vec3 airC = airLight(dir, tc, 6, Tc);
             color = mix(color, lit * Tc + airC, thick * 0.96 * shellMix);

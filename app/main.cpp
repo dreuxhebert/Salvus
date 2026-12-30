@@ -8,6 +8,7 @@
 #include <string>
 #include <utility>
 #include "cabin.hpp"
+#include "voices.hpp"
 #include "director.hpp"
 #include "home.hpp"
 #include "hud.hpp"
@@ -43,6 +44,7 @@ struct Options {
     bool smart = true;
     Plan plan = Plan::Judge;
     bool fixedSeed = false;
+    bool calm = false;             // no hit
     bool sound = true;
     Flier flier = Flier::Crew;     // who flies
     bool preview = false;          // show Salvus in charge although the crew's pilot flies
@@ -69,6 +71,7 @@ void usage() {
         "  --leg NAME --after S  with --to: begin at depart, cruise, arrive, orbit, lower,\n"
         "                        entry, brake, land, down or past, S seconds into it\n"
         "  --eye NAME            with --to: third, down, up, ground, rover, drone or auto\n"
+        "  --calm                nothing hits the ship on this flight\n"
         "  --window              start in a window (F11 switches)\n"
         "  --size W H            window or recording size\n"
         "  --scale S             render scale: 2 is sharper, 0.5 is faster\n"
@@ -138,6 +141,7 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--leg" && left) o.leg = argv[++i];
         else if (a == "--after" && left) o.after = num();
         else if (a == "--eye" && left) o.eye = argv[++i];
+        else if (a == "--calm") o.calm = true;
         else if (a == "--window") o.window = true;
         else if (a == "--size" && left > 1) { o.width = int(num()); o.height = int(num()); }
         else if (a == "--scale" && left) { o.scale = float(clamp(num(), 0.25, 3)); o.fixedScale = true; }
@@ -196,6 +200,8 @@ public:
         renderer_.setDecal(logo_);
         cabin_.load(logo_);
         cabin_.takeSeat(o.seat);
+        voices_.load();
+        cabin_.talk.lasts = [this](Voice who, const std::string& text) { return voices_.length(who, text); };
         small_.borrow(renderer_, 0);
         voyage_.load();
         menu_.flier = o.flier;
@@ -232,10 +238,12 @@ public:
         voyage_.stop();
         scenario_ = s;
         sim_.reset(s, seed_);
+        if (opt_.calm) sim_.spare();
         pilot_.reset();
         player_.reset();
         setFlier(menu_.flier);
         cabin_.reset();
+        spoken_ = 0;
         scene_.reset();
         director_.reset();
         speaker_.with([](Soundscape& s) { s.reset(); });
@@ -356,21 +364,53 @@ public:
             if (pilot_.phase() == Phase::Landing) w = 1;
         } else switch (pilot_.phase()) {
             case Phase::Orbit: w = strike && busy() ? 8 : 60; break;
+            case Phase::Phasing: case Phase::Rendezvous: case Phase::Approach: case Phase::Hold: case Phase::FinalApproach:
+            case Phase::Docked: case Phase::Undocking: case Phase::Departing: w = busy() ? std::min(8.0, tripWarp(false)) : tripWarp(false); break;
             case Phase::ShipBurn: w = 8; break;
             case Phase::Ascent: w = alt > 11000 ? 4 : 1; break;
             case Phase::Return: w = 3; break;
-            case Phase::Entry: w = alt > 115000 ? 60 : alt > 85000 ? 6 : alt > 35000 ? 5 : alt > 3500 ? 8 : 1; break;
+            case Phase::Entry: w = alt > 115000 ? 60 : alt > 85000 ? 6 : alt > 35000 ? 5 : clamp(untilFlip(*b, alt) / 1.5, 1, 8); break;
             default: break;
         }
         return std::min(w, std::max(1.0, next / 2));
     }
+    // To the station and back: long coasts and short burns, then hours at the port. Slow enough to follow what
+    // matters, and `skip`ping never stops for a burn: it only slows down for it.
+    double tripWarp(bool skip, double early = 10) const {        // early: s of normal speed before a burn
+        const double t = sim_.time();
+        const Burn& burn = pilot_.burn();
+        const bool waiting = !pilot_.polls().empty() && pilot_.polls().back().answered < 0;       // for a go
+        const double far = length(sim_.station()->pos - sim_.stack()->pos), ahead = sim_.seenPort().ahead;
+        double w = 1;
+        switch (pilot_.phase()) {
+            case Phase::Phasing: case Phase::Rendezvous: w = skip ? 400 : 60; break;
+            case Phase::Approach: w = skip ? (far > 2000 ? 400 : 60) : far > 2000 ? 60 : 16; break;
+            case Phase::Hold: w = skip ? 60 : 8; break;
+            case Phase::FinalApproach: w = ahead > 25 ? (skip ? 30 : 6) : ahead > 4 ? (skip ? 8 : 2) : 1; break;
+            case Phase::Docked: w = sim_.station()->hatchOpen ? (skip ? 3000 : 600) : skip ? 120 : 20; break;
+            case Phase::Undocking: w = skip ? 60 : 12; break;
+            case Phase::Departing: w = far < 60 ? (skip ? 12 : 3) : skip ? 60 : 16; break;
+            default: break;
+        }
+        if (waiting) w = std::min(w, skip ? 30.0 : 3.0);
+        if (!burn.name.empty() && !burn.over) {
+            if (burn.burning) w = std::min(w, byHand() ? 1 : burn.engines ? (skip ? 10 : 3) : skip ? 30 : 8.0);
+            else if (burn.time > t - 60) w = std::min(w, std::max(byHand() ? 1.0 : skip ? 10.0 : 3.0, (burn.time - t - early) / 2));
+        }
+        return w;
+    }
+    bool travelling() const { return sim_.scenario().station && sim_.stack() && !sim_.capsule() && pilot_.phase() >= Phase::Phasing && pilot_.phase() <= Phase::Departing; }
+    // Seconds until the ship flips upright for its landing burn
+    double untilFlip(const Body& b, double alt) const { return (alt - pilot_.flipHeight() - 100) / std::max(20.0, -dot(b.vel - planet::airVelocity(b.pos), normalize(b.pos))); }
     // The person outside may see the hit coming. In a seat, or with the controls in hand, nobody does.
     bool foreseen() const { return scenario_.strike && !byHand() && !inCabin(); }
     // A new alarm or a knock ends every kind of fast forward.
     bool alert() const {
         const Panel& p = sim_.panel();
         if (p.jolt() >= 0 && sim_.time() - p.jolt() < 12) return true;
-        for (const Alert& a : p.alarms()) if (sim_.time() - a.since < 12 || (!a.acknowledged && a.active)) return true;
+        // On the way down the crew has its hands full with the landing, and an old alarm changes nothing
+        const bool falling = pilot_.phase() == Phase::Entry && !byHand();
+        for (const Alert& a : p.alarms()) if (sim_.time() - a.since < (falling ? 5 : 12) || (!falling && !a.acknowledged && a.active)) return true;
         return false;
     }
     // The crew is working on something
@@ -402,7 +442,9 @@ public:
         switch (pilot_.phase()) {
             case Phase::Ascent: case Phase::ShipBurn: return alt > 11000 && !b->has(ModuleKind::Booster);
             case Phase::Orbit: case Phase::Return: return true;
-            case Phase::Entry: return alt > 3500;
+            case Phase::Phasing: case Phase::Rendezvous: case Phase::Approach: case Phase::Hold: case Phase::Docked: case Phase::Undocking: case Phase::Departing: return true;
+            case Phase::FinalApproach: return sim_.seenPort().ahead > 4;       // the last metres play as they are
+            case Phase::Entry: return alt > (byHand() ? 3500 : pilot_.flipHeight() + 150);
             default: return false;
         }
     }
@@ -415,10 +457,14 @@ public:
             const Body* b = sim_.capsule() ? sim_.capsule() : sim_.stack();
             const double alt = b ? planet::altitude(b->pos) : 0;
             // Only as fast as a person can still steer
+            if (travelling()) return player_.throttle() > 0 ? 1 : std::max(1.0, std::min(tripWarp(true, 60), pilot_.phase() == Phase::Docked ? 3000.0 : player_.guide().near ? 8.0 : 400.0));
             const double w = player_.throttle() > 0 ? 4 : pilot_.phase() == Phase::Orbit || alt > 110000 ? 90 : sim_.capsule() ? 15 : 4;
             return std::min(w, std::max(1.0, next / 2));
         }
-        return std::min(clamp(smartWarp() * 4, 30, 120), std::max(1.0, next / 2));
+        double w = travelling() ? std::max(tripWarp(true), smartWarp()) : clamp(smartWarp() * 4, 30, sim_.scenario().station && pilot_.phase() == Phase::Orbit ? 240 : 120);
+        // Brakes softly, so that the landing burn starts at normal speed
+        if (const Body* b = sim_.stack(); b && !sim_.capsule() && pilot_.phase() == Phase::Entry) w = std::min(w, std::max(1.0, untilFlip(*b, planet::altitude(b->pos))));
+        return std::min(w, std::max(1.0, next / 2));
     }
     // Whether to offer the button: a quiet stretch that it would really shorten.
     bool canSkip() const { return quiet() && skipWarp() > normalWarp() * 1.5; }
@@ -452,6 +498,8 @@ public:
         s.pitch = axis(KEY_W, KEY_S);
         s.yaw = axis(KEY_D, KEY_A);
         s.roll = axis(KEY_E, KEY_Q);
+        s.right = axis(KEY_RIGHT, KEY_LEFT);
+        s.up = axis(KEY_UP, KEY_DOWN);
         s.throttle = double(IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) - double(IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL));
         return s;
     }
@@ -576,6 +624,7 @@ public:
         }
         if (hit(KEY_H)) opt_.hud = !opt_.hud;
         if (hit(KEY_TAB)) director_.toggleSubject();
+        if (hit(KEY_V)) setView(director_.shot == Shot::Seat ? Shot::Orbit : Shot::Seat);        // your seat, or outside
         for (const ViewKey& v : kViews) if (hit(v.key)) setView(v.shot == Shot::Free && director_.shot == Shot::Free ? Shot::Orbit : v.shot);
         if (director_.shot == Shot::Free) {
             auto axis = [](int plus, int minus) { return double(IsKeyDown(plus)) - double(IsKeyDown(minus)); };
@@ -610,8 +659,14 @@ public:
     void setVolume() { speaker_.with([this](Soundscape& s) { s.setVolume(menu_.sound ? float(menu_.volume * menu_.volume * (3 - 2 * menu_.volume)) : 0.0f); }); }
     // What the camera at `v` hears
     void listen(const View& v, double dt) {
+        // The next voice, put together before the sound is locked
+        const Talk::Line* line = atHome_ || voyage_.on() ? nullptr : cabin_.talk.speaking();
+        Synth::Speech next;
+        if (line && line->id != spoken_) { spoken_ = line->id; next = {voices_.make(line->who, line->text), line->radio, line->who == Voice::Control}; }
         const Listener ear{v.pos, v.forward, v.up, v.ear == Ear::Hull, v.ear == Ear::Cabin};
         speaker_.with([&](Soundscape& s) {
+            if (next.pcm) s.say(std::move(next));
+            if (line) s.setVoice(ear.inCabin ? 1.0f : line->radio ? 0.65f : 0.0f, line->who == Voice::Control ? float(1 - cabin_.talk.signal()) : 0.0f);
             if (atHome_) s.waiting(ear, dt);
             else if (voyage_.on()) s.setPaused(true);       // no air out there to carry a sound
             else if (paused_ || menu_.isOpen() || next_) s.setPaused(!menu_.tuning());   // the settings hold the last sound, to judge the volume by
@@ -625,7 +680,7 @@ public:
         filmed_ = clock_;
         if (!feed_.id) { feed_ = LoadRenderTexture(640, 310); SetTextureFilter(feed_.texture, TEXTURE_FILTER_BILINEAR); }
         View v;
-        if (!Director::hullView(cabin_.cockpit.feedShot(sim_), sim_, blend, v)) {
+        if (!(cabin_.cockpit.showsDocking() && Cockpit::dockingView(sim_, blend, v)) && !Director::hullView(cabin_.cockpit.feedShot(sim_), sim_, blend, v)) {
             BeginTextureMode(feed_); ClearBackground({4, 7, 11, 255}); EndTextureMode();
             return;
         }
@@ -685,7 +740,7 @@ public:
             if (!inSeat() && byHand() && !help_) hud_.drawFlying(sim_, player_);
             if (!paused_ && canSkip()) hud_.drawSkip(fast_, !canvas_.id && CheckCollisionPointRec(GetMousePosition(), hud_.skipButton()));
         }
-        if (inCabin() && opt_.hud && !menu_.isOpen()) cabin_.drawTalk(hud_);
+        if (!atHome_ && !voyage_.on() && opt_.hud && !menu_.isOpen()) cabin_.drawTalk(hud_, inCabin());
         if (inSeat() && opt_.hud && !menu_.isOpen() && !help_) cabin_.drawSeat(hud_, sim_, mouse_, canvas_.id ? !opt_.mouse.empty() : !IsCursorHidden());
         if (inSeat() && canvas_.id && !opt_.mouse.empty()) {       // a recording has no pointer of its own
             const float u = float(hud_.height) / 1080.0f, x = mouse_.x, y = mouse_.y;
@@ -780,6 +835,8 @@ private:
     double dragged_ = 0;           // how far the mouse has gone since it was pressed, pixels
     Director director_;
     Cabin cabin_;
+    Voices voices_;
+    int spoken_ = 0;                  // the last line that was given to the sound
     VoyageView voyage_;
     Hud hud_;
     Speaker speaker_;

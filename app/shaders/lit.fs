@@ -165,6 +165,25 @@ void main() {
         rough = 1.0;
     } else if (mat == 15) {          // gold foil
         n = normalize(n + (vec3(noise3(vLocal * 11.0), noise3(vLocal * 11.0 + 31.0), noise3(vLocal * 11.0 + 67.0)) - 0.5) * 0.9);
+    } else if (mat == 16) {          // solar cells: small squares in strings, held by a pale frame
+        vec2 cell = vUv / 0.18, f = abs(fract(cell) - 0.5);
+        float seen = smoothstep(0.09, 0.03, pixel);
+        float line = max(f.x, f.y);
+        albedo *= 0.80 + 0.35 * mix(0.5, hash3(ivec3(floor(cell), 5)), seen);
+        albedo = mix(albedo, vec3(0.34, 0.30, 0.24), smoothstep(0.44, 0.49, line) * seen * 0.7);
+        vec2 strip = abs(fract(vUv / vec2(2.3, 1.08)) - 0.5);
+        albedo = mix(albedo, vec3(0.40, 0.36, 0.30), max(smoothstep(0.482, 0.490, strip.x), smoothstep(0.470, 0.485, strip.y)) * smoothstep(0.35, 0.08, pixel) * 0.8);
+        n = normalize(n + 0.03 * (noise2(vUv * vec2(0.4, 0.9)) - 0.5) * vec3(1.0, 1.0, 1.0));
+        coat = vColor.b > vColor.r ? 1.0 : 0.0;
+    } else if (mat == 17) {          // quilted cloth panels over the pressure shell
+        vec2 cell = vec2(vUv.x / 1.05, vUv.y / 1.30);
+        vec2 f = abs(fract(cell) - 0.5);
+        float seen = smoothstep(0.05, 0.012, pixel), tone = hash3(ivec3(floor(cell), 13));
+        albedo *= 0.84 + 0.18 * tone;
+        albedo *= 1.0 - 0.45 * max(smoothstep(0.478, 0.492, f.x), smoothstep(0.482, 0.494, f.y)) * smoothstep(0.12, 0.03, pixel);
+        vec2 q = fract(vUv / 0.21) - 0.5;
+        n = normalize(n + (vec3(noise3(vLocal * 3.7), noise3(vLocal * 3.7 + 31.0), noise3(vLocal * 3.7 + 67.0)) - 0.5) * 0.16 * seen);
+        albedo *= 1.0 - 0.10 * smoothstep(0.36, 0.5, max(abs(q.x), abs(q.y))) * seen;
     } else if (mat == 13) {          // dark glazing
         coat = 1.0;
         vec2 cell = floor(vec2(vLocal.x + vLocal.z, vLocal.y) / vec2(2.4, 3.0));
@@ -201,6 +220,14 @@ void main() {
     float G = 0.25 / ((ndl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
     vec3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, H), 0.0), 5.0);
     vec3 color = ((1.0 - F) * (1.0 - metal) * albedo + min(D * G, 60.0) * F) * sun * ndl * lit * 4.3;
+
+    vec3 moon = moonlightAt(h, up);
+    if (moon.b > 0.0) {               // no shadows from the Moon, only a side that is dark
+        vec3 m = moonDir();
+        float ml = max(dot(n, m), 0.0), mh = max(dot(n, normalize(v + m)), 0.0);
+        float md = mh * mh * (a * a - 1.0) + 1.0;
+        color += (albedo * (1.0 - metal) + min(a * a / (PI * md * md) * 0.25, 20.0) * f0) * moon * ml * 4.3;
+    }
 
     // Everything that is not direct sun
     float skyward = 0.5 + 0.5 * dot(n, up);

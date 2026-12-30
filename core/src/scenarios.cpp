@@ -29,6 +29,7 @@ const char* name(ShipFate f) {
         case ShipFate::Recovered: return "Recovered";
         case ShipFate::Damaged: return "Recovered, damaged";
         case ShipFate::Lost: return "Lost";
+        case ShipFate::Docked: return "At the station";
     }
     return "";
 }
@@ -47,7 +48,8 @@ const std::vector<Scenario>& scenarios() {
     using M = ModuleKind;
     const StartPoint pad = StartPoint::Pad, orbit = StartPoint::Orbit;
     static const std::vector<Scenario> list = {
-        {"orbit-strike", "First flight", "Launch, once round the planet, and home. That is the plan.", pad, {}, true, true},
+        {"station", "Station delivery", "Four people and two tonnes of supplies for the space station.", pad, {}, true, true, true},
+        {"orbit-strike", "First flight", "Launch, once round the planet, and home. That is the plan.", pad, {}, false, true},
         {"nominal", "A good day", "Launch, one orbit, and home again.", pad, {}},
         {"meteor-ascent", "Struck on the way up", "A space rock tears open the booster a minute after launch.", pad,
          {{H::Meteoroid, 62, 0.75, M::Booster, 0.12, 0.8, 20, 500, 0.25, 0, 3, true}}},

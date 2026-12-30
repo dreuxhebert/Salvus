@@ -7,7 +7,11 @@
 namespace salvus {
 
 enum class Phase {
-    Countdown, Ascent, ShipBurn, Orbit, Deorbit, Return, Entry, Landing, Down, Lost
+    Countdown, Ascent, ShipBurn,
+    // To the station and away again: circling below to catch up, the burns that raise the orbit to it,
+    // the last kilometres, waiting at a hold point, straight in along the port's axis
+    Phasing, Rendezvous, Approach, Hold, FinalApproach, Docked, Undocking, Departing,
+    Orbit, Deorbit, Return, Entry, Landing, Down, Lost
 };
 const char* name(Phase p);
 
@@ -35,6 +39,40 @@ struct Emergency {
     double air = 0;             // dynamic pressure, Pa
     bool thinAir = false;       // safe to split
     Plan choice = Plan::Judge;  // Judge while still making up its mind
+};
+
+// The next burn, as the flight computer worked it out and the crew reads it back.
+struct Burn {
+    std::string name;           // empty: none planned
+    double time = 0;            // mission seconds of the start
+    double wanted = 0, done = 0;    // m/s
+    Vec3 direction;             // inertial
+    bool engines = false;       // the ship's engines, else the steering jets
+    bool burning = false, over = false;
+};
+
+// Points where nobody goes on without a go. Decided here from the panel; radio and screens only tell it.
+enum class Gate { Rendezvous, Approach, KeepOut, Docking, Hatch, Undock, Deorbit };
+const char* name(Gate g);
+struct Poll {
+    Gate gate{};
+    double asked = 0, answered = -1;    // mission seconds, answered < 0 while everybody thinks
+    bool go = false;
+    std::string reason;                 // in words, from readings only
+};
+
+// What the hands on the sticks do right now, -1..1 along the pilot's own right, up and ahead.
+struct Sticks {
+    Vec3 push;                  // left hand: slide right, up, ahead
+    Vec3 turn;                  // right hand: pitch up, yaw right, roll clockwise
+    bool byHand = false;        // the pilot flies, not the computer
+};
+
+// Where the ship should be brought to near the station, as the port sees it: x right, y up, z out in front.
+struct Goal {
+    bool on = false;
+    Vec3 at;
+    double within = 0, slower = 0;      // m and m/s that count as there
 };
 
 struct Decision { double time = 0; std::string text; };
@@ -65,7 +103,16 @@ public:
     double decisionTime() const { return decisionTime_; }
     const std::vector<Decision>& decisions() const { return decisions_; }
     const Emergency& emergency() const { return emergency_; }
+    double flipHeight() const { return flipHeight_; }   // where the landing burn begins, m
     bool diverted() const { return divert_; }   // comes down away from the base
+    const Burn& burn() const { return burn_; }
+    const std::vector<Poll>& polls() const { return polls_; }   // oldest first
+    const Sticks& sticks() const { return sticks_; }
+    void show(const Sticks& hands) { sticks_ = hands; }         // while a person flies: what their hands do
+    const Goal& goal() const { return goal_; }
+    const Vec3& burnLeft() const { return trip_.left; }         // m/s of burn() still to come, inertial
+    double undockAt() const { return trip_.undockAt; }          // mission seconds, huge until that is planned
+    bool fitForHome(const Sim& sim, const Body& b, std::string& why) const;     // would the ship bring everybody home and land?
     Verdict explain(const Sim& sim) const;      // once the flight is over
 
     Plan plan = Plan::Judge;                    // kept by reset()
@@ -84,13 +131,69 @@ private:
     void aimEntry(const Body& b, double t);
     void decide(const Sim& sim, const std::string& text);
     void catchUp(const Sim& sim);              // make the phase fit what the rocket is really doing
+    // To the station, in rendezvous.cpp. The crew knows where both ships are the way real ones do, from
+    // satellite navigation. From the last kilometre on it flies by what the docking sensors say.
+    enum class Leg {
+        WaitBoost, Climb, WaitTransfer, Transfer, WaitApproach, Approach,       // burns and the coasts between them
+        Below, Around, Ahead, In, Short, Last, BackOut,                         // hold points and the ways between them
+        Secure, Visit, Leave, Clear, Free                                       // docked, and away again
+    };
+    struct Trip {
+        Leg leg = Leg::WaitBoost;
+        double since = 0;                  // mission seconds this leg began
+        double arrive = 0;                 // when the coast ends
+        Vec3 left;                         // m/s the burn still has to give, inertial
+        bool corrected = false, planned = false;
+        double nextPlan = 0, cutAt = 0;
+        double nextStick = 0;              // when the pilot looks at the gauges again
+        Vec3 pulse, pulseEnd;              // m/s^2 along the ship's axes, and until when for each
+        double steadyFor = 0;
+        int tries = 0;
+        double undockAt = 1e18;
+        bool toldWait = false;
+        double nextLook = 0;               // when they weigh it up again
+        double unfit = 0;                  // s the ship has not been fit to go near the station
+        double settledAt = -1;             // when they last talked about what is broken, and went on
+    };
+    static constexpr double kGoHome = 2.1 * 3600;       // s from undocking to the pass over the base
+    struct Near { Vec3 pos, vel; };        // m along the orbit, up, to the right, measured from the station round the planet
+    static Near nearStation(const Station& s, const Vec3& pos, const Vec3& vel);
+    void flyStation(Sim& sim, const Body& b, Command& c);
+    void go(const Sim& sim, Leg leg, Phase phase);
+    void planBurn(const Body& b, const std::string& name, double when, const Vec3& speed);
+    bool flyBurn(const Sim& sim, const Body& b, Command& c);
+    Vec3 aimAt(const Sim& sim, Vec3 pos, Vec3 vel, double t, double arrive, const Vec3& target, Vec3* speedThere = nullptr) const;
+    void planBoost(const Sim& sim, const Body& b);
+    void slide(const Sim& sim, const Body& b, Command& c, const Vec3& wanted, bool byHand);
+    // Is it still wise? In choices.cpp
+    void judgeStation(Sim& sim, const Body& b, Command& c);
+    void judgeVisit(Sim& sim);
+    int lastOnes(const Sim& sim, std::string& what) const;     // how many things have no spare left
+    double dockAt(const Sim& sim) const;                       // mission seconds of the first touch, if all goes well
+    void depart(const Sim& sim, const Body& b);
+    void burnMissed(const Sim& sim, const Trip& before, Phase phase);
+    void turnBack(Sim& sim, const Body& b, const std::string& why);
+    bool travelling() const { return phase_ >= Phase::Phasing && phase_ <= Phase::Departing; }
+    bool circling() const { return travelling() || phase_ == Phase::Orbit; }
+    bool atPort() const { return phase_ == Phase::Docked || phase_ == Phase::Undocking; }
+    int ask(const Sim& sim, Gate g);       // 1 go, 0 still waiting for the answer, -1 no go
+    bool fit(const Sim& sim, Gate g, std::string& why) const;
+    bool portDoubt(const Sim& sim) const;
+    void secure(Sim& sim);
+    double asideAt(const Body& b, double t) const;
+    double passHome(const Body& b, double next, double descent) const;
+    double nextPass(const Sim& sim, double from, double* aside = nullptr) const;
+
     // Trouble in orbit, in procedures.cpp. The crew reads the panel, works through the book step by
     // step like people do, and works out how long everything lasts. It never sees a cause.
     struct Job { AlarmId id; int step = 0; double ready = 0; bool asked = false; };
     void workThePanel(Sim& sim);
     void judgeOrbit(Sim& sim, const Body& b, Command& c);
     bool answer(const Sim& sim, Ask a) const;
-    double lastsUntil(const Sim& sim, std::string& what) const;   // mission seconds by which the crew must be on the way down
+    // Mission seconds by which the crew must be on the way down, or safe on the station
+    double lastsUntil(const Sim& sim, std::string& what, bool toStation = false) const;
+    struct Pass { Impact hit; double miss = 0, start = 1e18; };     // a burn now, how far it falls short of the base, when to burn instead
+    Pass lookHome(const Body& b, double t) const;
     Vec3 siteUp() const;
     Verdict explainStrike(const Sim& sim) const;
     void enter(const Sim& sim, Phase p) { phase_ = p; phaseStart_ = nextPredict_ = sim.time(); }
@@ -116,6 +219,7 @@ private:
 
     // Where it comes down: the base, or land under the path when there is no time to wait for that
     Vec3 site_ = planet::kLandingSite;
+    double flipHeight_ = 700;
     bool divert_ = false;
     double homeAt_ = 1e18;             // mission seconds of the next chance to head for the base
     bool hands_ = true;                // may press switches. False while a person flies
@@ -126,9 +230,18 @@ private:
     AlarmId firstAlarm_ = AlarmId::Count;
     int nextCheck_ = 0;
     double sorted_ = -1;               // the last comparison of sensors they acted on
+    double heldAt_ = 0, pickedAt_ = 0; // when the nose last was where it should be, and when they last picked a gyro
+    double starsAt_ = -1e9;            // a look at the stars, to compare the gyros with
+    Quat stars_;
     double nextJudge_ = 0;
     Switch trial_ = Switch::Count;     // the thruster group that is shut to see whether it was the one
     std::string shortOf_;              // what runs out first, once they have said so
+
+    Trip trip_;
+    Burn burn_;
+    std::vector<Poll> polls_;
+    Sticks sticks_;
+    Goal goal_;
 
     Command advice_[2];
     bool wouldEscape_ = false;

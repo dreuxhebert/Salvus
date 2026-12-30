@@ -209,6 +209,43 @@ void Hud::emergency(const Sim& sim, const Emergency& e, float x, float y) {
     }
 }
 
+// Where the station is, how fast it comes closer, and what the crew does next.
+void Hud::trip(const Sim& sim, const Autopilot& pilot, float x, float y) {
+    const float u = u_;
+    const Station& s = *sim.station();
+    const double t = sim.time();
+    auto wait = [](double seconds) {
+        const int left = int(std::max(0.0, seconds));
+        return left >= 3600 ? print("%.0f h ", left / 3600) + print("%.0f min", left / 60 % 60) : print("%.0f:", left / 60) + print("%02.0f", left % 60);
+    };
+    text("SPACE STATION", x, y, 22, kDim);
+    std::string next;
+    if (s.link == Link::Free) {
+        const Relative at = sim.portInSight() ? sim.seenPort() : station::look(s, *sim.stack());
+        const bool near = at.range < 1000;
+        text(near ? print(at.range < 100 ? "%.1f" : "%.0f", at.range) : print(at.range < 100000 ? "%.1f" : "%.0f", at.range / 1000), x, y + 22 * u, 66, kText, true);
+        text(near ? "m to the port" : "km away", x, y + 88 * u, 24, kDim);
+        text(print(std::abs(at.rate) < 10 ? "%.2f" : "%.0f", std::abs(at.rate)), x + 210 * u, y + 22 * u, 66, kText, true);
+        text(at.rate <= 0 ? "m/s closing" : "m/s opening", x + 210 * u, y + 88 * u, 24, kDim);
+        const Burn& b = pilot.burn();
+        if (b.burning) next = b.name + print(" burn, %.1f", b.done) + print(" of %.1f m/s", b.wanted);
+        else if (!b.name.empty() && !b.over && b.time > t) next = b.name + " burn in " + wait(b.time - t) + print(", %.1f m/s", b.wanted);
+    } else {
+        text(print("%.0f%%", s.unloaded * 100), x, y + 22 * u, 66, kText, true);
+        text("supplies delivered", x, y + 88 * u, 24, kDim);
+        if (s.link == Link::Captured) next = s.ring > 0 ? "Pulling the ship in" : "Closing the hooks";
+        else if (s.crewInside) next = "Everybody is safe on the station";
+        else if (sim.panel().check(Check::Seal).running) next = "Checking the seal, " + wait(sim.panel().check(Check::Seal).ends - t) + " left";
+        else if (s.hatchOpen && pilot.undockAt() < 1e17 && pilot.undockAt() > t) next = "Undocking in " + wait(pilot.undockAt() - t);
+    }
+    if (!pilot.polls().empty()) {
+        const Poll& p = pilot.polls().back();
+        if (p.answered < 0) next = std::string("Go or no go for ") + name(p.gate) + "?";
+        else if (t - p.answered < 8) next = std::string(p.go ? "Go for " : "No go for ") + name(p.gate);
+    }
+    if (!next.empty()) text(next, x, y - 34 * u, 27, kText, true);
+}
+
 // Who survived, what decided it and when.
 void Hud::ending(const Sim& sim, const Autopilot& pilot) {
     const Outcome& o = sim.outcome();
@@ -222,7 +259,7 @@ void Hud::ending(const Sim& sim, const Autopilot& pilot) {
     const float reason = paragraph(v.reason, 0, 0, 30, inner, BLANK);
     float list = 0;
     for (const Decision& m : shown) list += paragraph(m.text, 0, 0, 24, inner - 130 * u, BLANK) + 6 * u;
-    const float tall = 24 * u + 58 * u + reason + 18 * u + 50 * u + (shown.empty() ? 0 : 46 * u + list) + 58 * u;
+    const float tall = 24 * u + 58 * u + reason + 18 * u + 50 * u + (o.delivery ? 38 * u : 0) + (shown.empty() ? 0 : 46 * u + list) + 58 * u;
     const float px = 48 * u, py = std::max(120 * u, float(height) * 0.46f - tall / 2), x = px + 32 * u;
     DrawRectangleRounded({px, py, wide, tall}, 0.03f, 8, Fade(Color{8, 12, 18, 255}, 0.86f * a));
     const Color plain = Fade(kText, a), dim = Fade(kDim, a);
@@ -234,6 +271,13 @@ void Hud::ending(const Sim& sim, const Autopilot& pilot) {
     text(std::string("Crew: ") + name(o.crew), x, y, 28, Fade(lost ? kBad : o.crew == CrewFate::Safe ? kGood : kAccent, a), true);
     text(std::string("Ship: ") + name(o.ship), x + 280 * u, y, 28, Fade(o.ship == ShipFate::Lost ? kBad : kGood, a), true);
     text(print("Score %.0f / 100", o.score()), px + wide - 32 * u, y, 28, plain, true, 1);
+    if (o.delivery) {
+        y += 38 * u;
+        const bool hurt = o.stationHull < 0.995;
+        text(o.delivered > 0.995 ? "Supplies: all delivered" : o.delivered > 0 ? print("Supplies: %.0f%% delivered", o.delivered * 100) : "Supplies: not delivered", x, y, 28,
+             Fade(o.delivered > 0.995 ? kGood : kAccent, a), true);
+        text(hurt ? print("Station: %.0f%% damaged", (1 - o.stationHull) * 100) : "Station: unharmed", x + 420 * u, y, 28, Fade(hurt ? kBad : kGood, a), true);
+    }
     y += 50 * u;
     if (!shown.empty()) {
         DrawRectangleRec({x, y, inner, 1.5f * u}, Fade(WHITE, 0.2f * a));
@@ -283,6 +327,7 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
         text("g", x + 430 * u, y + 88 * u, 24, kDim);
     };
     if (main) stats(*main, pad, main == cap ? "CAPSULE" : main->has(ModuleKind::Booster) ? "BOOSTER + SHIP" : "SHIP");
+    if (flier != Flier::You && ship && !cap && sim.station() && pilot.phase() >= Phase::Phasing && pilot.phase() <= Phase::Departing && !sim.outcome().finished) trip(sim, pilot, pad + 640 * u, h - 176 * u);
     if (ship && cap && !ship->atRest() && !cap->atRest()) stats(*cap, pad + 620 * u, "CAPSULE");
 
     // Diagram and condition. In orbit only what the flight computer knows about itself
@@ -350,10 +395,10 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
 
     text(paused ? "Paused" : warp < 0.99 ? "Slow motion" : warp != 1 ? print("%.0fx time", warp) : "", w - pad, 34 * u, 28, kAccent, true, 1);
     const ViewKey* key = findView(director.shot);
-    text((key ? std::string(1, key->key) + "   " : "") + name(director.shot) + (director.shot == Shot::Auto ? std::string(": ") + name(director.current()) : ""), w - pad, 66 * u, 22, kDim, false, 1);
-    views(director);
+    text((key ? std::string(1, key->key) + "   " : "") + Director::label(director.shot, sim) + (director.shot == Shot::Auto ? std::string(": ") + Director::label(director.current(), sim) : ""), w - pad, 66 * u, 22, kDim, false, 1);
+    views(director, sim);
     text(sim.scenario().title, pad, 34 * u, 32, kText, true);
-    text(flier == Flier::You ? "Esc menu   F1 help   Y let the crew fly" : "Esc menu   F1 help   Y take the controls", pad, 72 * u, 20, Fade(kDim, 0.8f));
+    text(flier == Flier::You ? "Esc menu   F1 help   V cockpit   Y let the crew fly" : "Esc menu   F1 help   V cockpit   Y take the controls", pad, 72 * u, 20, Fade(kDim, 0.8f));
 
     // Final result, once the dust has had a moment to settle
     if (!sim.outcome().finished) finishedAt_ = -1;
@@ -367,12 +412,13 @@ void Hud::drawFlying(const Sim& sim, const Player& player) {
     const float u = u_ = float(height) / 1080.0f, h = float(height), w = float(width);
     if (g.title.empty()) return;
     const Color dark{8, 12, 18, 255}, ink{14, 15, 17, 255};
-    const float wide = g.steer ? 760 * u : 640 * u, x = std::min(w / 2 - wide / 2 + (g.steer ? 170 * u : 0), w - wide - 330 * u);
+    const float side = g.near ? 484 : g.steer ? 306 : 24;            // what the instruments take
+    const float wide = g.near ? 940 * u : g.steer ? 760 * u : 640 * u, x = std::min(w / 2 - wide / 2 + (g.steer ? 170 * u : 0), w - wide - 350 * u);
 
     // The next step and why, above the dial
-    const float inner = wide - (g.steer ? 330 : 48) * u, tall = g.steer ? 262 * u : 172 * u, y = h - tall - 28 * u;
+    const float inner = wide - (side + 24) * u, tall = g.steer ? 262 * u : 172 * u, y = h - tall - 28 * u;
     DrawRectangleRounded({x, y, wide, tall}, 0.06f, 8, Fade(dark, 0.72f));
-    const float tx = x + (g.steer ? 306 : 24) * u;
+    const float tx = x + side * u;
     text(g.title, tx, y + 16 * u, 36, kText, true);
     paragraph(g.text, tx, y + 58 * u, 25, inner, kDim);
     if (!g.step.empty()) {
@@ -390,6 +436,7 @@ void Hud::drawFlying(const Sim& sim, const Player& player) {
         DrawRectangleRounded({w / 2 - ww / 2, y - 62 * u, ww, 48 * u}, 0.25f, 8, Fade(g.escape ? kBad : dark, 0.85f));
         text(g.warning, w / 2, y - 54 * u, 30, kText, true, 0.5f);
     }
+    if (g.near) { drawSliding(g, x, y); return; }
     if (!g.steer) return;
 
     // The dial. Its middle is where the nose points now, the ring is where to go.
@@ -433,6 +480,52 @@ void Hud::drawFlying(const Sim& sim, const Player& player) {
     }
 }
 
+void Hud::drawSliding(const Player::Guide& g, float x, float y) {
+    const float u = u_, R = 104 * u;
+    const Vector2 c{x + 124 * u, y + 130 * u};
+    // Rings at 10 cm, 1 m, 10 m and 100 m, so that both the way in and the last centimetres can be seen
+    auto reach = [&](double metres) { return R * float(std::min(1.0, std::log1p(metres / 0.05) / std::log1p(100 / 0.05))); };
+    DrawCircleV(c, R + 8 * u, Fade(BLACK, 0.45f));
+    for (double m : {0.1, 1.0, 10.0, 100.0}) DrawRing(c, reach(m) - 0.8f * u, reach(m) + 0.8f * u, 0, 360, 64, Fade(WHITE, m == 100 ? 0.55f : 0.18f));
+    DrawLineEx({c.x - R, c.y}, {c.x + R, c.y}, u, Fade(WHITE, 0.16f));
+    DrawLineEx({c.x, c.y - R}, {c.x, c.y + R}, u, Fade(WHITE, 0.16f));
+    const double off = std::hypot(g.away.x, g.away.y), slide = std::hypot(g.speed.x, g.speed.y);
+    const Color there = off < std::max(0.1, 0.5 * g.within) ? kGood : kAccent;
+    const Vector2 at = off < 1e-6 ? c : Vector2{c.x + reach(off) * float(g.away.x / off), c.y - reach(off) * float(g.away.y / off)};
+    DrawRing(at, 11 * u, 15 * u, 0, 360, 32, there);
+    if (slide > 0.002) {        // where the ship drifts
+        const float l = R * float(std::min(1.0, std::sqrt(slide)));
+        DrawLineEx(c, {c.x + l * float(g.speed.x / slide), c.y - l * float(g.speed.y / slide)}, 3 * u, kText);
+    }
+    DrawLineEx({c.x - 9 * u, c.y}, {c.x + 9 * u, c.y}, 3 * u, kText);
+    DrawLineEx({c.x, c.y - 9 * u}, {c.x, c.y + 9 * u}, 3 * u, kText);
+
+    float line = y + 18 * u;
+    const float left = x + 254 * u, mid = x + 376 * u, right = x + 462 * u;
+    text("m to go", mid, line, 19, kDim, false, 1);
+    text("m/s", right, line, 19, kDim, false, 1);
+    line += 25 * u;
+    auto row = [&](const char* name, double metres, double speed) {
+        text(name, left, line, 23, kDim);
+        text(print(std::abs(metres) < 100 ? "%+.2f" : "%+.0f", metres), mid, line, 25, std::abs(metres) < std::max(0.1, g.within) ? kGood : kText, true, 1);
+        text(print("%+.2f", speed), right, line, 25, std::abs(speed) < std::max(0.03, g.slower) ? kGood : kText, true, 1);
+        line += 32 * u;
+    };
+    row("Ahead", g.away.z, g.speed.z);
+    row("Right", g.away.x, g.speed.x);
+    row("Up", g.away.y, g.speed.y);
+    line += 6 * u;
+    if (!g.facing) { paragraph("The nose is not on the port yet", left, line, 21, 208 * u, kDim); return; }
+    text("degrees to turn", left, line, 19, kDim);
+    line += 24 * u;
+    const std::pair<const char*, double> turns[] = {{"Up", g.tilt.x}, {"Right", g.tilt.y}, {"Roll", g.tilt.z}};
+    for (int i = 0; i < 3; ++i) {
+        const float at_x = left + float(i) * 72 * u;
+        text(turns[i].first, at_x, line, 19, kDim);
+        text(print("%+.1f", turns[i].second / kDeg), at_x, line + 20 * u, 24, std::abs(turns[i].second) < station::kMostTilt * 0.6 ? kGood : kText, true);
+    }
+}
+
 Rectangle Hud::skipButton() const {
     const float u = float(height) / 1080.0f;
     if (seat) return {float(width) - 364 * u, float(height) - 88 * u, 340 * u, 64 * u};
@@ -458,7 +551,7 @@ void Hud::drawSkip(bool on, bool hovered) {
 }
 
 // The list of cameras, for a few seconds after a flight starts or the view changes.
-void Hud::views(const Director& director) {
+void Hud::views(const Director& director, const Sim& sim) {
     const float a = float(clamp((5.5 - director.sincePick()) / 0.8, 0, 1)), u = u_;
     if (a <= 0) return;
     const float row = 34 * u, x = 48 * u, wide = 300 * u;
@@ -469,7 +562,7 @@ void Hud::views(const Director& director) {
         if (on) DrawRectangleRec({x - 4 * u, y, wide + 8 * u, row - 2 * u}, Fade(WHITE, 0.94f * a));
         const Color ink = on ? Color{14, 15, 17, 255} : kText;
         text(std::string(1, v.key), x + 16 * u, y + 3 * u, 26, Fade(ink, a), true, 0.5f);
-        text(name(v.shot), x + 42 * u, y + 3 * u, 26, Fade(ink, a), on);
+        text(Director::label(v.shot, sim), x + 42 * u, y + 3 * u, 26, Fade(ink, a), on);
         y += row;
     }
 }
@@ -506,12 +599,12 @@ void Hud::drawHelp() {
         {"Esc", "Pause and menu"}, {"M", "Mission select"}, {"R", "Fly this mission again, with new luck"}, {"Space", "Pause"},
         {", and .", "Slow down, speed up time"}, {"F", "Fast forward, in slow moments"}, {"T", "Skip the quiet parts automatically"},
         {"B, - and =", "Sound on or off, quieter, louder"}, {"L", "Time of day"}, {"G", "Graphics quality"}, {"C", "Cinema bars"},
-        {"Tab", "Follow the ship or the capsule"},
+        {"V", "Your seat in the cockpit, and back outside"}, {"Tab", "Follow the ship or the capsule"},
         {"H", "Hide all text, for recording"}, {"P", "Save a screenshot"}, {"F11", "Borderless full screen or window"}};
     const char* mouse[][2] = {{"Drag", "Move round the rocket, or turn a fixed camera"}, {"Wheel", "Zoom"}, {"Right drag", "Look higher or lower along the rocket"}, {"Same key again", "Put the camera back"}};
     const float col = 700 * u, pw = 2 * col + 72 * u, x = w / 2 - pw / 2;
     const size_t right = kViews.size() + std::size(mouse) + 1;
-    const float top = 118 * u + float(std::max(std::size(rows), right)) * 38 * u, ph = top + 142 * u;
+    const float top = 118 * u + float(std::max(std::size(rows), right)) * 38 * u, ph = top + 184 * u;
     float y = h / 2 - ph / 2;
     DrawRectangleRounded({x, y, pw, ph}, 0.04f, 8, Color{8, 12, 18, 225});
     text("Controls", x + 36 * u, y + 20 * u, 34, kText, true);
@@ -538,7 +631,7 @@ void Hud::drawHelp() {
     }
     // Flying it yourself: a strip along the bottom
     const char* fly[][2] = {
-        {"W S", "Nose over, nose up"}, {"A D", "Nose left, right"}, {"Q E", "Roll"}, {"Shift Ctrl", "Throttle up, down"},
+        {"W S", "Nose over, nose up"}, {"A D", "Nose left, right"}, {"Q E", "Roll"}, {"Shift Ctrl", "Throttle, or ahead, back"}, {"Arrows", "Thrusters sideways"},
         {"Enter", "Do the next step"}, {"Backspace", "Escape in the capsule"}, {"Z X", "Full power, engines off"}, {"O", "Steer for me"},
         {"Y", "You or the crew"}, {"I", "Safety limits on or off"}};
     const float base = h / 2 - ph / 2 + top - 18 * u, cell = (pw - 72 * u) / 4;

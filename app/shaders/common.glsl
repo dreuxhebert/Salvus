@@ -141,6 +141,21 @@ vec3 sunlightAt(float h, vec3 up) {
     float odM = AIR_HM * airMass(R / AIR_HM, h / AIR_HM, c);
     return exp(-(BETA_R * odR + BETA_O * odR + BETA_M * 1.1 * odM));
 }
+// A full Moon, opposite the Sun, so it is up wherever it is night. Far brighter than the real one
+// compared to the Sun, as eyes that are used to the dark see it. Trips to other worlds have none.
+const vec3 MOON_TINT = vec3(0.58, 0.74, 1.0);
+vec3 moonDir() { return normalize(vec3(0.10, 0.0, 0.28) - uSun); }
+float nightAt(float h, vec3 up) {
+#ifdef WORLD
+    return 0.0;
+#endif
+    float dip = sqrt(2.0 * max(h, 0.0) / R);       // from high up the horizon lies lower
+    return smoothstep(0.02, -0.14, dot(up, uSun) + dip);
+}
+vec3 moonlightAt(float h, vec3 up) {
+    float dip = sqrt(2.0 * max(h, 0.0) / R);
+    return MOON_TINT * 0.040 * nightAt(h, up) * smoothstep(-0.03, 0.10, dot(up, moonDir()) + dip);
+}
 // Light scattered into the view between the camera and distance tmax. T is what survives.
 vec3 airLight(vec3 dir, float tmax, int steps, out vec3 T) {
     T = vec3(1.0);
@@ -173,6 +188,9 @@ vec3 airLight(vec3 dir, float tmax, int steps, out vec3 T) {
         sumM += view * sun * dM;
         float c = dot(upAt(p), uSun);
         ms += view * dR * (sqrt(sun) * smoothstep(-0.12, 0.15, c) + vec3(0.30, 0.36, 0.42) * smoothstep(-0.20, -0.02, c) * smoothstep(0.16, 0.0, c));   // second part: the blue hour
+#ifndef WORLD
+        ms += view * dR * MOON_TINT * 0.065 * smoothstep(0.0, -0.20, c);      // moonlit air
+#endif
         odR += dR; odM += dM;
     }
     T = exp(-((BETA_R + BETA_O) * odR + BETA_M * 1.1 * odM));
@@ -191,7 +209,7 @@ vec3 skyAmbient(float h, vec3 up) {
 #endif
     float day = smoothstep(-0.20, 0.35, c);
     vec3 low = mix(vec3(0.25, 0.28, 0.43), vec3(0.18, 0.30, 0.62), smoothstep(0.0, 0.45, c));
-    return mix(low, vec3(0.05, 0.08, 0.16), 1.0 - exp(-max(h, 0.0) / 16000.0)) * day * 1.7 + vec3(0.0022, 0.0034, 0.0075);
+    return mix(low, vec3(0.05, 0.08, 0.16), 1.0 - exp(-max(h, 0.0) / 16000.0)) * day * 1.7 + vec3(0.0022, 0.0034, 0.0075) + moonlightAt(h, up) * 0.35;
 }
 // What a shiny surface sees in a direction: sky gradient, glow around the sun, ground below.
 vec3 surroundings(vec3 r, vec3 up, float h, float rough, vec3 sun, vec3 amb) {
