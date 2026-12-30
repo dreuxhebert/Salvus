@@ -48,7 +48,7 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 | 0 | Automatic: cuts between shots by itself. Drag or zoom to take over |
 | V | Free camera: WASD to move, Q and E for down and up, Shift for fast, Ctrl for slow, drag to look |
 | Mouse drag, wheel | Work in every view: a fixed camera turns on its mount and zooms. Press its key again to put it back |
-| B, - and = | Sound on or off, quieter, louder |
+| B, - and = | Sound on or off, quieter, louder (or the slider under **Settings** in the menu) |
 | L | Time of day: morning, day, sunset, twilight |
 | G | Graphics quality: low, medium, high, ultra |
 | C | Widescreen cinema bars |
