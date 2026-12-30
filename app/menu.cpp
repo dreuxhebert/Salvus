@@ -12,7 +12,7 @@ namespace {
 const Color kText{242, 243, 245, 255}, kDim{196, 202, 210, 255}, kInk{14, 15, 17, 255}, kInkDim{84, 88, 94, 255};
 
 struct Entry { const char* label; const char* about; };
-const Entry kHome[] = {{"PLAY", "First flight"},
+const Entry kHome[] = {{"PLAY", "Station delivery"},
                        {"MISSION SELECT", ""},
                        {"EXPLORE THE PLANETS", "Later"},
                        {"SETTINGS", ""},
@@ -209,7 +209,7 @@ void Menu::drawList(Hud& hud, float alpha) const {
         const float shown = home && i == kPlanets ? 0.32f * alpha : alpha;
         if (on) DrawRectangleRec(r, Fade(WHITE, 0.95f * alpha));
         hud.text(!home && i == 1 && handsOn ? "LET THE CREW FLY" : e.label, r.x + (on ? 26 : 4) * u, r.y + 12 * u, 52, Fade(on ? kInk : kText, shown), true);
-        const char* about = home && i == 0 && flier == Flier::You ? "First flight, you fly" : e.about;
+        const char* about = home && i == 0 && flier == Flier::You ? "Station delivery, you fly" : e.about;
         if (about[0]) hud.text(about, r.x + r.width - 26 * u, r.y + 23 * u, 28, Fade(on ? kInkDim : kDim, shown), false, 1);
     }
     hud.text("Mouse or arrow keys, Enter to choose", 108 * u, h - 82 * u, 24, Fade(kDim, 0.85f * alpha));
