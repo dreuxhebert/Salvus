@@ -75,6 +75,7 @@ A design is a small text file. **As text** in the builder copies it, and `salvus
 ```
 salvus_cli rocket small --print > my-rocket.json   # a ready-made design to change
 salvus_cli rocket my-rocket.json --fly 10          # all numbers, every problem and ten test flights, as JSON
+salvus_cli parts                                   # pieces of real rockets with their published weights and sources
 ```
 
 ## Controls
