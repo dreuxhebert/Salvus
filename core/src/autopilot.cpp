@@ -1,8 +1,8 @@
 #include "salvus/autopilot.hpp"
 
 #include <algorithm>
-#include "internal.hpp"
 #include <cctype>
+#include "internal.hpp"
 
 namespace salvus {
 namespace {
