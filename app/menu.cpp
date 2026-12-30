@@ -2,6 +2,7 @@
 #include "assets.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include "models.hpp"
 #include "salvus/voyage.hpp"
@@ -14,10 +15,11 @@ struct Entry { const char* label; const char* about; };
 const Entry kHome[] = {{"PLAY", "A good day"},
                        {"MISSION SELECT", ""},
                        {"EXPLORE THE PLANETS", ""},
-                       {"CONTROLS", ""},
+                       {"SETTINGS", ""},
                        {"QUIT", ""}};
-const Entry kPaused[] = {{"RESUME", ""}, {"TAKE THE CONTROLS", ""}, {"RESTART MISSION", ""}, {"MISSION SELECT", ""}, {"CONTROLS", ""}, {"MAIN MENU", ""}};
+const Entry kPaused[] = {{"RESUME", ""}, {"TAKE THE CONTROLS", ""}, {"RESTART MISSION", ""}, {"MISSION SELECT", ""}, {"SETTINGS", ""}, {"MAIN MENU", ""}};
 constexpr int kColumns = 4;
+const char* const kTabs[] = {"AUDIO", "CONTROLS", "BACK"};      // of the settings
 
 struct Pick { Flier flier; const char* label; const char* about; };
 const Pick kPicks[] = {{Flier::Crew, "WATCH THE CREW", "They fly and decide. You sit back."},
@@ -73,6 +75,35 @@ Rectangle Menu::flierArea(int i, const Hud& hud) const {
     return {w / 2 - wide / 2 + float(i) * (cw + gap), 856 * u, cw, 104 * u};
 }
 
+// The settings are as wide as the list of controls, with the tabs in the strip above it.
+Rectangle Menu::tabArea(int i, const Hud& hud) const {
+    const float u = float(hud.height) / 1080, left = float(hud.width) / 2 - 736 * u, wide = 190 * u;
+    return {i == 2 ? left + 1472 * u - wide : left + 250 * u + float(i) * (wide + 10 * u), 12 * u, wide, 46 * u};
+}
+
+Rectangle Menu::sliderArea(const Hud& hud) const {
+    const float u = float(hud.height) / 1080;
+    return {float(hud.width) / 2 - 440 * u, 184 * u, 960 * u, 12 * u};
+}
+
+void Menu::updateSettings(const Input& in, const Hud& hud) {
+    if (in.pressed(KEY_ENTER) || in.pressed(KEY_KP_ENTER)) { go(root_); return; }
+    if (in.pressed(KEY_TAB)) tab_ = 1 - tab_;
+    if (in.clicked) for (int i = 0; i < 3; ++i) {
+        if (!CheckCollisionPointRec(in.mouse, tabArea(i, hud))) continue;
+        if (i == 2) go(root_); else tab_ = i;
+        return;
+    }
+    if (!in.held || tab_ != 0) dragging_ = false;
+    if (tab_ != 0) return;
+    const int side = (in.pressed(KEY_RIGHT) || in.pressed(KEY_D)) - (in.pressed(KEY_LEFT) || in.pressed(KEY_A));
+    if (side) { volume = clamp(volume + side * 0.05, 0.0, 1.0); sound = true; }
+    const Rectangle r = sliderArea(hud);
+    const float room = 28 * float(hud.height) / 1080;       // easier to grab than the thin line
+    if (in.clicked && CheckCollisionPointRec(in.mouse, {r.x - room, r.y - room, r.width + 2 * room, r.height + 2 * room})) dragging_ = true;
+    if (dragging_) { volume = clamp(double((in.mouse.x - r.x) / r.width), 0.0, 1.0); sound = true; }
+}
+
 Choice Menu::choose() {
     if (page_ == Page::Missions) return {Choice::Mission, missions()[size_t(mission_)]};
     if (page_ == Page::Worlds) return {Choice::Travel, world_};
@@ -80,7 +111,7 @@ Choice Menu::choose() {
         case 0: return {Choice::Mission, 0};
         case 1: go(Page::Missions); return {};
         case 2: go(Page::Worlds); return {};
-        case 3: go(Page::Controls); return {};
+        case 3: go(Page::Settings); return {};
         default: return {Choice::Quit, 0};
     }
     if (page_ == Page::Paused) switch (selected_) {
@@ -88,7 +119,7 @@ Choice Menu::choose() {
         case 1: return {Choice::Swap, 0};
         case 2: return {Choice::Restart, 0};
         case 3: go(Page::Missions); return {};
-        case 4: go(Page::Controls); return {};
+        case 4: go(Page::Settings); return {};
         default: return {Choice::Home, 0};
     }
     return {};
@@ -100,10 +131,7 @@ Choice Menu::update(const Input& in, const Hud& hud) {
         if (page_ != Page::Home) go(root_);
         return {};
     }
-    if (page_ == Page::Controls) {
-        if (in.clicked || in.pressed(KEY_ENTER)) go(root_);
-        return {};
-    }
+    if (page_ == Page::Settings) { updateSettings(in, hud); return {}; }
     if (page_ == Page::Worlds) {
         const Rectangle who{area(0, hud).x, 880.0f * float(hud.height) / 1080, 900.0f * float(hud.height) / 1080, 50.0f * float(hud.height) / 1080};
         if (in.pressed(KEY_TAB) || in.pressed(KEY_Y) || (in.clicked && CheckCollisionPointRec(in.mouse, who))) { flier = flier == Flier::Crew ? Flier::You : Flier::Crew; return {}; }
@@ -142,7 +170,7 @@ void Menu::draw(Hud& hud, float alpha) const {
     if (alpha <= 0 || !isOpen()) return;
     if (page_ == Page::Missions) drawMissions(hud, alpha);
     else if (page_ == Page::Worlds) drawWorlds(hud, alpha);
-    else if (page_ == Page::Controls) hud.drawHelp();
+    else if (page_ == Page::Settings) drawSettings(hud, alpha);
     else drawList(hud, alpha);
 }
 
@@ -168,6 +196,33 @@ void Menu::drawList(Hud& hud, float alpha) const {
         if (about[0]) hud.text(about, r.x + r.width - 26 * u, r.y + 23 * u, 28, Fade(on ? kInkDim : kDim, alpha), false, 1);
     }
     hud.text("Mouse or arrow keys, Enter to choose", 108 * u, h - 82 * u, 24, Fade(kDim, 0.85f * alpha));
+}
+
+void Menu::drawSettings(Hud& hud, float alpha) const {
+    const float w = float(hud.width), h = float(hud.height), u = h / 1080, left = w / 2 - 736 * u;
+    DrawRectangle(0, 0, int(w), int(h), Fade(Color{4, 6, 10, 255}, 0.58f * alpha));
+    hud.text("SETTINGS", left, 10 * u, 48, Fade(kText, alpha), true);
+    for (int i = 0; i < 3; ++i) {
+        const Rectangle r = tabArea(i, hud);
+        const bool on = i == tab_;
+        DrawRectangleRec(r, on ? Fade(WHITE, 0.96f * alpha) : Fade(Color{10, 13, 18, 255}, 0.74f * alpha));
+        DrawRectangleLinesEx(r, 1.5f * u, Fade(WHITE, (on ? 1.0f : 0.20f) * alpha));
+        hud.text(kTabs[i], r.x + r.width / 2, r.y + 8 * u, 30, Fade(on ? kInk : kText, alpha), true, 0.5f);
+    }
+    if (tab_ == 1) {
+        hud.drawHelp();
+    } else {
+        DrawRectangleRounded({left, 78 * u, 1472 * u, 224 * u}, 0.08f, 8, Fade(Color{8, 12, 18, 255}, 0.88f * alpha));
+        const Rectangle r = sliderArea(hud);
+        const float full = r.width * float(volume), mid = r.y + r.height / 2, shown = sound ? alpha : 0.4f * alpha;
+        hud.text("VOLUME", left + 48 * u, mid - 20 * u, 40, Fade(kText, alpha), true);
+        DrawRectangleRounded(r, 1, 8, Fade(WHITE, 0.22f * alpha));
+        if (full > 0) DrawRectangleRounded({r.x, r.y, full, r.height}, 1, 8, Fade(WHITE, shown));
+        DrawCircleV({r.x + full, mid}, (dragging_ ? 21 : 18) * u, Fade(WHITE, alpha));
+        hud.text(sound ? std::to_string(int(std::lround(volume * 100))) + "%" : "MUTED", left + 1424 * u, mid - 20 * u, 40, Fade(kText, alpha), true, 1);
+        hud.text("Drag it, or use the left and right arrows. B turns the sound off and on.", r.x, 238 * u, 26, Fade(kDim, alpha));
+    }
+    hud.text("Tab for the other page, Esc to go back", w / 2, h - 46 * u, 24, Fade(kDim, 0.85f * alpha), false, 0.5f);
 }
 
 void Menu::drawMissions(Hud& hud, float alpha) const {

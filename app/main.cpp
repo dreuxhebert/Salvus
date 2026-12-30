@@ -88,7 +88,7 @@ void usage() {
 
 // "2:down,3.5:enter" into times and key codes
 std::vector<std::pair<double, int>> parsePresses(const std::string& list) {
-    static const std::pair<const char*, int> names[] = {{"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"enter", KEY_ENTER}, {"esc", KEY_ESCAPE}, {"space", KEY_SPACE}, {"back", KEY_BACKSPACE}, {"f1", KEY_F1}};
+    static const std::pair<const char*, int> names[] = {{"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT}, {"enter", KEY_ENTER}, {"esc", KEY_ESCAPE}, {"space", KEY_SPACE}, {"back", KEY_BACKSPACE}, {"tab", KEY_TAB}, {"f1", KEY_F1}};
     std::vector<std::pair<double, int>> out;
     for (size_t i = 0; i < list.size();) {
         const size_t end = std::min(list.find(',', i), list.size());
@@ -178,7 +178,7 @@ public:
         menu_.flier = o.flier;
         player_.autosteer = o.autosteer;
         director_.shot = o.shot;
-        sound_ = o.sound;
+        menu_.sound = o.sound;
         if (o.record.empty()) speaker_.open(); else speaker_.startFile();
         setVolume();
         if (!o.to.empty()) { start(scenarios()[0]); travel(*findDestination(o.to)); beginAt(o); }
@@ -429,12 +429,12 @@ public:
     bool inCabin() const { return !atHome_ && !voyage_.on() && director_.shot == Shot::Cabin && cabin_.available(sim_); }
     void readKeys() {
         if (hit(KEY_F11)) ToggleBorderlessWindowed();
-        if (hit(KEY_B)) { sound_ = !sound_; setVolume(); say(sound_ ? "Sound on" : "Sound off"); }
+        if (hit(KEY_B)) { menu_.sound = !menu_.sound; setVolume(); say(menu_.sound ? "Sound on" : "Sound off"); }
         if (hit(KEY_MINUS) || hit(KEY_EQUAL)) {
-            loud_ = clamp(loud_ + (hit(KEY_EQUAL) ? 0.1 : -0.1), 0, 1);
-            sound_ = true;
+            menu_.volume = clamp(menu_.volume + (hit(KEY_EQUAL) ? 0.1 : -0.1), 0, 1);
+            menu_.sound = true;
             setVolume();
-            say("Volume " + std::to_string(int(std::lround(loud_ * 100))) + "%");
+            say("Volume " + std::to_string(int(std::lround(menu_.volume * 100))) + "%");
         }
         if (next_) return;                      // on the way somewhere else
         if (hit(KEY_L)) {
@@ -452,7 +452,8 @@ public:
         }
         if (menu_.isOpen()) {
             const Vector2 d = GetMouseDelta();
-            act(menu_.update({[this](int key) { return hit(key); }, GetMousePosition(), d.x != 0 || d.y != 0, IsMouseButtonPressed(MOUSE_BUTTON_LEFT)}, hud_));
+            act(menu_.update({[this](int key) { return hit(key); }, GetMousePosition(), d.x != 0 || d.y != 0, IsMouseButtonPressed(MOUSE_BUTTON_LEFT), IsMouseButtonDown(MOUSE_BUTTON_LEFT)}, hud_));
+            setVolume();
             return;
         }
         if (hit(KEY_F1)) help_ = !help_;
@@ -520,14 +521,14 @@ public:
         }
     }
 
-    void setVolume() { speaker_.with([this](Soundscape& s) { s.setVolume(sound_ ? float(loud_ * loud_ * (3 - 2 * loud_)) : 0.0f); }); }
+    void setVolume() { speaker_.with([this](Soundscape& s) { s.setVolume(menu_.sound ? float(menu_.volume * menu_.volume * (3 - 2 * menu_.volume)) : 0.0f); }); }
     // What the camera at `v` hears
     void listen(const View& v, double dt) {
         const Listener ear{v.pos, v.forward, v.up, v.ear == Ear::Hull, v.ear == Ear::Cabin};
         speaker_.with([&](Soundscape& s) {
             if (atHome_) s.waiting(ear, dt);
             else if (voyage_.on()) s.setPaused(true);       // no air out there to carry a sound
-            else if (paused_ || menu_.isOpen() || next_) s.setPaused(true);
+            else if (paused_ || menu_.isOpen() || next_) s.setPaused(!menu_.tuning());   // the settings hold the last sound, to judge the volume by
             else s.update(sim_, pilot_, ear, warp(), dt);
         });
     }
@@ -663,8 +664,6 @@ private:
     VoyageView voyage_;
     Hud hud_;
     Speaker speaker_;
-    bool sound_ = true;
-    double loud_ = 0.8;            // volume, 0..1
     Texture2D logo_{};
     RenderTexture2D canvas_{};     // only while recording
     uint64_t seed_;
