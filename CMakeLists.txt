@@ -93,7 +93,7 @@ if(SALVUS_BUILD_TESTS)
     salvus_warnings(salvus_tests)
     add_test(NAME core COMMAND salvus_tests)
     if(TARGET salvus_app)              # the cockpit's pages and switches, without a window
-        add_executable(salvus_cockpit_tests tests/test_cockpit.cpp)
+        add_executable(salvus_cockpit_tests tests/test_main.cpp tests/test_cockpit.cpp)
         target_include_directories(salvus_cockpit_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
         target_link_libraries(salvus_cockpit_tests PRIVATE salvus_app)
         salvus_warnings(salvus_cockpit_tests)

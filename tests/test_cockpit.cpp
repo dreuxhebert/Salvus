@@ -1,5 +1,4 @@
 // The first-person cockpit without a window: can everything be pointed at and pressed?
-#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN
 #include "doctest.h"
 
 #include "cockpit.hpp"
