@@ -6,13 +6,14 @@
 #include <deque>
 #include <string>
 #include "cockpit.hpp"
+#include "talk.hpp"
 
 namespace salvus {
 
 class Cabin {
 public:
-    enum Speaker { Commander, Pilot, Engineer, Specialist, Salvus };
-    struct Line { Speaker who; std::string text; double start, end; };   // seconds on the cabin's own clock
+    bool present(const Sim& sim, int who) const;                          // still in their seat, not over at the station
+    enum Seat { Commander, Pilot, Engineer, Specialist };
 
     void load(Texture2D logo);
     void reset();
@@ -41,50 +42,39 @@ public:
 
     void drawScreens(Hud& hud, const Sim& sim, const Autopilot& pilot, const Player::Guide* guide, Texture2D feed);   // before the picture is drawn
     void build(const Sim& sim, double blend, Frame& f);                   // after Scene::build
-    void drawTalk(Hud& hud) const;                                        // subtitles
+    void drawTalk(Hud& hud, bool inside) const;                           // subtitles. From outside only the radio can be heard
     void drawSeat(Hud& hud, const Sim& sim, Vector2 mouse, bool pointer) const;   // whose eyes these are, and what is under the mouse
-    const Line* speaking() const;                                         // null while it is quiet
+    Talk talk;                        // the voices, on board and over the radio
 
     Flier inCharge = Flier::Crew;     // whose decisions the crew, the voices and the displays show
 
 private:
     struct Eye { Vec3 at, ahead, up; double fov; };                       // room axes
-    struct Job { Vec3 at, out; double start = -100, length = 1; bool grip = false; int side = 1; };   // a hand on its way to something
-    void listen(const Sim& sim, const Autopilot& pilot);                  // what is worth saying
+    struct Job { Vec3 at, out; double start = 0, length = 1; bool grip = false; int side = 1; };   // a hand on its way to something
+    void setPages(const Sim& sim, const Autopilot& pilot);                // the displays the next part of the flight needs
     void act(const Sim& sim, const Autopilot& pilot, double dt);          // who does what
     void follow(const Action& a);                                         // the hand that goes with something that was just done
-    void reach(int who, Vec3 at, Vec3 out, bool grip = false, double length = 0.9);
+    double reach(int who, Vec3 at, Vec3 out, bool grip = false, double length = 0.95);     // s until the finger is there
     int nearest(Vec3 at) const;                                           // who can best reach it
-    void say(Speaker who, const std::string& text, int weight = 1);
     Pose pose(const Sim& sim, double blend) const;
     Eye eye() const;
 
     Room room_;
     CrewModels people_;
     std::array<Person, CrewModels::kPeople> crew_;
-    std::array<Job, CrewModels::kPeople> jobs_;
+    std::array<std::deque<Job>, CrewModels::kPeople> jobs_;      // one after the other
     RenderTexture2D screens_{};
     Texture2D logo_{};
     bool printed_ = false;           // the words on the shared picture are there
 
-    double clock_ = 0, lastTime_ = -1;
-    std::deque<Line> lines_;
+    double clock_ = 0, lastTime_ = -1, jolt_ = -1;
+    Phase phase_ = Phase::Countdown;
+    size_t log_ = 0;                 // of the panel's log, what the hands have followed
     double alarm_ = 0, lamps_ = 1, plasma_ = 0, rattle_ = 0, thump_ = 0;
     Vec3 weight_{0, -1, 0};          // which way things fall in the room, g
     Vec3 toyAt_, toySpeed_;
     Quat toyTurn_;
     double toySpin_ = 0;
-
-    // What has been noticed so far, so that it is said once
-    struct Known {
-        size_t events = 0, log = 0;
-        bool emergency = false, leak = false, fire = false, thin = false, booster = true, weak = false;
-        bool orbit = false, plasma = false, landed = false, thinking = false;
-        int lost = 0;
-        double decision = -1, jolt = -1;
-        CapsulePhase capsule = CapsulePhase::Attached;
-        std::array<bool, size_t(AlarmId::Count)> alerts{};
-    } known_;
 
     bool sitting_ = false;
     int angle_ = 0, seat_ = Commander;

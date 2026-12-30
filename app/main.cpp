@@ -633,7 +633,7 @@ public:
         filmed_ = clock_;
         if (!feed_.id) { feed_ = LoadRenderTexture(640, 310); SetTextureFilter(feed_.texture, TEXTURE_FILTER_BILINEAR); }
         View v;
-        if (!Director::hullView(cabin_.cockpit.feedShot(sim_), sim_, blend, v)) {
+        if (!(cabin_.cockpit.showsDocking() && Cockpit::dockingView(sim_, blend, v)) && !Director::hullView(cabin_.cockpit.feedShot(sim_), sim_, blend, v)) {
             BeginTextureMode(feed_); ClearBackground({4, 7, 11, 255}); EndTextureMode();
             return;
         }
@@ -693,7 +693,7 @@ public:
             if (!inSeat() && byHand() && !help_) hud_.drawFlying(sim_, player_);
             if (!paused_ && canSkip()) hud_.drawSkip(fast_, !canvas_.id && CheckCollisionPointRec(GetMousePosition(), hud_.skipButton()));
         }
-        if (inCabin() && opt_.hud && !menu_.isOpen()) cabin_.drawTalk(hud_);
+        if (!atHome_ && !voyage_.on() && opt_.hud && !menu_.isOpen()) cabin_.drawTalk(hud_, inCabin());
         if (inSeat() && opt_.hud && !menu_.isOpen() && !help_) cabin_.drawSeat(hud_, sim_, mouse_, canvas_.id ? !opt_.mouse.empty() : !IsCursorHidden());
         if (inSeat() && canvas_.id && !opt_.mouse.empty()) {       // a recording has no pointer of its own
             const float u = float(hud_.height) / 1080.0f, x = mouse_.x, y = mouse_.y;
