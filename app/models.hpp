@@ -8,7 +8,7 @@ namespace salvus {
 
 // Surface types understood by lit.fs
 enum Surface { kPlain = 0, kHull = 1, kTiles = 2, kBell = 3, kWindow = 4, kConcrete = 5, kShipHull = 6, kLamp = 7, kLettering = 8,
-               kFoliage = 9, kCladding = 10, kSteelwork = 11, kColdTank = 12, kGlass = 13 };
+               kFoliage = 9, kCladding = 10, kSteelwork = 11, kColdTank = 12, kGlass = 13, kStone = 14, kFoil = 15 };
 
 // Pieces of assets/logo.png, in texture coordinates. The menu draws from the same picture.
 struct LogoPart { float u, v, w, h, aspect; };

@@ -35,7 +35,8 @@ endfunction()
 # The simulation. Depends on nothing but the standard library.
 add_library(salvus_core STATIC
     core/src/planet.cpp core/src/vehicle.cpp core/src/sim.cpp core/src/mixer.cpp core/src/propulsion.cpp
-    core/src/aero.cpp core/src/damage.cpp core/src/crew.cpp core/src/gauges.cpp core/src/autopilot.cpp core/src/scenarios.cpp)
+    core/src/aero.cpp core/src/damage.cpp core/src/crew.cpp core/src/gauges.cpp core/src/autopilot.cpp core/src/scenarios.cpp
+    core/src/worlds.cpp core/src/voyage.cpp)
 target_include_directories(salvus_core PUBLIC core/include)
 salvus_warnings(salvus_core)
 
@@ -58,11 +59,19 @@ if(SALVUS_BUILD_APP)
     add_custom_command(OUTPUT ${generated}
         COMMAND ${CMAKE_COMMAND} -DOUT=${generated} "-DFILES=${asset_list}" -P ${CMAKE_SOURCE_DIR}/app/embed.cmake
         DEPENDS ${assets} app/embed.cmake VERBATIM)
+    # The planet maps take longest to compile and never change, so they get a file of their own.
+    file(GLOB maps CONFIGURE_DEPENDS app/assets/worlds/*.jpg)
+    set(generated_maps ${CMAKE_BINARY_DIR}/generated/maps.cpp)
+    list(JOIN maps "," map_list)
+    add_custom_command(OUTPUT ${generated_maps}
+        COMMAND ${CMAKE_COMMAND} -DOUT=${generated_maps} "-DFILES=${map_list}" -P ${CMAKE_SOURCE_DIR}/app/embed.cmake
+        DEPENDS ${maps} app/embed.cmake VERBATIM)
+    target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1)
     add_executable(salvus
-        app/main.cpp app/player.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp ${generated})
+        app/main.cpp app/player.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp app/ground.cpp app/voyage_view.cpp ${generated} ${generated_maps})
     target_include_directories(salvus PRIVATE app)
     target_include_directories(salvus SYSTEM PRIVATE ${raylib_SOURCE_DIR}/src)  # for the OpenGL loader inside raylib
-    target_link_libraries(salvus PRIVATE salvus_core raylib)
+    target_link_libraries(salvus PRIVATE salvus_core raylib Threads::Threads)
     salvus_warnings(salvus)
 endif()
 
@@ -73,7 +82,7 @@ if(SALVUS_BUILD_TESTS)
         SOURCE_SUBDIR do_not_configure)
     FetchContent_MakeAvailable(doctest)
     enable_testing()
-    add_executable(salvus_tests tests/test_core.cpp tests/test_physics.cpp tests/test_controls.cpp tests/test_mission.cpp
+    add_executable(salvus_tests tests/test_core.cpp tests/test_physics.cpp tests/test_controls.cpp tests/test_mission.cpp tests/test_voyage.cpp
         tests/test_player.cpp app/player.cpp tests/test_sound.cpp app/synth.cpp app/soundscape.cpp)
     target_include_directories(salvus_tests PRIVATE app)
     target_include_directories(salvus_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)

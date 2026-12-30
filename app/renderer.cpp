@@ -41,8 +41,8 @@ Matrix openProjection(double fovy, double aspect, double nearPlane) {
     return m;
 }
 
-Shader compile(const assets::Blob& vs, const assets::Blob& fs, bool commonVs, bool commonFs) {
-    const std::string common = assets::common_glsl.text();
+Shader compile(const assets::Blob& vs, const assets::Blob& fs, bool commonVs, bool commonFs, bool world = false) {
+    const std::string common = (world ? "#define WORLD\n" : "") + assets::common_glsl.text();
     const std::string v = commonVs ? "#version 330\n#define VERTEX\n" + common + vs.text() : vs.text();
     const std::string f = commonFs ? "#version 330\n" + common + fs.text() : fs.text();
     Shader s = LoadShaderFromMemory(v.c_str(), f.c_str());
@@ -50,7 +50,8 @@ Shader compile(const assets::Blob& vs, const assets::Blob& fs, bool commonVs, bo
     rlEnableShader(s.id);
     const std::pair<const char*, int> samplers[] = {{"uRays", kRays}, {"uBloom", kBloom}, {"uDepth", kDepth}, {"uMirror", kMirror},
         {"uNoise", kNoise}, {"uShadowMap", kShadow}, {"uShadowWideMap", kShadowWide}, {"uSmokeMap", kSmoke},
-        {"uScreens", kScreens}, {"uKeyMap", kKeyShadow}};
+        {"uScreens", kScreens}, {"uKeyMap", kKeyShadow},
+        {"uTerrain", kMirror}, {"uMaps", kScreens}, {"uTracks", kKeyShadow}};
     for (const auto& [name, unit] : samplers) {
         const int loc = rlGetLocationUniform(s.id, name);
         if (loc >= 0) rlSetUniform(loc, &unit, SHADER_UNIFORM_INT, 1);
@@ -161,10 +162,20 @@ void Renderer::load(float scale, int quality) {
     ao_ = compile(quad_vs, ao_fs, false, false);
     smokeShadow_ = LoadShaderFromMemory(nullptr, smoke_shadow_fs.text().c_str());
 
+    world_ = compile(quad_vs, world_fs, false, true, true);
+    litWorld_ = compile(lit_vs, lit_fs, false, true, true);
+    plumeWorld_ = compile(plume_vs, plume_fs, true, true, true);
+    smokeWorld_ = compile(smoke_vs, smoke_fs, true, true, true);
+    loadWorlds();
+
     lit_.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(lit_, "matModel");
     lit_.locs[SHADER_LOC_MAP_NORMAL] = GetShaderLocation(lit_, "uDecal");
     plume_.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(plume_, "matModel");
     cabin_.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(cabin_, "matModel");
+    litWorld_.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(litWorld_, "matModel");
+    litWorld_.locs[SHADER_LOC_MAP_NORMAL] = GetShaderLocation(litWorld_, "uDecal");
+    plumeWorld_.locs[SHADER_LOC_MATRIX_MODEL] = GetShaderLocation(plumeWorld_, "matModel");
+    litEarth_ = lit_; plumeEarth_ = plume_; smokeEarth_ = smoke_;
     cabinMat_ = LoadMaterialDefault(); cabinMat_.shader = cabin_;
     litMat_ = LoadMaterialDefault(); litMat_.shader = lit_;
     shadowMat_ = LoadMaterialDefault(); shadowMat_.shader = shadow_;
@@ -177,6 +188,42 @@ void Renderer::load(float scale, int quality) {
     b.box({0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {});
     cube_ = b.upload();
     setQuality(quality);
+}
+
+// All maps in one array texture, one layer per World. Venus has none: it is all cloud.
+void Renderer::loadWorlds() {
+    const std::pair<int, const assets::Blob*> maps[] = {{0, &assets::sun_jpg}, {1, &assets::mercury_jpg}, {3, &assets::earth_jpg}, {4, &assets::moon_jpg},
+        {5, &assets::mars_jpg}, {6, &assets::jupiter_jpg}, {7, &assets::saturn_jpg}, {8, &assets::uranus_jpg}, {9, &assets::neptune_jpg}};
+    glGenTextures(1, &maps_);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, maps_);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_RGB8, 2048, 1024, 10, 0, GL_RGB, GL_UNSIGNED_BYTE, nullptr);
+    for (const auto& [layer, blob] : maps) {
+        Image img = LoadImageFromMemory(".jpg", blob->data, blob->size);
+        if (!img.data) { TraceLog(LOG_WARNING, "SALVUS: a planet map did not load"); continue; }
+        ImageFormat(&img, PIXELFORMAT_UNCOMPRESSED_R8G8B8);
+        if (img.width != 2048) ImageResize(&img, 2048, 1024);
+        glTexSubImage3D(GL_TEXTURE_2D_ARRAY, 0, 0, 0, layer, 2048, 1024, 1, GL_RGB, GL_UNSIGNED_BYTE, img.data);
+        UnloadImage(img);
+    }
+    glGenerateMipmap(GL_TEXTURE_2D_ARRAY);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+}
+
+// What every shader needs to know about the world we are at
+void Renderer::setWorld(Shader& s, const Planetscape& w) {
+    set(s, "uWorldR", float(w.radius));
+    set(s, "uBetaR", w.betaR);
+    set(s, "uBetaO", w.betaO);
+    set(s, "uBetaM", float(w.betaM));
+    set(s, "uDustTint", w.dustTint);
+    set(s, "uAmbient", w.ambient);
+    set(s, "uGroundTint", w.ground);
+    set(s, "uAirH", float(w.airHeight));
+    set(s, "uAirTop", float(w.airTop));
 }
 
 void Renderer::setQuality(int q) {
@@ -240,8 +287,10 @@ void Renderer::bindTexture(int unit, unsigned int id) {
 }
 
 void Renderer::bindScene(Shader& s, const Frame& f, const Lens& lens) {
-    const Vec3 centre = lens.pos + Vec3{0, kEarth, 0};
-    const double h = length(centre) - kEarth;
+    const double radius = f.world.on ? f.world.radius : kEarth;
+    const Vec3 centre = lens.pos + Vec3{0, radius, 0};
+    const double h = length(centre) - radius;
+    if (f.world.on) setWorld(s, f.world);
     set(s, "uCamUp", normalize(centre));
     set(s, "uCamH", float(h >= 0 ? std::max(0.3, h) : h));   // below ground only for the reflection
     set(s, "uCamPos", lens.pos);
@@ -284,6 +333,7 @@ void Renderer::quad(Shader& s, unsigned int texture, const Target* out, int w, i
 
 void Renderer::drawItems(const Frame& f, const Lens& lens, Shader& s, bool shadow, bool plasma, bool fixedOnly) {
     Material& mat = shadow ? shadowMat_ : litMat_;
+    mat.shader = s;
     if (!shadow) mat.maps[MATERIAL_MAP_NORMAL].texture = decal_;
     for (const DrawItem& d : f.items) {
         if (shadow && !d.castsShadow) continue;
@@ -459,6 +509,7 @@ void Renderer::drawPlumes(const Frame& f, const Lens& lens, bool useDepth) {
         const bool flipped = dot(cross(lens.right, lens.up), lens.fwd) > 0;
         rlEnableBackfaceCulling();
         rlSetCullFace(flipped ? RL_CULL_FACE_BACK : RL_CULL_FACE_FRONT);
+        plumeMat_.shader = plume_;
         DrawMesh(cube_, plumeMat_, place(p.pos - lens.pos, p.rot, {1, 1, 1}));
         rlSetCullFace(RL_CULL_FACE_BACK);
         rlDisableBackfaceCulling();
@@ -468,6 +519,9 @@ void Renderer::drawPlumes(const Frame& f, const Lens& lens, bool useDepth) {
 void Renderer::draw(const Frame& input, int width, int height, int slice, int slices) {
     Frame f = input;
     const Quality& q = kQualities[quality_];
+    lit_ = f.world.on ? litWorld_ : litEarth_;
+    plume_ = f.world.on ? plumeWorld_ : plumeEarth_;
+    smoke_ = f.world.on ? smokeWorld_ : smokeEarth_;
     rlDrawRenderBatchActive();
     resize(width, height);
     const Matrix oldProj = rlGetMatrixProjection(), oldView = rlGetMatrixModelview();
@@ -498,11 +552,13 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     finish(under);
 
     // How bright the picture will be
-    const double camAlt = length(f.view.pos + Vec3{0, kEarth, 0}) - kEarth;
-    const double sunHeight = dot(f.sun, normalize(f.view.pos + Vec3{0, kEarth, 0}));
+    const double radius = f.world.on ? f.world.radius : kEarth;
+    const double camAlt = length(f.view.pos + Vec3{0, radius, 0}) - radius;
+    const double sunHeight = dot(f.sun, normalize(f.view.pos + Vec3{0, radius, 0}));
     const double away = length(f.firePos - f.view.pos);
     const double fire = 1.1 * (f.fireColor.x + f.fireColor.y) / (away * away * 0.25 + 40000) * (1 - smoothstep(-0.02, 0.2, sunHeight));
     exposure_ = exposureFor(std::max(0.0, camAlt), sunHeight, f.inside.on ? 0 : fire) * exposureBias;
+    if (f.world.on) exposure_ = f.world.exposure * exposureBias;
 
     // Shadows, seen from the sun: a sharp map around the subject and a wide one of the base
     auto sunView = [&](const Vec3& centre, double r, Matrix& view, Matrix& proj) {
@@ -540,7 +596,7 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
         rlViewport(0, 0, smokeMap_.w, smokeMap_.h);
         rlClearColor(255, 255, 255, 255);
         glClear(GL_COLOR_BUFFER_BIT);
-        const double low = length(f.view.pos + Vec3{0, kEarth, 0}) - kEarth;
+        const double low = camAlt;
         if (!f.puffs.empty() && low < 8000 && f.sun.y > 0.01) {
             rlDisableDepthTest();
             rlEnableColorBlend();
@@ -614,13 +670,54 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     set(lit_, "uWind", f.wind);
     drawItems(f, lens, lit_, false, false);
     if (f.inside.on) drawInside(f, lens, false, false);
-    bindScene(sky_, f, lens);
-    set(sky_, "uPixel", float(2 * lens.tanHalf / solid_.h));
-    set(sky_, "uScreen", Vector2{float(solid_.w), float(solid_.h)});
-    set(sky_, "uClear", f.inside.on ? float(std::log2(1.0 + 4.0) / 26.575425) : 0.0f);
-    set(sky_, "uMirrorOn", mirror ? 1.0f : 0.0f);
+    Shader& sky = f.world.on ? world_ : sky_;
+    bindScene(sky, f, lens);
+    if (f.world.on) {
+        const Planetscape& w = f.world;
+        auto turn = [&](const char* n, const Quat& q, int i = -1) {      // rows are its axes: takes ours to its own
+            const Vec3 x = q.rotate({1, 0, 0}), y = q.rotate({0, 1, 0}), z = q.rotate({0, 0, 1});
+            const float m[9] = {float(x.x), float(y.x), float(z.x), float(x.y), float(y.y), float(z.y), float(x.z), float(y.z), float(z.z)};
+            const std::string full = i < 0 ? n : std::string(n) + "[" + std::to_string(i) + "]";
+            const int loc = GetShaderLocation(world_, full.c_str());
+            if (loc >= 0) { rlEnableShader(world_.id); glUniformMatrix3fv(loc, 1, GL_FALSE, m); }
+        };
+        set(world_, "uKind", w.kind);
+        turn("uGlobe", w.axes);
+        turn("uToSky", w.fromSky);
+        set(world_, "uTerrainOn", w.terrain ? 1.0f : 0.0f);
+        set(world_, "uTop", float(w.top));
+        set(world_, "uLow", float(w.low));
+        set(world_, "uFocus", Vector2{float(w.focus.x), float(w.focus.z)});
+        set(world_, "uTracksAt", Vector2{float(w.tracksAt.x), float(w.tracksAt.z)});
+        set(world_, "uShip", w.ship);
+        const int n = std::min<int>(10, int(w.globes.size()));
+        set(world_, "uBodies", n);
+        for (int i = 0; i < n; ++i) {
+            const Planetscape::Globe& g = w.globes[size_t(i)];
+            const Vec3 at = g.middle - lens.pos;
+            const std::string k = "[" + std::to_string(i) + "]";
+            const Vector4 v{float(at.x), float(at.y), float(at.z), float(g.radius)};
+            SetShaderValue(world_, GetShaderLocation(world_, ("uBody" + k).c_str()), &v, SHADER_UNIFORM_VEC4);
+            set(world_, ("uBodyKind" + k).c_str(), g.kind);
+            turn("uBodyAxes", g.axes, i);
+        }
+        bindTexture(kMirror, w.terrain);
+        bindTexture(kKeyShadow, w.tracks);
+        glActiveTexture(GL_TEXTURE0 + kScreens);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, maps_);
+        glActiveTexture(GL_TEXTURE0);
+    }
+    set(sky, "uPixel", float(2 * lens.tanHalf / solid_.h));
+    set(sky, "uScreen", Vector2{float(solid_.w), float(solid_.h)});
+    set(sky, "uClear", f.inside.on ? float(std::log2(1.0 + 4.0) / 26.575425) : 0.0f);
+    set(sky, "uMirrorOn", mirror ? 1.0f : 0.0f);
     glDepthFunc(GL_LEQUAL);
-    quad(sky_, 0, nullptr, 0, 0);
+    quad(sky, 0, nullptr, 0, 0);
+    if (f.world.on) {
+        glActiveTexture(GL_TEXTURE0 + kScreens);
+        glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
+        glActiveTexture(GL_TEXTURE0);
+    }
     if (multiFbo_) {
         glBindFramebuffer(GL_READ_FRAMEBUFFER, multiFbo_);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, solid_.fbo);
@@ -643,7 +740,7 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     }
 
     // Clouds
-    if (camAlt < 34000) {
+    if (camAlt < 34000 && !f.world.on) {
         rlDisableDepthTest();
         bindScene(clouds_, f, lens);
         set(clouds_, "uSteps", q.cloudSteps);

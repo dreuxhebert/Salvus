@@ -1,3 +1,6 @@
+#ifndef WORLD
+const vec3 uGroundTint = vec3(0.3, 0.25, 0.2);
+#endif
 in vec3 vPos;
 in vec3 vLocal;
 in vec3 vNormal;
@@ -154,6 +157,14 @@ void main() {
     } else if (mat == 11) {          // painted steelwork with some rust
         float k = noise3(vLocal * 0.9) * 0.6 + noise3(vLocal * 5.0) * 0.4;
         albedo = mix(albedo * (0.75 + 0.5 * k), vec3(0.13, 0.055, 0.025), smoothstep(0.62, 0.78, k) * 0.6);
+    } else if (mat == 14) {          // loose rock: lumpy, dusty on top
+        float k = noise3(vLocal * 2.3) * 0.5 + noise3(vLocal * 7.0) * 0.3 + noise3(vLocal * 23.0) * 0.2;
+        n = bump(bump(n, vLocal, 0.45, 0.22), vLocal, 0.10, 0.07);
+        albedo *= 0.55 + 0.9 * k;
+        albedo = mix(albedo, uGroundTint, smoothstep(0.35, 0.9, n.y + 0.4 * (k - 0.5)) * 0.65);
+        rough = 1.0;
+    } else if (mat == 15) {          // gold foil
+        n = normalize(n + (vec3(noise3(vLocal * 11.0), noise3(vLocal * 11.0 + 31.0), noise3(vLocal * 11.0 + 67.0)) - 0.5) * 0.9);
     } else if (mat == 13) {          // dark glazing
         coat = 1.0;
         vec2 cell = floor(vec2(vLocal.x + vLocal.z, vLocal.y) / vec2(2.4, 3.0));
@@ -193,7 +204,11 @@ void main() {
 
     // Everything that is not direct sun
     float skyward = 0.5 + 0.5 * dot(n, up);
-    vec3 bounce = mix(vec3(0.24, 0.21, 0.16), vec3(0.14, 0.24, 0.40), smoothstep(2000.0, 40000.0, h)) * (sun * max(dot(up, uSun), 0.0) * 1.7 + amb * 0.5);
+    vec3 floorTint = mix(vec3(0.24, 0.21, 0.16), vec3(0.14, 0.24, 0.40), smoothstep(2000.0, 40000.0, h));
+#ifdef WORLD
+    floorTint = uGroundTint * min(1.0, 2.0 * R * R / ((R + h) * (R + h)));
+#endif
+    vec3 bounce = floorTint * (sun * max(dot(up, uSun), 0.0) * 1.7 + amb * 0.5);
     color += albedo * (1.0 - metal) * mix(bounce, amb * 1.15, skyward);
     color *= mix(1.0, smoothstep(-0.5, 6.0, h) * 0.45 + 0.55, 1.0 - skyward);   // darker close to the ground
     vec3 Fr = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
