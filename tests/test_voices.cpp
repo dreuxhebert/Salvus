@@ -32,11 +32,11 @@ TEST_CASE("a line is put together from its recordings") {
     voices.load();
     const std::string line = "Control, Salvus. Engines are off. We are in orbit.";
     const Pcm sound = voices.make(Voice::Commander, line);
-    REQUIRE(sound);
+    REQUIRE(bool(sound));
     CHECK(double(sound->size()) / kSampleRate == doctest::Approx(voices.length(Voice::Commander, line)).epsilon(0.01));
     CHECK(sound->size() > 2 * kSampleRate);
     double sum = 0;
     for (float v : *sound) { REQUIRE(std::abs(v) <= 1.05f); sum += v * v; }
     CHECK(std::sqrt(sum / double(sound->size())) > 0.04);
-    CHECK_FALSE(voices.make(Voice::Commander, "Nobody ever said this"));
+    CHECK_FALSE(bool(voices.make(Voice::Commander, "Nobody ever said this")));
 }

@@ -9,8 +9,9 @@ using namespace salvus;
 namespace {
 struct Said { Voice who; bool radio; std::string text; double time; };
 // Fly a whole mission and write down every line. People talk in real time, so the quiet parts go by quicker than the talk.
-std::vector<Said> listen(uint64_t seed, double until = 1e9, const char* mission = "orbit-strike") {
+std::vector<Said> listen(uint64_t seed, double until = 1e9, const char* mission = "orbit-strike", bool calm = false) {
     Sim sim(*findScenario(mission), seed);
+    if (calm) sim.spare();
     Autopilot pilot;
     Talk talk;
     std::vector<Said> all;
@@ -38,7 +39,7 @@ TEST_CASE("control clears the launch, and every call from the ground is answered
 }
 
 TEST_CASE("the station and control talk the ship in, and the way home is asked for") {
-    const std::vector<Said> all = listen(5, 1e9, "station");
+    const std::vector<Said> all = listen(5, 1e9, "station", true);
     size_t at = 0;                                   // in this order
     for (const char* part : {"We are in orbit", "go to climb to the station", "Salvus, Station. We hear you", "go for the approach", "the sticks are yours", "go for docking", "1 meter.", "We see capture", "The seal holds", "go to open the hatch", "the last box", "go for undocking", "We're free"}) {
         while (at < all.size() && all[at].text.find(part) == std::string::npos) ++at;
