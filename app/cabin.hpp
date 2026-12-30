@@ -12,6 +12,7 @@ namespace salvus {
 
 class Cabin {
 public:
+    bool present(const Sim& sim, int who) const;                          // still in their seat, not over at the station
     enum Seat { Commander, Pilot, Engineer, Specialist };
 
     void load(Texture2D logo);
@@ -50,6 +51,7 @@ public:
 private:
     struct Eye { Vec3 at, ahead, up; double fov; };                       // room axes
     struct Job { Vec3 at, out; double start = 0, length = 1; bool grip = false; int side = 1; };   // a hand on its way to something
+    void setPages(const Sim& sim, const Autopilot& pilot);                // the displays the next part of the flight needs
     void act(const Sim& sim, const Autopilot& pilot, double dt);          // who does what
     void follow(const Action& a);                                         // the hand that goes with something that was just done
     double reach(int who, Vec3 at, Vec3 out, bool grip = false, double length = 0.95);     // s until the finger is there
@@ -66,6 +68,7 @@ private:
     bool printed_ = false;           // the words on the shared picture are there
 
     double clock_ = 0, lastTime_ = -1, jolt_ = -1;
+    Phase phase_ = Phase::Countdown;
     size_t log_ = 0;                 // of the panel's log, what the hands have followed
     double alarm_ = 0, lamps_ = 1, plasma_ = 0, rattle_ = 0, thump_ = 0;
     Vec3 weight_{0, -1, 0};          // which way things fall in the room, g

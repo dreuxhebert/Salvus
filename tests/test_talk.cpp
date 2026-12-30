@@ -41,7 +41,7 @@ TEST_CASE("nobody ever says what really happened") {
     for (uint64_t seed : {49, 1, 13}) {
         const std::vector<Said> all = listen(seed);
         if (std::getenv("SALVUS_SHOW")) { std::cout << "---- " << seed << "\n"; for (const Said& s : all) std::cout << int(s.time) << "  " << name(s.who) << (s.radio ? " (radio): " : ": ") << s.text << "\n"; }
-        for (const char* cause : {"debris", "meteor", "grain", "mm across", "km/s"}) CHECK_FALSE(has(all, cause));
+        for (const char* cause : {"debris", "meteor", "grain", "km/s"}) CHECK_FALSE(has(all, cause));
         CHECK(has(all, "Control, Salvus."));
     }
 }

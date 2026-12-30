@@ -32,8 +32,10 @@ void Cabin::load(Texture2D logo) {
 
 void Cabin::reset() {
     talk.reset();
+    cockpit.talk = &talk;
     cockpit.reset();
-    clock_ = 0; lastTime_ = jolt_ = -1; log_ = 0;
+    clock_ = 0; lastTime_ = jolt_ = -1; log_ = 0; phase_ = Phase::Countdown;
+    room_.sticks = {};
     alarm_ = plasma_ = rattle_ = thump_ = 0; lamps_ = 1;
     weight_ = {0, 0, 1};
     toyAt_ = {0.66, 0.86, -1.0}; toySpeed_ = {}; toyTurn_ = {}; toySpin_ = 0;
@@ -78,6 +80,38 @@ void Cabin::follow(const Action& a) {
     if (a.what == Action::Flipped) cockpit.hold(a.flip, wait);
 }
 
+// Before each part of the flight the crew puts the pages up that it is flown by
+void Cabin::setPages(const Sim& sim, const Autopilot& pilot) {
+    const Phase f = pilot.phase();
+    if (f == phase_) return;
+    phase_ = f;
+    if (!sim.station() || inCharge == Flier::You) return;                 // whoever flies picks their own
+    auto put = [&](int display, int half, Sheet s) {
+        const Cockpit::Place p = cockpit.show(display, half, s);
+        if (p.known && inCharge != Flier::Salvus) reach(nearest(p.at), p.at, p.out);
+    };
+    switch (f) {
+        case Phase::Phasing: put(1, 1, Sheet::Burn); break;
+        case Phase::Rendezvous: put(1, 1, Sheet::Burn); put(3, 1, Sheet::Thrusters); break;
+        case Phase::Approach: put(2, 0, Sheet::Docking); put(3, 1, Sheet::Thrusters); break;
+        case Phase::Hold: case Phase::FinalApproach: put(2, 0, Sheet::Docking); break;
+        case Phase::Docked: put(1, 1, Sheet::Alarms); put(3, 1, Sheet::Tanks); break;
+        case Phase::Undocking: put(2, 0, Sheet::Docking); put(3, 1, Sheet::Thrusters); break;
+        case Phase::Orbit: put(1, 1, Sheet::Burn); put(3, 1, Sheet::Tanks); break;
+        case Phase::Deorbit: put(2, 0, Sheet::Engines); break;
+        case Phase::Entry: put(1, 1, Sheet::Alarms); put(2, 0, Sheet::Shield); break;
+        case Phase::Landing: put(2, 0, Sheet::Engines); break;
+        default: break;
+    }
+}
+
+bool Cabin::present(const Sim& sim, int who) const {
+    const Station* s = sim.station();
+    if (!s || s->link == Link::Free) return true;
+    if (s->crewInside) return false;
+    return !(s->hatchOpen && s->unloaded < 0.999 && who > Pilot);          // these two carry the boxes
+}
+
 void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
     const Body& home = *sim.crewBody();
     const Panel& panel = sim.panel();
@@ -106,7 +140,16 @@ void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
             p.hand[k] = grip ? Reach{at + Vec3{s * 0.292, 0.090, -0.23}, {0, -0.12, -1}, {0, -1, 0}, false}
                              : Reach{at + Vec3{s * 0.125, 0.155, -0.26}, {-s * 0.25, -0.05, -1}, {0, -1, 0}, false};
         }
-        if (i <= Pilot && !ai && flying) p.hand[1] = {at + Vec3{0.292, 0.128, -0.292}, {-0.55, -0.15, -0.8}, {-0.8, 0.1, 0.5}, false};      // on the stick
+        if (i == Pilot && !ai && flying && pilot.sticks().byHand) {
+            // Both hands on the sticks, and they go where the sticks go
+            Room::SticksState& s = room_.sticks[Pilot];
+            const double k = 1 - std::exp(-dt * 14);
+            s.turn = lerp(s.turn, pilot.sticks().turn, k);
+            s.push = lerp(s.push, pilot.sticks().push, k);
+            const Mount r = Room::turnGrip(i, s.turn), l = Room::pushGrip(i, s.push);
+            p.hand[1] = {r.out(0, 0.046, 0.010), r.rot.rotate(normalize(Vec3{-0.55, -0.15, -0.8})), r.rot.rotate(normalize(Vec3{-0.8, 0.1, 0.5})), false};
+            p.hand[0] = {l.out(0, 0.060, 0.012), {0.1, -0.25, -1}, {0.1, -1, 0}, false};
+        } else if (i <= Pilot && !ai && flying) p.hand[1] = {at + Vec3{0.292, 0.128, -0.292}, {-0.55, -0.15, -0.8}, {-0.8, 0.1, 0.5}, false};      // on the stick
 
         // Eyes: mostly the displays, sometimes a window or each other
         const double beat = std::fmod(p.clock * 0.29 + i * 0.37, 1.0);
@@ -195,6 +238,8 @@ void Cabin::update(const Sim& sim, const Autopilot& pilot, double dt) {
         if (sim.time() - jolt_ < 3) thump_ = std::max(thump_, 0.25 + 0.75 * panel.joltSize());
     }
     lastTime_ = sim.time();
+    if (!pilot.sticks().byHand) for (Room::SticksState& s : room_.sticks) { s.turn = s.turn * std::exp(-dt * 10); s.push = s.push * std::exp(-dt * 10); }
+    setPages(sim, pilot);
     act(sim, pilot, dt);
     leaned_ += ((closer_ >= 0 ? 1.0 : 0.0) - leaned_) * (1 - std::exp(-dt * 7));
 
@@ -364,7 +409,7 @@ void Cabin::build(const Sim& sim, double blend, Frame& f) {
     in.items.push_back({&room_.toy, toyAt_, toyTurn_, 0, true});
     in.items.push_back({&room_.thread, top, lookAlong(normalize(up), anyPerpendicular(normalize(up))), 0, false});
     in.items.back().stretch = float(length(up));
-    for (int i = 0; i < CrewModels::kPeople; ++i) people_.add(crew_[size_t(i)], i, rattle_, sitting_ && i == seat_, in);
+    for (int i = 0; i < CrewModels::kPeople; ++i) if (present(sim, i)) people_.add(crew_[size_t(i)], i, rattle_, sitting_ && i == seat_, in);
 
     // Smoke and spray stay outside
     std::erase_if(f.puffs, [&](const Puff& p) { return length(p.pos - f.view.pos) < 3.5 + p.size + length(p.streak); });

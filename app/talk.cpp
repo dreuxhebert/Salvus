@@ -49,7 +49,10 @@ Spoken spoken(AlarmId id) {
         case AlarmId::ShieldHot: return {V::Specialist, "It's hot behind the heat shield. %.0f degrees.", r(Read::ShieldTemp)};
         case AlarmId::ChuteCircuit: return {V::Specialist, "I have a parachute circuit light.", -1};
         case AlarmId::StageStuck: return {V::Pilot, "The stages didn't split!", -1};
-        default: break;
+        case AlarmId::ClosingFast: return {V::Engineer, "Too fast! Closing at %.2f.", r(Read::RangeRate)};
+        case AlarmId::OffCorridor: return {V::Engineer, "We're outside the corridor.", -1};
+        case AlarmId::NotCaught: return {V::Pilot, "The latches didn't catch.", -1};
+        case AlarmId::Count: break;
     }
     return {V::Commander, "New alarm.", -1};
 }
@@ -81,6 +84,9 @@ const char* reported(AlarmId id) {
         case AlarmId::SignalLost: return "We lost several readings at once.";
         case AlarmId::ShieldHot: return "It's getting hot behind the heat shield.";
         case AlarmId::ChuteCircuit: return "We have a parachute circuit light.";
+        case AlarmId::ClosingFast: return "We're coming in too fast.";
+        case AlarmId::OffCorridor: return "We've drifted out of the corridor.";
+        case AlarmId::NotCaught: return "We touched, but the latches did not catch.";
         default: return "We have a new alarm.";
     }
 }
@@ -176,6 +182,7 @@ void Talk::listenIn(const Sim& sim, const Autopilot& pilot, Flier inCharge) {
     if (sim.scenario().strike) {            // the finished mission. The older ones have no radio
         ascent(sim, pilot);
         trouble(sim, pilot);
+        if (sim.station()) { polls(pilot); burns(pilot); station(sim, pilot); }
         homeward(sim, pilot);
     }
     known_.phase = pilot.phase();
@@ -203,13 +210,9 @@ void Talk::cabin(const Sim& sim, const Autopilot& pilot, bool ai, bool byHand) {
         known_.jolt = panel.jolt();
         if (t - known_.jolt < 3) {
             const bool hard = panel.joltSize() > 0.5;
-            talk({{hard ? V::Pilot : V::Specialist, false, hard ? "What was that?!" : "Did you hear that?"},
-                  {V::Commander, false, hard ? "I felt it. Check your screens." : "Something knocked. Check your screens."}}, 2);
-            if (sim.scenario().strike) {
-                const bool alarmed = !panel.alarms().empty();
-                talk({{V::Commander, true, hard ? "Control, Salvus. Something just shook the ship. Do you see anything?" : "Control, Salvus. We heard a knock on the hull. Do you see anything?"},
-                      {V::Control, true, alarmed ? "Salvus, Control. We see an alarm, but not what caused it. Read us your screens." : "Salvus, Control. Nothing on our side yet. Keep watching your numbers, we do the same."}});
-            }
+            std::vector<Turn> turns{{hard ? V::Pilot : V::Specialist, false, hard ? "What was that?!" : "Did you hear that?"}};
+            if (!sim.scenario().strike) turns.push_back({V::Commander, false, hard ? "I felt it. Check your screens." : "Something knocked. Check your screens."});
+            talk(std::move(turns), 2);
         }
     }
     if (onShip && stack->has(ModuleKind::Booster)) {
@@ -247,7 +250,7 @@ void Talk::cabin(const Sim& sim, const Autopilot& pilot, bool ai, bool byHand) {
     if (pilot.decisionTime() > 0 && pilot.decisionTime() != known_.decision) {
         known_.decision = pilot.decisionTime();
         const bool fresh = t - known_.decision < 5;
-        if (fresh && !byHand) {                            // whoever flies decides for themselves
+        if (fresh && !byHand && pilot.decision() != "Orbit reached") {                            // whoever flies decides for themselves
             std::vector<Turn> turns{{ai ? V::Salvus : V::Commander, false, pilot.decision()}};
             if (ai && (e.active || pilot.capsulePhase() == CapsulePhase::Escape)) turns.push_back({V::Commander, false, "Copy, Salvus."});
             talk(std::move(turns), 2);
@@ -303,14 +306,17 @@ void Talk::trouble(const Sim& sim, const Autopilot& pilot) {
     const Panel& p = sim.panel();
     const bool climbing = pilot.phase() <= Phase::ShipBurn;
     if (climbing || sim.crewBody()->atRest()) return;
+    if (p.jolt() >= 0 && now_ - p.jolt() > 3.5 && now_ - p.jolt() < 12 && once("knock " + std::to_string(int(p.jolt()))))
+        talk({{V::Commander, true, p.joltSize() > 0.5 ? "Control, Salvus. Something just shook the ship. Do you see anything?" : "Control, Salvus. We heard a knock on the hull. Do you see anything?"},
+              {V::Control, true, p.alarms().empty() ? "Salvus, Control. Nothing on our side yet. Keep watching your numbers, we do the same." : "Salvus, Control. We see an alarm, but not what caused it. Read us your screens."}}, 2);
     // The first alarm is reported at once. Later ones together, not each on its own.
     for (const Alert& a : p.alarms()) {
         const std::string key = "told " + std::to_string(int(a.id));
         if (!a.active || a.level > Level::Caution || now_ - a.since < 5 || said_.count(key)) continue;
         if (now_ - lastReport_ < 40) break;
+        once(key);
+        if (!once(reported(a.id))) continue;       // the two cabin alarms are one report, and so on
         lastReport_ = now_;
-        // The two cabin alarms are one report, and so on: what sounds the same is not said twice
-        for (const Alert& b : p.alarms()) if (std::string(reported(b.id)) == reported(a.id)) once("told " + std::to_string(int(b.id)));
         const Spoken s = spoken(a.id);
         const bool alone = s.read >= 0 && info(Read(s.read)).channels > 1 && p.disagree(Read(s.read));
         const std::string answer = alone ? "Salvus, Control. Copy. Only one of your two sensors says so. Compare them before you touch anything."
@@ -321,24 +327,114 @@ void Talk::trouble(const Sim& sim, const Autopilot& pilot) {
         break;
     }
     // What a search or a test found goes down to the ground, in the words of the display
+    static const char* const tests[] = {"Engine test. ", "Thruster test. ", "Heat shield camera. ", "Leak search. ", "About the patch. ", "Parachute test. ", "Sensor check. "};
+    static_assert(std::size(tests) == size_t(Check::Count));
     for (int i = 0; i < int(Check::Count); ++i) {
         const CheckState& c = p.check(Check(i));
         if (!c.done || c.ends == known_.checks[size_t(i)]) continue;
         known_.checks[size_t(i)] = c.ends;
-        if (now_ - c.ends > 10 || c.result.empty()) continue;
-        talk({{V::Engineer, true, "Control, Salvus. " + c.result}, {V::Control, true, pick({"Salvus, Control. Copy that.", "Salvus, Control. Good, thank you.", "Salvus, Control. Copy, we have it."})}}, 1, 40);
+        if (now_ - c.ends > 10 || c.result.empty() || !p.ship()) continue;
+        talk({{V::Engineer, true, std::string("Control, Salvus. ") + tests[i] + c.result}, {V::Control, true, pick({"Salvus, Control. Copy that.", "Salvus, Control. Understood.", "Salvus, Control. Copy, we have it."})}}, 1, 40);
     }
     if (pilot.diverted() && once("divert")) call(V::Control, "Salvus, Control. Copy, you're coming down early. Recovery teams are moving to where you will land.");
 }
 
-void Talk::homeward(const Sim& sim, const Autopilot& pilot) {
+// Asking for a go, and the answer
+void Talk::polls(const Autopilot& pilot) {
+    struct Words { const char* ask; const char* what; };
+    static const Words words[] = {
+        {"Control, Salvus. Ready to leave the parking orbit.", "to climb to the station"}, {"Control, Salvus. Ready for the approach.", "for the approach"},
+        {"Control, Salvus. Holding. Ready to come inside two hundred meters.", "to enter the keep out zone"}, {"Control, Salvus. Holding at twenty meters. Ready to dock.", "for docking"},
+        {"Control, Salvus. Ready to open the hatch.", "to open the hatch"}, {"Control, Salvus. All aboard, hatch is shut. Ready to undock.", "for undocking"},
+        {"Control, Salvus. Ready for the deorbit burn.", "for the deorbit burn"}};
+    const auto& all = pilot.polls();
+    for (size_t i = 0; i < all.size(); ++i) {
+        const Poll& q = all[i];
+        const Words& w = words[size_t(q.gate) % std::size(words)];
+        const std::string id = "poll " + std::to_string(i);
+        if (now_ - q.asked < 30 && once(id)) call(V::Commander, w.ask);
+        if (q.answered < 0 || now_ - q.answered > 30 || !once(id + " answered")) continue;
+        if (q.go) talk({{V::Control, true, std::string("Salvus, Control. You are go ") + w.what + "."}, {V::Commander, true, std::string("Copy. Go ") + w.what + ".", 0.7}}, 1, 90);
+        else talk({{V::Control, true, std::string("Salvus, Control. You are no go ") + w.what + "."}, {V::Control, true, q.reason.empty() ? "Hold where you are." : q.reason, 0.2}, {V::Commander, true, "Copy. No go. We're holding.", 0.8}}, 1, 90);
+    }
+}
+
+// The ground reads up the numbers, the pilot reads them back
+void Talk::burns(const Autopilot& pilot) {
+    const Burn& b = pilot.burn();
+    if (b.name.empty()) return;
+    const std::string id = "burn " + b.name + " " + std::to_string(int(b.time / 60));
+    const std::string size = b.wanted < 10 ? print("%.1f meters per second.", b.wanted) : print("%.0f meters per second.", b.wanted);
+    if (!b.burning && !b.over && b.time - now_ < 600 && b.time - now_ > 40 && known_.burn != b.name) {
+        known_.burn = b.name;
+        talk({{V::Control, true, "Salvus, Control. Your next burn: " + b.name + ". " + size}, {V::Pilot, true, "Copy. " + b.name + ". " + size, 0.7}}, 1, 90);
+    }
+    if (b.burning && b.wanted > 1 && once(id + " on")) say(V::Pilot, b.name + " burn. " + (b.engines ? "Engines on." : "Thrusters on."));
+    if (b.over && b.wanted > 1 && known_.burned != b.name) {
+        known_.burned = b.name;
+        const double off = b.done - b.wanted;
+        const bool good = std::abs(off) < 0.3 + 0.01 * b.wanted;
+        talk({{V::Pilot, true, "Control, Salvus. Burn complete. " + print(b.wanted < 10 ? "%.1f of %.1f." : "%.0f of %.0f.", b.done, b.wanted)},
+              {V::Control, true, good ? pick({"Salvus, Control. Good burn.", "Salvus, Control. Copy. Right on the numbers.", "Salvus, Control. Copy, good burn."}) : off < 0 ? "Salvus, Control. Copy, a little short. We'll make up for it in the next one." : "Salvus, Control. Copy, a little long. We'll take it out in the next one."}}, 1, 90);
+    }
+}
+
+// Close to the station it talks too, and the pilot reads the last metres out loud
+void Talk::station(const Sim& sim, const Autopilot& pilot) {
     const Panel& p = sim.panel();
+    const Phase f = pilot.phase();
+    const double range = p.reading(Read::Range).value, rate = p.reading(Read::RangeRate).value;
+    const bool closing = f == Phase::Approach || f == Phase::Hold || f == Phase::FinalApproach;
+    if ((f == Phase::Rendezvous || closing) && range < 30000 && p.reading(Read::Range).health == Health::Good && once("hello"))
+        talk({{V::Station, true, "Salvus, Station. We hear you loud and clear. Good to have company up here."}, {V::Commander, true, "Station, Salvus. Good to hear you. We see your lights."}}, 1, 120);
+    if (f == Phase::Hold && known_.phase != f)
+        talk({{V::Pilot, true, "Station, Salvus. Holding at " + print("%.0f meters.", range)}, {V::Station, true, pick({"Salvus, Station. We see you. Steady as a rock.", "Salvus, Station. You look good from here.", "Salvus, Station. Copy, we see you holding."})}});
+    if (f == Phase::FinalApproach) {
+        static const double marks[] = {200, 150, 100, 75, 50, 30, 20, 15, 10, 7, 5, 3, 2, 1};
+        // Only the mark that was just passed, never a list of old ones
+        int at = -1;
+        for (size_t i = 0; i < std::size(marks); ++i) if (range <= marks[i]) at = int(i);
+        if (at > known_.called) {
+            known_.called = at;
+            const double off = std::hypot(p.reading(Read::OffsetRight).value, p.reading(Read::OffsetUp).value);
+            std::string s = print("%.0f meters.", marks[at]) + (rate < -0.005 ? print(rate > -0.995 ? " Closing at %.2f." : " Closing at %.1f.", -rate) : " Stopped.");
+            if (marks[at] <= 20 && marks[at] >= 3) s += off < 0.10 ? " On the line." : off < 0.4 ? " A little off, correcting." : " Off the line!";
+            call(V::Pilot, s);
+        }
+    } else if (f == Phase::Departing || f == Phase::Approach) known_.called = -1;
+    for (; known_.stops < sim.events().size(); ++known_.stops) {
+        const Event& e = sim.events()[known_.stops];
+        if (e.secret || now_ - e.time > 5) continue;
+        switch (e.type) {
+            case EventType::Contact: say(V::Pilot, "Contact. No capture. Backing off.", 2); break;
+            case EventType::Captured:
+                talk({{V::Pilot, true, "Contact. Capture!"}, {V::Station, true, "Salvus, Station. We felt that. Welcome to the station.", 0.6}, {V::Control, true, "Salvus, Control. We see capture. Well flown."}}, 2);
+                break;
+            case EventType::HooksClosed: talk({{V::Engineer, true, "Control, Salvus. All hooks are closed. Starting the leak check."}, {V::Control, true, "Salvus, Control. Copy, hooks closed. Take your time with the leak check."}}, 1, 90); break;
+            case EventType::HatchOpen: talk({{V::Specialist, true, "The hatch is open."}, {V::Station, true, "Come on in. It's good to see new faces.", 0.6}, {V::Commander, true, "Thank you. We brought fresh food.", 0.5}}, 1, 90); break;
+            case EventType::Unloaded: talk({{V::Station, true, "Salvus, Station. That was the last box. Thank you for the delivery."}, {V::Commander, true, "Our pleasure. Control, Salvus. Everything is unloaded.", 0.6}, {V::Control, true, "Salvus, Control. Copy. That's what you flew up there for. Well done."}}, 1, 120); break;
+            case EventType::HatchShut: say(V::Specialist, "Hatch is shut and locked."); break;
+            case EventType::Undocked: talk({{V::Pilot, true, "Station, Salvus. We're free. Backing away."}, {V::Station, true, "Salvus, Station. Safe trip home. Come back soon."}}, 2); break;
+            default: break;
+        }
+    }
+    if (sim.station()->tight && !known_.tight) call(V::Engineer, "Control, Salvus. The leak check is good. The seal holds.");
+    known_.tight = sim.station()->tight;
+    if (sim.station()->crewInside && once("shelter")) talk({{V::Commander, true, "Control, Salvus. All four of us are on the station. The hatch is shut behind us."}, {V::Control, true, "Salvus, Control. Copy. You're safe there. We'll work out your ride home."}}, 2, 200);
+}
+
+void Talk::homeward(const Sim& sim, const Autopilot& pilot) {
+
     const Body* home = sim.crewBody();
     const Phase f = pilot.phase();
-    if (f == Phase::Deorbit && known_.phase != f && once("deorbit"))
-        talk({{V::Control, true, "Salvus, Control. You are go for the deorbit burn."}, {V::Commander, true, "Go for the deorbit burn. Engines on.", 0.7}});
-    if (f == Phase::Entry && known_.phase == Phase::Deorbit && once("burned"))
-        talk({{V::Pilot, true, print("Control, Salvus. Burn complete. Low point %.0f.", p.reading(Read::OrbitLow).value)},
+    const bool onShip = home == sim.stack();
+    if (onShip && f == Phase::Deorbit && known_.phase != f && once("deorbit")) {
+        const bool asked = std::any_of(pilot.polls().begin(), pilot.polls().end(), [](const Poll& q) { return q.gate == Gate::Deorbit; });
+        if (asked) say(V::Pilot, "Deorbit burn. Engines on.");
+        else talk({{V::Control, true, "Salvus, Control. You are go for the deorbit burn."}, {V::Commander, true, "Go for the deorbit burn. Engines on.", 0.7}});
+    }
+    if (onShip && f == Phase::Entry && known_.phase == Phase::Deorbit && once("burned"))
+        talk({{V::Pilot, true, "Control, Salvus. Burn complete. We are on our way down."},
               {V::Control, true, "Salvus, Control. Good burn. We will lose you in the heat for some minutes. Talk to you on the other side."}}, 1, 120);
     // Glowing air round the ship: no radio
     if (!linked_ && home->heatFlux > 60000 && once("blackout")) say(V::Commander, "We've lost the radio. That's normal in here.", 0);
@@ -348,7 +444,7 @@ void Talk::homeward(const Sim& sim, const Autopilot& pilot) {
         if (c == CapsulePhase::Escape) call(V::Commander, "Control, Salvus. We are leaving the ship. All four in the capsule.", 2);
         if (c == CapsulePhase::Mains) talk({{V::Commander, true, "Control, Salvus. Main parachutes are open."}, {V::Control, true, "Salvus, Control. We see them. Beautiful."}});
     }
-    if (f == Phase::Landing && known_.phase != f && once("landing")) call(V::Pilot, "Control, Salvus. Landing burn.", 1);
+    if (onShip && f == Phase::Landing && known_.phase != f && once("landing")) call(V::Pilot, "Control, Salvus. Landing burn.", 1);
 }
 
 }  // namespace salvus

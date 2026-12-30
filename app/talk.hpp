@@ -55,6 +55,9 @@ private:
     void cabin(const Sim& sim, const Autopilot& pilot, bool ai, bool byHand);
     void ascent(const Sim& sim, const Autopilot& pilot);
     void trouble(const Sim& sim, const Autopilot& pilot);
+    void polls(const Autopilot& pilot);
+    void burns(const Autopilot& pilot);
+    void station(const Sim& sim, const Autopilot& pilot);
     void homeward(const Sim& sim, const Autopilot& pilot);
     void link(const Sim& sim, double dt);
 
@@ -68,9 +71,11 @@ private:
 
     // What has been noticed so far, so that it is said once
     struct Known {
-        size_t events = 0;
+        size_t events = 0, stops = 0;             // of the sim's list: what the cabin and what the radio has dealt with
         bool emergency = false, leak = false, fire = false, thin = false, booster = true, weak = false, thinking = false;
-        int lost = 0, unanswered = 0;
+        bool tight = false;
+        int lost = 0, unanswered = 0, called = -1;
+        std::string burn, burned;
         double decision = -1, jolt = -1, liftoff = -1;
         Phase phase = Phase::Countdown;
         CapsulePhase capsule = CapsulePhase::Attached;

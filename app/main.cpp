@@ -633,7 +633,7 @@ public:
         filmed_ = clock_;
         if (!feed_.id) { feed_ = LoadRenderTexture(640, 310); SetTextureFilter(feed_.texture, TEXTURE_FILTER_BILINEAR); }
         View v;
-        if (!Director::hullView(cabin_.cockpit.feedShot(sim_), sim_, blend, v)) {
+        if (!(cabin_.cockpit.showsDocking() && Cockpit::dockingView(sim_, blend, v)) && !Director::hullView(cabin_.cockpit.feedShot(sim_), sim_, blend, v)) {
             BeginTextureMode(feed_); ClearBackground({4, 7, 11, 255}); EndTextureMode();
             return;
         }
