@@ -8,6 +8,7 @@
 #include "salvus/controls.hpp"
 #include "salvus/panel.hpp"
 #include "salvus/planet.hpp"
+#include "salvus/station.hpp"
 #include "salvus/vehicle.hpp"
 
 namespace salvus {
@@ -59,6 +60,7 @@ struct Command {
     Vec3 nose{0, 1, 0};         // where to point, inertial
     Vec3 belly{0, 0, 1};        // roll reference, inertial
     double maxRate = 0.35;      // rad/s
+    Vec3 shove;                 // m/s^2 wanted from the steering jets, inertial. Zero: they only turn the ship
     // One-shot switches. Holding them true is harmless.
     bool separateStage = false, separateCapsule = false;
     bool drogues = false, mains = false, legs = false;
@@ -70,7 +72,8 @@ enum Seat { kNobody = -1, kStack = 0, kCapsule = 1 };  // the capsule seat only 
 
 enum class EventType {
     Liftoff, Staging, StagingFailed, CapsuleSeparation, Ignition, Impact, Damage, Explosion,
-    Breakup, ChuteOpen, ChuteTorn, Touchdown, Splashdown, Crash, Note
+    Breakup, ChuteOpen, ChuteTorn, Touchdown, Splashdown, Crash, Note,
+    Contact, Captured, HooksClosed, HatchOpen, HatchShut, Unloaded, Undocked    // at the station. Contact: a touch that did not catch
 };
 struct Event {
     double time = 0;
@@ -103,6 +106,7 @@ struct Scenario {
     // Something small hits the ship some time after it reaches orbit. Drawn fresh for every
     // flight, and nobody on board is told: they only have the flight deck.
     bool strike = false;
+    bool station = false;       // there is a space station up there, and supplies for it on board
 };
 
 // What hides behind the readings. Only strike.cpp breaks these and only sensors.cpp turns
@@ -192,6 +196,7 @@ public:
     const std::vector<std::string>& damageDone() const { return damageDone_; }   // in words, for the end screen
     bool stagingJammed() const { return stagingJammed_; }
 
+    const Station* station() const { return scenario_.station ? &station_ : nullptr; }
     const Body* stack() const;         // whatever the ship is part of, or null
     const Body* capsule() const;       // the capsule once it flies alone, or null
     const Body* crewBody() const;      // whatever the crew is inside, or null
@@ -205,7 +210,7 @@ public:
     double working(int pod) const { return podDuty_[size_t(pod)]; }
 
     // Fixed-size, roughly unit-scaled numbers for a learning agent: the flight deck and nothing else.
-    static constexpr int kObservationSize = 160;    // 90 dials, 24 states, 32 alarms, 9 for the place
+    static constexpr int kObservationSize = 192;    // two for each dial, 24 states, one for each alarm, 9 for the place
     void observe(float out[kObservationSize]) const;
 
 private:
@@ -266,6 +271,7 @@ private:
     Gauges gauges_;
     Panel panel_;
     Systems systems_;
+    Station station_;
     Hazard grain_;                     // the strike of this flight, and where it comes from
     Vec3 grainFrom_;
     std::vector<Harm> grainHarm_;

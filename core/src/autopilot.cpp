@@ -67,6 +67,14 @@ const char* name(Phase p) {
         case Phase::Countdown: return "Countdown";
         case Phase::Ascent: return "Ascent";
         case Phase::ShipBurn: return "Second stage";
+        case Phase::Phasing: return "Catching up";
+        case Phase::Rendezvous: return "Rendezvous";
+        case Phase::Approach: return "Approach";
+        case Phase::Hold: return "Holding";
+        case Phase::FinalApproach: return "Final approach";
+        case Phase::Docked: return "Docked";
+        case Phase::Undocking: return "Undocking";
+        case Phase::Departing: return "Leaving the station";
         case Phase::Orbit: return "In orbit";
         case Phase::Deorbit: return "Deorbit burn";
         case Phase::Return: return "Return burn";
@@ -76,6 +84,10 @@ const char* name(Phase p) {
         case Phase::Lost: return "Ship lost";
     }
     return "";
+}
+const char* name(Gate g) {
+    static const char* names[] = {"rendezvous", "approach", "the keep-out zone", "docking", "opening the hatch", "undocking", "the way home"};
+    return names[int(g)];
 }
 const char* name(CapsulePhase p) {
     switch (p) {

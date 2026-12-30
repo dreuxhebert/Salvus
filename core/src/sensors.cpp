@@ -64,7 +64,10 @@ const Rule kRules[] = {
     {AlarmId::SignalLost, Level::Caution, "SIGNALS LOST", Page::Alarms, 3},
     {AlarmId::ShieldHot, Level::Warning, "HOT BEHIND HEAT SHIELD", Page::Shield, 5},
     {AlarmId::ChuteCircuit, Level::Warning, "PARACHUTE CIRCUIT OPEN", Page::Chutes, 0.5},
-    {AlarmId::StageStuck, Level::Warning, "STAGES DID NOT SPLIT", Page::Flight, 1}};
+    {AlarmId::StageStuck, Level::Warning, "STAGES DID NOT SPLIT", Page::Flight, 1},
+    {AlarmId::ClosingFast, Level::Warning, "CLOSING TOO FAST", Page::Docking, 1},
+    {AlarmId::OffCorridor, Level::Warning, "OUTSIDE APPROACH CORRIDOR", Page::Docking, 2},
+    {AlarmId::NotCaught, Level::Caution, "NO CAPTURE", Page::Docking, 0.5}};
 static_assert(std::size(kRules) == size_t(AlarmId::Count));
 }  // namespace
 
@@ -77,7 +80,8 @@ void Sim::resetPanel() {
     panel_.suspect_.fill(-1);
     panel_.pendingSince_.fill(-1);
     for (size_t s = 0; s < size_t(Switch::Count); ++s) panel_.switches_[s] = !info(Switch(s)).once;
-    for (Switch s : {Switch::DumpFuel, Switch::BusTie, Switch::PowerSaver, Switch::SuitsSealed, Switch::ComeHomeNow}) panel_.switches_[size_t(s)] = false;
+    for (Switch s : {Switch::DumpFuel, Switch::BusTie, Switch::PowerSaver, Switch::SuitsSealed, Switch::ComeHomeNow,
+                     Switch::NoseCover, Switch::DockingRing, Switch::DockingHooks, Switch::Hatch, Switch::DockingLights}) panel_.switches_[size_t(s)] = false;
     strikeAt_ = 1e18;
     grain_ = {};
     grainHarm_.clear();

@@ -7,7 +7,11 @@
 namespace salvus {
 
 enum class Phase {
-    Countdown, Ascent, ShipBurn, Orbit, Deorbit, Return, Entry, Landing, Down, Lost
+    Countdown, Ascent, ShipBurn,
+    // To the station and away again: circling below to catch up, the burns that raise the orbit to it,
+    // the last kilometres, waiting at a hold point, straight in along the port's axis
+    Phasing, Rendezvous, Approach, Hold, FinalApproach, Docked, Undocking, Departing,
+    Orbit, Deorbit, Return, Entry, Landing, Down, Lost
 };
 const char* name(Phase p);
 
@@ -35,6 +39,33 @@ struct Emergency {
     double air = 0;             // dynamic pressure, Pa
     bool thinAir = false;       // safe to split
     Plan choice = Plan::Judge;  // Judge while still making up its mind
+};
+
+// The next burn, as the flight computer worked it out and the crew reads it back.
+struct Burn {
+    std::string name;           // empty: none planned
+    double time = 0;            // mission seconds of the start
+    double wanted = 0, done = 0;    // m/s
+    Vec3 direction;             // inertial
+    bool engines = false;       // the ship's engines, else the steering jets
+    bool burning = false, over = false;
+};
+
+// Points where nobody goes on without a go. Decided here from the panel; radio and screens only tell it.
+enum class Gate { Rendezvous, Approach, KeepOut, Docking, Hatch, Undock, Deorbit };
+const char* name(Gate g);
+struct Poll {
+    Gate gate{};
+    double asked = 0, answered = -1;    // mission seconds, answered < 0 while everybody thinks
+    bool go = false;
+    std::string reason;                 // in words, from readings only
+};
+
+// What the hands on the sticks do right now, -1..1 along the pilot's own right, up and ahead.
+struct Sticks {
+    Vec3 push;                  // left hand: slide right, up, ahead
+    Vec3 turn;                  // right hand: pitch up, yaw right, roll clockwise
+    bool byHand = false;        // the pilot flies, not the computer
 };
 
 struct Decision { double time = 0; std::string text; };
@@ -67,6 +98,9 @@ public:
     const Emergency& emergency() const { return emergency_; }
     double flipHeight() const { return flipHeight_; }   // where the landing burn begins, m
     bool diverted() const { return divert_; }   // comes down away from the base
+    const Burn& burn() const { return burn_; }
+    const std::vector<Poll>& polls() const { return polls_; }   // oldest first
+    const Sticks& sticks() const { return sticks_; }
     Verdict explain(const Sim& sim) const;      // once the flight is over
 
     Plan plan = Plan::Judge;                    // kept by reset()
@@ -131,6 +165,10 @@ private:
     double nextJudge_ = 0;
     Switch trial_ = Switch::Count;     // the thruster group that is shut to see whether it was the one
     std::string shortOf_;              // what runs out first, once they have said so
+
+    Burn burn_;
+    std::vector<Poll> polls_;
+    Sticks sticks_;
 
     Command advice_[2];
     bool wouldEscape_ = false;

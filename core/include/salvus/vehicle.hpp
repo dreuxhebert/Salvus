@@ -130,7 +130,7 @@ struct Module {
     double tankPressure() const;             // the weaker tank, 1 = as built
 };
 
-enum class BodyStatus { Clamped, Flying, Landed, Floating, Destroyed };
+enum class BodyStatus { Clamped, Flying, Docked, Landed, Floating, Destroyed };
 
 struct Body {
     int id = 0;
