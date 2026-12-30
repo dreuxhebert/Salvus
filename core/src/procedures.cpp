@@ -101,7 +101,10 @@ void Autopilot::workThePanel(Sim& sim) {
     if (uneasy_ < 0 && !climbing) {
         if (p.jolt() >= 0 && t - p.jolt() > 1.5) {
             uneasy_ = t;
-            decide(sim, p.joltSize() > 0.3 ? "Something hit the ship. Nobody saw what. Everyone to their screens." : "What was that noise? Everyone to their screens.");
+            if (sim.outcome().crewHealth < 0.99) {
+                decide(sim, "Something came through the cabin wall. Someone is hurt. Visors down, everyone.");
+                if (hands_ && plan != Plan::CarryOn) sim.press(Switch::SuitsSealed, true, Who::Crew);
+            } else decide(sim, p.joltSize() > 0.3 ? "Something hit the ship. Nobody saw what. Everyone to their screens." : "What was that noise? Everyone to their screens.");
         }
         for (const Alert& a : p.alarms()) if (t - a.since > 2.5) {
             uneasy_ = t;
@@ -242,7 +245,21 @@ void Autopilot::judgeOrbit(Sim& sim, const Body& b, Command& c) {
             for (Switch s : {Switch::OxygenGas, Switch::MethaneGas}) if (!p.isOn(s)) sim.press(s, true, Who::Crew);
         return;
     }
+    // Down at once: burn here, and aim the glide at where that naturally ends
+    const Vec3 along = normalize(reject(b.vel, normalize(b.pos)));
+    auto comeDown = [&](const Vec3& where) {
+        site_ = where;
+        divert_ = true;
+        urgent_ = false;
+        if (hands_) for (Switch s : {Switch::OxygenGas, Switch::MethaneGas}) sim.press(s, true, Who::Crew);
+        enter(sim, Phase::Deorbit);
+    };
+    auto burnHere = [&] { return predictImpact(b.pos, b.vel - along * 68, t, b.mass, 205, 0.28); };
     if (p.isOn(Switch::ComeHomeNow)) urgent_ = true;
+    if (urgent_ && dot(b.rot.rotate({0, 1, 0}), -along) > 0.97) {
+        const Impact here = burnHere();
+        if (here.valid) { comeDown(here.pos); return; }
+    }
     if (uneasy_ < 0 || t < nextJudge_ || !b.has(ModuleKind::Capsule)) return;
     nextJudge_ = t + 2;
     const bool alarmed = firstAlarm_ != AlarmId::Count;
@@ -274,18 +291,14 @@ void Autopilot::judgeOrbit(Sim& sim, const Body& b, Command& c) {
     if (shortOf_ != what) decide(sim, "The " + what + " lasts about " + minutes(until - t) + ", the next pass over the base is in " + minutes(homeAt_ - t) + ". Looking for land under the path.");
     shortOf_ = what;
     // Where would a burn now end?
-    const Vec3 ahead = normalize(reject(b.vel, normalize(b.pos)));
-    const Impact spot = predictImpact(b.pos, b.vel - ahead * 68, t, b.mass, 205, 0.28);
+    const Impact spot = burnHere();
     if (!spot.valid) return;
     const Vec3 up = normalize(spot.pos + Vec3{0, planet::kRadius, 0}), side = anyPerpendicular(up);
     bool land = !planet::isWater(spot.pos);
     for (int i = 0; i < 6; ++i) land = land && !planet::isWater(spot.pos + axisAngle(up, i * kPi / 3).rotate(side) * 15000);
     if (!land) return;
-    site_ = spot.pos;
-    divert_ = true;
-    if (hands_) for (Switch s : {Switch::OxygenGas, Switch::MethaneGas}) sim.press(s, true, Who::Crew);
     decide(sim, "There is land below. The ship comes down there instead of waiting for the base.");
-    enter(sim, Phase::Deorbit);
+    comeDown(spot.pos);
 }
 
 // ---- Afterwards ----------------------------------------------------------------------------------
