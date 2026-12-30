@@ -413,7 +413,7 @@ void Hud::drawFlying(const Sim& sim, const Player& player) {
     if (g.title.empty()) return;
     const Color dark{8, 12, 18, 255}, ink{14, 15, 17, 255};
     const float side = g.near ? 484 : g.steer ? 306 : 24;            // what the instruments take
-    const float wide = g.near ? 940 * u : g.steer ? 760 * u : 640 * u, x = std::min(w / 2 - wide / 2 + (g.steer ? 170 * u : 0), w - wide - 330 * u);
+    const float wide = g.near ? 940 * u : g.steer ? 760 * u : 640 * u, x = std::min(w / 2 - wide / 2 + (g.steer ? 170 * u : 0), w - wide - 350 * u);
 
     // The next step and why, above the dial
     const float inner = wide - (side + 24) * u, tall = g.steer ? 262 * u : 172 * u, y = h - tall - 28 * u;
