@@ -130,7 +130,7 @@ const CheckInfo& info(Check c) {
 // ---- Checklists -----------------------------------------------------------------------------
 
 namespace {
-Step ask(const char* text, Page p, int yes, int no) { Step s; s.kind = Step::Question; s.text = text; s.page = p; s.yes = yes; s.no = no; return s; }
+Step ask(Ask what, const char* text, Page p, int yes, int no, double wait = 0) { Step s; s.kind = Step::Question; s.ask = what; s.text = text; s.page = p; s.yes = yes; s.no = no; s.wait = wait; return s; }
 Step flip(const char* text, Switch f, bool on, int next) { Step s; s.kind = Step::Flip; s.text = text; s.page = info(f).page; s.flip = f; s.on = on; s.yes = next; return s; }
 Step test(const char* text, Check c, int next) { Step s; s.kind = Step::Test; s.text = text; s.page = info(c).page; s.test = c; s.yes = next; return s; }
 Step end(const char* text, Page p = Page::Alarms) { Step s; s.text = text; s.page = p; return s; }
@@ -141,95 +141,111 @@ std::vector<Checklist> writeBook() {
     constexpr Page A = Page::Alarms, C = Page::Cabin, P = Page::Power, K = Page::Cooling, T = Page::Tanks, J = Page::Thrusters, E = Page::Engines;
 
     put(AlarmId::Fire, "Engine bay hot", {
-        ask("Do both temperature sensors agree?", E, 1, 5),
-        ask("Is the booster still attached?", Page::Flight, 2, 3),
+        ask(Ask::BothBaysHot, "Do both temperature sensors agree?", E, 1, 5),
+        ask(Ask::BoosterAttached, "Is the booster still attached?", Page::Flight, 2, 3),
         flip("Fire the booster bottle", Switch::BoosterBottle, true, 4),
         flip("Fire the ship bottle", Switch::ShipBottle, true, 4),
-        ask("After 10 seconds, is it cooling down?", E, 6, 7),
+        ask(Ask::BayCooling, "After 10 seconds, is it cooling down?", E, 6, 7, 10),
         end("One sensor alone is not a fire. Watch the engines for one that drops out.", E),
         end("Fire out. It can come back, so keep engines low.", E),
         end("The fire is not out. Leave the stage, or leave the ship.", Page::Flight)});
     const std::vector<Step> cabin = {
         flip("Seal visors and suits", Switch::SuitsSealed, true, 1),
-        ask("Do both cabin pressure sensors show it falling?", C, 2, 6),
-        ask("Is more air going in than the usual 0.2 g/s?", C, 3, 6),
+        ask(Ask::BothCabinFalling, "Do both cabin pressure sensors show it falling?", C, 2, 6),
+        ask(Ask::AirFlowHigh, "Is more air going in than the usual 0.2 g/s?", C, 3, 6),
         test("Search for the hole", Check::FindHole, 4),
         test("Patch it", Check::PatchHole, 5),
-        ask("Does the pressure hold now?", C, 7, 8),
+        ask(Ask::CabinHolds, "Does the pressure hold now?", C, 7, 8, 60),
         end("Probably a bad sensor. Pick the other one and keep the suits sealed for a while.", C),
         end("The cabin holds. Come home at the next pass.", C),
         end("The leak goes on. Work out how long air and suits last, and come home before that.", C)};
     put(AlarmId::CabinFalling, "Cabin pressure falling", cabin);
     put(AlarmId::CabinLow, "Cabin pressure low", cabin);
     put(AlarmId::AirFlowHigh, "Cabin uses too much air", {
-        ask("Is the air supply going down too?", C, 1, 2),
+        ask(Ask::AirSupplyFalling, "Is the air supply going down too?", C, 1, 2),
         test("Air is getting out somewhere. Search for the hole", Check::FindHole, 3),
         end("Flow without loss is a bad flow sensor.", C),
         test("Patch it", Check::PatchHole, 4),
         end("Watch the flow. It should drop back to 0.2 g/s.", C)});
     put(AlarmId::AirSupplyFalling, "Air supply low", {
         flip("Seal visors and suits", Switch::SuitsSealed, true, 1),
-        ask("Is a lot of air still going into the cabin?", C, 2, 3),
+        ask(Ask::MuchAirGoingIn, "Is a lot of air still going into the cabin?", C, 2, 3),
         flip("Shut the cabin air and keep the rest for later", Switch::CabinAir, false, 3),
         end("Suits last about two hours. Be on the ground before that.", C)});
     put(AlarmId::SuitLow, "Suit oxygen low", {end("Come down now, wherever that is.", C)});
-    const std::vector<Step> tank = {
-        test("Compare the sensors", Check::Sensors, 1),
-        ask("Do both level sensors show it falling?", T, 2, 5),
-        ask("Are all engines off?", E, 3, 6),
-        flip("Shut the pressure gas to that tank", Switch::OxygenGas, false, 4),
-        end("The loss gets slower, not zero. Landing the ship takes 6% in both tanks. Below that, come home in the capsule. Open the gas again before lighting the main engines.", T),
-        end("Two sensors that disagree: one of them is wrong. Trust the one that fits what the engines used.", T),
-        end("Engines empty the tanks. Compare again when they are off.", T)};
-    put(AlarmId::ShipOxygenFalling, "Oxygen falling", tank);
-    std::vector<Step> methane = tank;
-    methane[3].flip = Switch::MethaneGas;
-    put(AlarmId::ShipMethaneFalling, "Methane falling", methane);
+    auto tank = [&](Ask both, Switch gas) {
+        return std::vector<Step>{
+            test("Compare the sensors", Check::Sensors, 1),
+            ask(both, "Do both level sensors show it falling?", T, 2, 7),
+            ask(Ask::EnginesOff, "Are all engines off?", E, 3, 8),
+            ask(Ask::TanksFallAlike, "Does the other tank fall just as fast?", T, 4, 5),
+            test("Then it may go out through an engine. Test the engines, and turn off one that fails", Check::Engines, 6),
+            flip("Shut the pressure gas to that tank", gas, false, 6),
+            end("The loss gets slower, not zero. Landing the ship takes 6% in both tanks. Below that, come home in the capsule. Open the gas again five minutes before the main engines.", T),
+            end("Two sensors that disagree: one of them is wrong. Trust the one that fits what the engines used.", T),
+            end("Engines empty the tanks. Compare again when they are off.", T)};
+    };
+    put(AlarmId::ShipOxygenFalling, "Oxygen falling", tank(Ask::BothOxygenFalling, Switch::OxygenGas));
+    put(AlarmId::ShipMethaneFalling, "Methane falling", tank(Ask::BothMethaneFalling, Switch::MethaneGas));
     put(AlarmId::ShipOxygenPressure, "Oxygen tank pressure low", {
-        ask("Is the pressure gas to the oxygen tank open?", T, 1, 2),
-        ask("Is the oxygen level falling as well?", T, 3, 4),
+        ask(Ask::OxygenGasOpen, "Is the pressure gas to the oxygen tank open?", T, 1, 2),
+        ask(Ask::OxygenFalling, "Is the oxygen level falling as well?", T, 3, 4),
         flip("Open it before the main engines are needed", Switch::OxygenGas, true, 4),
         end("Losing both: follow OXYGEN FALLING.", T),
         end("Pressure without loss does no harm until the engines light.", T)});
     put(AlarmId::ShipMethanePressure, "Methane tank pressure low", {
-        ask("Is the pressure gas to the methane tank open?", T, 1, 2),
-        ask("Is the methane level falling as well?", T, 3, 4),
+        ask(Ask::MethaneGasOpen, "Is the pressure gas to the methane tank open?", T, 1, 2),
+        ask(Ask::MethaneFalling, "Is the methane level falling as well?", T, 3, 4),
         flip("Open it before the main engines are needed", Switch::MethaneGas, true, 4),
         end("Losing both: follow METHANE FALLING.", T),
         end("Pressure without loss does no harm until the engines light.", T)});
     put(AlarmId::BoosterEngine, "Booster engine out", {
-        ask("Is the bay hot as well?", E, 1, 2),
+        ask(Ask::BayHot, "Is the bay hot as well?", E, 1, 2),
         end("Follow ENGINE BAY HOT first.", E),
         end("Eight engines still reach orbit if the loss comes late. The others burn longer.", E)});
-    put(AlarmId::EngineFailed, "Engine failed", {
-        ask("Do two of the three main engines still work?", E, 1, 2),
-        end("Two are enough to come home and land.", E),
-        end("The four backup engines can do it. Do not wait for more to fail.", E)});
-    auto bus = [&](Switch cell, const char* off) {
+    std::vector<Step> engines;
+    static const char* const failed[] = {"Has main engine 1 failed?", "Has main engine 2 failed?", "Has main engine 3 failed?", "Has backup engine 1 failed?",
+                                         "Has backup engine 2 failed?", "Has backup engine 3 failed?", "Has backup engine 4 failed?"};
+    for (int i = 0; i < 7; ++i) {
+        engines.push_back(ask(Ask(int(Ask::Engine1Failed) + i), failed[i], E, 2 * i + 1, 2 * i + 2));
+        engines.push_back(flip("Turn it off. That also shuts its fuel line", Switch(int(Switch::Main1) + i), false, 2 * i + 2));
+    }
+    engines.push_back(ask(Ask::TwoMainsWork, "Do two of the three main engines still work?", E, 15, 16));
+    engines.push_back(end("Two are enough to come home and land.", E));
+    engines.push_back(end("The four backup engines can do it. Do not wait for more to fail.", E));
+    put(AlarmId::EngineFailed, "Engine failed", engines);
+    auto bus = [&](Switch cell, const char* off, Ask shorted, Ask idle) {
         return std::vector<Step>{
-            ask("Is the voltage below 10, or the current far above 150?", P, 1, 3),
+            ask(shorted, "Is the voltage below 10, or the current far above 150?", P, 1, 3),
             flip(off, cell, false, 2),
             end("That side has a short. Do NOT join the buses: it would take the good one down too. Use the other side's computer and pump.", P),
-            ask("Is the fuel cell on and giving 0 amps?", P, 4, 5),
+            ask(idle, "Is the fuel cell on and giving 0 amps?", P, 4, 5),
             flip("The bus is healthy but has no source. Join the buses", Switch::BusTie, true, 5),
             end("Watch both voltages. One cell can carry both, a little low.", P)};
     };
-    put(AlarmId::BusA, "Bus A voltage low", bus(Switch::FuelCellA, "Turn fuel cell A off"));
-    put(AlarmId::BusB, "Bus B voltage low", bus(Switch::FuelCellB, "Turn fuel cell B off"));
+    put(AlarmId::BusA, "Bus A voltage low", bus(Switch::FuelCellA, "Turn fuel cell A off", Ask::BusAShort, Ask::CellAIdle));
+    put(AlarmId::BusB, "Bus B voltage low", bus(Switch::FuelCellB, "Turn fuel cell B off", Ask::BusBShort, Ask::CellBIdle));
     put(AlarmId::BatteryLow, "Capsule battery low", {
-        ask("Is any bus alive?", P, 1, 2),
+        ask(Ask::AnyBusAlive, "Is any bus alive?", P, 1, 2),
         flip("Turn the battery off and save it for the way down", Switch::CapsuleBattery, false, 3),
         flip("Turn the power saver on", Switch::PowerSaver, true, 3),
         end("The capsule needs 20% for its parachutes and computer.", P)});
-    const std::vector<Step> brain = {
-        ask("Is its bus voltage low as well?", P, 1, 2),
+    auto brain = [&](Ask low, Switch computer) {
+        return std::vector<Step>{
+        ask(low, "Is its bus voltage low as well?", P, 1, 2),
         end("The computer is fine, its power is not. Follow that alarm first.", P),
-        ask("Is the electronics bay above 60 C?", K, 3, 4),
+        ask(Ask::Above60, "Is the electronics bay above 60 C?", K, 3, 4),
         end("It shut down from heat. Cool the bay first: follow ELECTRONICS HOT.", K),
-        end("Turn it off, wait five seconds and turn it on again. Once. If it fails again, leave it off.", P)};
-    put(AlarmId::Computer1, "Computer 1 failed", brain);
-    put(AlarmId::Computer2, "Computer 2 failed", brain);
-    put(AlarmId::Computer3, "Backup computer failed", brain);
+        flip("Turn it off for a few seconds", computer, false, 5),
+        flip("Turn it on again. Once. It needs 20 seconds to start", computer, true, 6),
+        end("If it fails again, leave it off. One computer is enough to fly.", P)};
+    };
+    put(AlarmId::Computer1, "Computer 1 failed", brain(Ask::BusALow, Switch::Computer1));
+    put(AlarmId::Computer2, "Computer 2 failed", brain(Ask::BusBLow, Switch::Computer2));
+    put(AlarmId::Computer3, "Backup computer failed", {
+        flip("Turn it off for a few seconds", Switch::Computer3, false, 1),
+        flip("Turn it on again. Once. It needs 20 seconds to start", Switch::Computer3, true, 2),
+        end("The capsule cannot steer without it. If it stays dead, come home in the ship.", P)});
     put(AlarmId::NoComputer, "No flight computer", {
         flip("Turn the capsule battery on", Switch::CapsuleBattery, true, 1),
         flip("Turn the backup computer on", Switch::Computer3, true, 2),
@@ -242,51 +258,56 @@ std::vector<Checklist> writeBook() {
     put(AlarmId::CoolantBFalling, "Loop B coolant falling", loop(Switch::CoolantValveB, Switch::PumpB, "Shut the loop B valve", "Turn the loop B pump off"));
     put(AlarmId::ElectronicsHot, "Electronics hot", {
         flip("Turn the power saver on", Switch::PowerSaver, true, 1),
-        ask("Are both pumps running with coolant above 30%?", K, 2, 3),
+        ask(Ask::PumpsFine, "Are both pumps running with coolant above 30%?", K, 2, 3),
         end("Then the sensor may be wrong. Pick the other one.", K),
-        ask("Is it still getting hotter after two minutes?", K, 4, 5),
+        ask(Ask::StillHeating, "Is it still getting hotter after two minutes?", K, 4, 5, 120),
         end("Computers shut down at 70 C. Come home before that, or leave in the capsule, which cools itself.", K),
         end("It levels off. Come home at the next pass.", K)});
-    const std::vector<Step> spin = {
-        ask("Do both gyros show the turn?", Page::Flight, 1, 5),
-        ask("Is thruster fuel going down?", J, 2, 6),
-        flip("Shut thruster group A", Switch::PodA, false, 3),
-        ask("Did the push stop?", J, 4, 7),
-        end("Leave that group shut. Three groups can still turn the ship.", J),
-        end("One gyro alone: the ship is not turning. Pick the other sensor.", Page::Flight),
-        end("Something else is pushing. Look for a tank that is losing.", T),
-        flip("Not that one. Open A again", Switch::PodA, true, 8),
-        end("Try B, then C, then D, one at a time.", J)};
+    // Shut the groups one at a time until it stops. Every group takes three steps, starting at `first`.
+    auto oneByOne = [&](std::vector<Step>& steps, Ask stopped, const char* question, double wait) {
+        static const char* const shut[] = {"Shut thruster group A", "Shut thruster group B", "Shut thruster group C", "Shut thruster group D"};
+        const int first = int(steps.size()), leave = first + 12;
+        for (int i = 0; i < 4; ++i) {
+            const Switch pod = Switch(int(Switch::PodA) + i);
+            steps.push_back(flip(shut[i], pod, false, first + 3 * i + 1));
+            steps.push_back(ask(stopped, question, J, leave, first + 3 * i + 2, wait));
+            steps.push_back(flip("Not that one. Open it again", pod, true, i < 3 ? first + 3 * i + 3 : leave + 1));
+        }
+        steps.push_back(end("Leave that group shut. Three groups can still turn the ship.", J));
+        steps.push_back(end("None of the groups. Something else is pushing or leaking. Look for a tank that is losing.", T));
+    };
+    std::vector<Step> spin = {
+        ask(Ask::ThrustersBusy, "Are the thrusters firing a lot?", J, 3, 1),
+        ask(Ask::BothGyrosTurn, "Do both gyros show the turn?", Page::Flight, 3, 2),
+        end("One gyro alone: the ship is not turning. Pick the other sensor.", Page::Flight)};
+    oneByOne(spin, Ask::PushStopped, "Did the push stop?", 25);
     put(AlarmId::SpinHigh, "Spinning", spin);
     put(AlarmId::SpinCreeping, "Something is turning the ship", spin);
-    put(AlarmId::ThrusterFuelFalling, "Thruster fuel falling", {
-        ask("Are the thrusters firing a lot?", J, 1, 2),
-        end("Then they are working against something. Follow the spin checklist.", J),
-        flip("A line is losing. Shut group A", Switch::PodA, false, 3),
-        ask("Has it stopped falling?", J, 4, 5),
-        end("Leave that group shut.", J),
-        flip("Not that one. Open A again", Switch::PodA, true, 6),
-        end("Try B, then C, then D, one at a time.", J)});
+    std::vector<Step> losing = {
+        ask(Ask::ThrustersBusy, "Are the thrusters firing a lot?", J, 1, 2),
+        end("Then they are working against something. Follow the spin checklist.", J)};
+    oneByOne(losing, Ask::FuelStopped, "Has it stopped falling? Give it two minutes", 125);
+    put(AlarmId::ThrusterFuelFalling, "Thruster fuel falling", losing);
     put(AlarmId::SensorsDisagree, "Sensors disagree", {
         test("Compare the sensors", Check::Sensors, 1),
         end("Pick the sensor that makes sense, on the page it belongs to.", A)});
     put(AlarmId::SignalLost, "Signals lost", {
-        ask("Did several go at the same time?", A, 1, 2),
+        ask(Ask::SeveralLost, "Did several go at the same time?", A, 1, 2),
         end("One cause is likelier than many. See what they share: a bus, or a place in the ship.", P),
         end("Use the other sensor.", A)});
     put(AlarmId::ShieldHot, "Hot behind the heat shield", {
-        ask("Are you in the air already?", Page::Shield, 1, 2),
+        ask(Ask::InTheAir, "Are you in the air already?", Page::Shield, 1, 2),
         end("Hold the ship steady, belly to the wind. If it climbs past 250 C, leave in the capsule as soon as the air lets you.", Page::Shield),
         test("Look at the heat shield", Check::Shield, 3),
         end("With tiles missing, come home in the capsule. It has its own shield.", Page::Shield)});
     put(AlarmId::ChuteCircuit, "Parachute circuit", {
         test("Test the parachute circuits", Check::Chutes, 1),
-        ask("Are two of the three large ones good?", Page::Chutes, 2, 3),
+        ask(Ask::TwoMainChutes, "Are two of the three large ones good?", Page::Chutes, 2, 3),
         end("Two are enough. It lands harder.", Page::Chutes),
         end("Try to land in the ship.", Page::Flight)});
     put(AlarmId::StageStuck, "Stages did not split", {
         flip("Use the backup release", Switch::BackupSplit, true, 1),
-        ask("Are you free of the booster?", Page::Flight, 2, 3),
+        ask(Ask::FreeOfBooster, "Are you free of the booster?", Page::Flight, 2, 3),
         end("Carry on to orbit.", Page::Flight),
         end("Leave in the capsule.", Page::Flight)});
     return all;

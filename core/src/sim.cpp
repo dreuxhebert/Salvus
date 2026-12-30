@@ -24,6 +24,8 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
     bodies_.clear(); incoming_.clear(); events_.clear(); splits_.clear();
     strain_ = {};
     sensorRng_ = Rng(seed ^ 0x5EA5ull);
+    dialRng_ = Rng(seed ^ 0xD1A1ull);
+    luck_ = Rng(seed ^ 0x57A1CEull);
     gauges_ = {};
     pending_ = scenario.hazards;
     outcome_ = {};
@@ -61,6 +63,7 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
     b.prevRot = b.rot;
     bodies_.push_back(b);
     readGauges();
+    resetPanel();
 }
 
 const Body* Sim::stack() const {
@@ -97,6 +100,12 @@ void Sim::emit(EventType type, const Body& b, const std::string& text, double si
 void Sim::step() {
     if (useMixer) mixSwitches(command, controls);
     handleSwitches();
+    updateSystems();
+    if (scenario_.strike) {
+        const Body* s = stack();
+        if (strikeAt_ > 1e17 && grain_.size <= 0 && s && orbitOf(s->pos, s->vel).perigee > 150000) drawStrike();
+        if (time_ >= strikeAt_ - 3) launchStrike();
+    }
 
     for (size_t i = 0; i < pending_.size();) {
         if (time_ >= pending_[i].time) {
@@ -134,7 +143,10 @@ void Sim::step() {
             continue;
         }
         stepBody(bodies_[i], seat);
-        if (bodies_[i].has(ModuleKind::Capsule)) updateCrew(bodies_[i]);
+        if (bodies_[i].has(ModuleKind::Capsule)) {
+            updateCabin(bodies_[i].modules.back(), planet::atmosphere(planet::altitude(bodies_[i].pos)).pressure, bodies_[i].has(ModuleKind::Ship));
+            updateCrew(bodies_[i]);
+        }
         updateHeat(bodies_[i]);
         updateDamage(bodies_[i]);
         if (bodies_[i].status == BodyStatus::Flying) checkGround(bodies_[i]);
@@ -143,12 +155,20 @@ void Sim::step() {
     time_ += kStep;
     updateOutcome();
     readGauges();
+    if (++panelTick_ % 5 == 0) updatePanel();
+    updateSeen();
 }
 
 void Sim::stepBody(Body& b, int seat) {
     b.updateMassProperties();
     Vec3 force, torque;  // body frame, constant over the step
-    if (useMixer) mixFlight(b, seat == kNobody ? nullptr : &command[seat], rng_, controls);
+    // Without a running computer nothing steers and nothing burns. The ship's own valves need power too.
+    const bool answers = !scenario_.strike || (systems_.computer() && (seat == kCapsule || systems_.power()));
+    if (!answers) seat = kNobody;
+    if (useMixer) {
+        const Body* known = seat == kNobody ? &b : seen(Seat(seat));
+        mixFlight(known ? *known : b, seat == kNobody ? nullptr : &command[seat], rng_, controls);
+    }
     runEngines(b, seat, force, torque);
 
     if (b.status == BodyStatus::Clamped) {
@@ -341,6 +361,13 @@ void Sim::checkSplits() {
 }
 
 void Sim::handleSwitches() {
+    // Buttons pressed on the panel count like orders from the flight computer. They act once.
+    const Body* whole = stack();
+    const bool booster = whole && whole->has(ModuleKind::Booster), aboard = whole && whole->has(ModuleKind::Capsule);
+    if ((pressed(Switch::SplitStage) || pressed(Switch::BackupSplit)) && booster && !(stagingJammed_ && stagingTried_)) controls.separateStage = true;
+    if (pressed(Switch::Escape) && aboard) controls.separateCapsule = true;
+    if (controls.separateStage && booster) flipped(Switch::SplitStage);
+    if (controls.separateCapsule && aboard) flipped(Switch::Escape);
     if (controls.separateCapsule) {
         for (size_t i = 0; i < bodies_.size(); ++i) {
             const int cap = bodies_[i].find(ModuleKind::Capsule);
@@ -371,7 +398,9 @@ void Sim::handleSwitches() {
         std::vector<Parachute>& chutes = b.modules[0].chutes;
         for (size_t i = 0; i < chutes.size(); ++i) {
             Parachute& p = chutes[i];
-            if (p.deployed || !p.working || !controls.chutes[i]) continue;
+            if (p.deployed || !(controls.chutes[i] || pressed(p.main ? Switch::Mains : Switch::Drogues))) continue;
+            flipped(p.main ? Switch::Mains : Switch::Drogues);
+            if (!p.working) continue;
             p.deployed = true;
             (p.main ? openedMain : openedDrogue) = true;
         }
@@ -486,39 +515,48 @@ void Sim::updateOutcome() {
     const bool crewDown = !c || c->atRest() || outcome_.crewHealth <= 0;
     // Crew home, ship still circling with no way down: call it.
     if (s && crewDown && outcome_.ship == ShipFate::Flying && planet::altitude(s->pos) > 120000 &&
-        orbitOf(s->pos, s->vel).perigee > 110000 && (!s->modules[0].fed() || time_ > 9000)) outcome_.ship = ShipFate::Lost;
+        orbitOf(s->pos, s->vel).perigee > 110000 && (!s->modules[0].fed() || time_ > 9000 || scenario_.strike)) outcome_.ship = ShipFate::Lost;
+    // Nobody can stay up there for ever.
+    if (scenario_.strike && time_ > 30000 && !crewDown) {
+        outcome_.crewHealth = 0;
+        outcome_.crew = CrewFate::Lost;
+        if (s && !s->atRest()) outcome_.ship = ShipFate::Lost;
+        outcome_.finished = true;
+        if (c) emit(EventType::Note, *c, "Still in orbit when food and air ran out");
+        return;
+    }
     outcome_.finished = outcome_.ship != ShipFate::Flying && crewDown;
 }
 
 // ---- For the learning agent --------------------------------------------------------------------
 
 void Sim::observe(float out[kObservationSize]) const {
-    std::fill(out, out + kObservationSize, 0.0f);
     int n = 0;
     auto put = [&](double v) { if (n < kObservationSize) out[n++] = float(clamp(v, -10, 10)); };
-    for (const Body* b : {stack(), capsule()}) {
-        if (!b) { for (int i = 0; i < 24; ++i) put(0); continue; }
-        const Vec3 up = normalize(b->pos);
-        const Vec3 wind = b->vel - planet::airVelocity(b->pos);
-        const Vec3 nose = b->rot.rotate({0, 1, 0});
-        const Orbit o = orbitOf(b->pos, b->vel);
-        const Module& m = b->modules[0];
-        const Vec3 site = planet::toGround(b->pos, time_) - planet::kLandingSite;
-        double engines = 0, fire = 0, hull = 1, leak = 0;
-        for (const Engine& e : m.engines) engines += e.usable() ? 1.0 / double(m.engines.size()) : 0;
-        for (const Module& x : b->modules) { fire = std::max(fire, x.fire); hull = std::min(hull, x.hull); leak += x.leak; }
-        put(1);
-        put(std::log10(1 + std::max(0.0, planet::altitude(b->pos))) / 5);
-        put(dot(wind, up) / 1000); put(length(reject(wind, up)) / 8000);
-        put(dot(nose, up)); put(dot(nose, normalize(wind)));
-        put(b->spin.x); put(b->spin.y); put(b->spin.z);
-        put(b->dynamicPressure / 35000); put(b->gLoad / 10); put(b->heatFlux / 5e5);
-        put(site.x / 1e5); put(site.z / 1e5); put(std::tanh(o.perigee / 2e5));
-        put(double(b->modules.size()) / 3);
-        put(m.propCapacity > 0 ? m.prop / m.propCapacity : 0);
-        put(engines); put(hull); put(fire); put(leak / 500); put(m.shield); put(m.jetHealth() * m.flapHealth());
-        put(outcome_.crewHealth);
+    // Every dial, and whether it can be trusted to be alive
+    for (int i = 0; i < int(Read::Count); ++i) {
+        const ReadInfo& about = info(Read(i));
+        const Reading r = panel_.reading(Read(i));
+        put((r.value - about.low) / (about.high - about.low));
+        put(r.health == Health::Good ? 1 : r.health == Health::OffScale ? 0.5 : 0);
     }
+    auto state = [&](State s) { put(s == State::On ? 1 : s == State::Off ? 0.6 : s == State::Starting ? 0.8 : s == State::Failed ? 0 : 0.3); };
+    for (int i = 0; i < 16; ++i) state(panel_.engine(i));
+    for (int i = 0; i < 3; ++i) state(panel_.computer(i));
+    for (int i = 0; i < 5; ++i) state(panel_.chute(i));
+    for (int i = 0; i < int(AlarmId::Count); ++i) { const Alert* a = panel_.alarm(AlarmId(i)); put(a && a->active ? 1 : 0); }
+    // Where it is, which way it points, and how far the base is
+    const Body* b = crewBody() ? crewBody() : stack();
+    Vec3 nose, belly, site, flat;
+    if (b) {
+        const Vec3 up = normalize(b->pos), wind = normalize(b->vel - planet::airVelocity(b->pos)), side = cross(wind, up);
+        const Vec3 y = b->rot.rotate({0, 1, 0}), z = b->rot.rotate({0, 0, 1});
+        nose = {dot(y, up), dot(y, wind), dot(y, side)};
+        belly = {dot(z, up), dot(z, wind), dot(z, side)};
+        site = planet::toGround(b->pos, time_) - planet::kLandingSite;
+    }
+    for (const Vec3& v : {nose, belly, site / 1e6}) { put(v.x); put(v.y); put(v.z); }
+    while (n < kObservationSize) put(0);
 }
 
 // ---- Orbit helpers --------------------------------------------------------------------------------
