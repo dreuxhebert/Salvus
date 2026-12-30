@@ -13,7 +13,8 @@ const std::vector<ViewKey> kViews = {
     {'6', Shot::Flap, "flap", "Beside a flap, along the edge of the heat shield"},
     {'7', Shot::Tracking, "tracking", "Long lens on the ground"},
     {'8', Shot::Pad, "pad", "Standing by the launch pad"},
-    {'9', Shot::Cabin, "cabin", "Inside with the crew. 9 again: another seat"},
+    {'9', Shot::Cabin, "cabin", "Inside with the crew. 9 again: another camera"},
+    {'K', Shot::Seat, "cockpit", "Your seat, with every screen and switch. K again: the next seat"},
     {'0', Shot::Auto, "auto", "Cuts between shots by itself, like a film"},
     {'V', Shot::Free, "free", "Fly the camera yourself: W A S D, Q E"}};
 
@@ -41,6 +42,7 @@ const char* name(Shot s) {
         case Shot::Blast: return "Long lens";
         case Shot::Free: return "Free camera";
         case Shot::Cabin: return "Cabin";
+        case Shot::Seat: return "Cockpit";
         case Shot::Count: break;
     }
     return "";
@@ -75,7 +77,7 @@ void Director::orbitBy(double dx, double dy) {
     if (shot == Shot::Free) {
         const double slow = view_.fov / 60;
         freeYaw_ += dx * slow; freePitch_ = clamp(freePitch_ - dy * slow, -1.5, 1.5);
-    } else if (shot == Shot::Orbit || shot == Shot::Cabin) {
+    } else if (shot == Shot::Orbit || shot == Shot::Cabin || shot == Shot::Seat) {
         yawGoal_ += dx;
         pitchGoal_ = clamp(pitchGoal_ + dy, -1.5, 1.5);
     } else {
@@ -89,7 +91,7 @@ void Director::zoomBy(double f) {
     if (f == 1) return;
     if (shot == Shot::Auto) takeOver();
     if (shot == Shot::Free) freeFov_ = clamp(freeFov_ * f, 3, 100);
-    else if (shot == Shot::Orbit || shot == Shot::Cabin) distanceGoal_ = clamp(distanceGoal_ * f, 6, 6000);
+    else if (shot == Shot::Orbit || shot == Shot::Cabin || shot == Shot::Seat) distanceGoal_ = clamp(distanceGoal_ * f, 6, 6000);
     else zoomGoal_ = clamp(zoomGoal_ * f, 0.12, 1.6);
 }
 
@@ -177,6 +179,18 @@ bool Director::mount(Shot s, const Sim& sim, Mount& m) {
     }
 }
 
+bool Director::hullView(Shot s, const Sim& sim, double blend, View& v) {
+    Mount m;
+    if (!mount(s, sim, m)) return false;
+    const Pose pose = Scene::poseOf(sim, *m.body, blend);
+    v.pos = pose.pos + pose.rot.rotate(m.pos - Vec3{0, m.body->cg, 0});
+    v.forward = pose.rot.rotate(m.look);
+    v.up = pose.rot.rotate(m.up);
+    v.fov = m.fov;
+    v.lamp = std::max(m.lamp, 0.35);          // inspection lamp
+    return true;
+}
+
 bool Director::crewMatters(const Sim& sim, const Autopilot& pilot) {
     const Body* ship = sim.stack();
     const Body* cap = sim.capsule();
@@ -248,7 +262,7 @@ void Director::update(const Sim& sim, const Autopilot& pilot, double blend, doub
         auto outside = [](Shot s) { return onHull(s) && s != Shot::Staging; };
         const bool near = std::exp(here_.logR) + std::abs(here_.y) < 3000;
         const bool slide = shot != Shot::Auto && current_ != Shot::Count && near &&
-                           ((wanted == Shot::Orbit && current_ != Shot::Staging && current_ != Shot::Cabin) || (outside(wanted) && current_ == Shot::Orbit));
+                           ((wanted == Shot::Orbit && current_ != Shot::Staging && current_ != Shot::Cabin && current_ != Shot::Seat) || (outside(wanted) && current_ == Shot::Orbit));
         if (slide) {
             from_ = here_; fromFov_ = view_.fov; glide_ = 0;
             fromLook_ = lookAlong(view_.forward, view_.up);
@@ -446,7 +460,7 @@ void Director::update(const Sim& sim, const Autopilot& pilot, double blend, doub
             if (ground < 0.5) { v.pos += up * (0.5 - ground); freeAt_ += up * (0.5 - ground); }
             break;
         }
-        case Shot::Orbit: case Shot::Cabin: {
+        case Shot::Orbit: case Shot::Cabin: case Shot::Seat: {
             // Nothing here moves by itself: the camera keeps its compass direction and height,
             // and only the person changes them.
             const Vec3 east = cross(north_, up);

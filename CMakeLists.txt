@@ -67,11 +67,14 @@ if(SALVUS_BUILD_APP)
         COMMAND ${CMAKE_COMMAND} -DOUT=${generated_maps} "-DFILES=${map_list}" -P ${CMAKE_SOURCE_DIR}/app/embed.cmake
         DEPENDS ${maps} app/embed.cmake VERBATIM)
     target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1)
-    add_executable(salvus
-        app/main.cpp app/player.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp app/ground.cpp app/voyage_view.cpp ${generated} ${generated_maps})
-    target_include_directories(salvus PRIVATE app)
-    target_include_directories(salvus SYSTEM PRIVATE ${raylib_SOURCE_DIR}/src)  # for the OpenGL loader inside raylib
-    target_link_libraries(salvus PRIVATE salvus_core raylib Threads::Threads)
+    add_library(salvus_app OBJECT      # everything but main, so that the tests can use it too
+        app/player.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/cockpit.cpp app/room.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp app/ground.cpp app/voyage_view.cpp ${generated} ${generated_maps})
+    target_include_directories(salvus_app PUBLIC app)
+    target_include_directories(salvus_app SYSTEM PUBLIC ${raylib_SOURCE_DIR}/src)  # for the OpenGL loader inside raylib
+    target_link_libraries(salvus_app PUBLIC salvus_core raylib Threads::Threads)
+    salvus_warnings(salvus_app)
+    add_executable(salvus app/main.cpp)
+    target_link_libraries(salvus PRIVATE salvus_app)
     salvus_warnings(salvus)
 endif()
 
@@ -89,4 +92,11 @@ if(SALVUS_BUILD_TESTS)
     target_link_libraries(salvus_tests PRIVATE salvus_core)
     salvus_warnings(salvus_tests)
     add_test(NAME core COMMAND salvus_tests)
+    if(TARGET salvus_app)              # the cockpit's pages and switches, without a window
+        add_executable(salvus_cockpit_tests tests/test_cockpit.cpp)
+        target_include_directories(salvus_cockpit_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)
+        target_link_libraries(salvus_cockpit_tests PRIVATE salvus_app)
+        salvus_warnings(salvus_cockpit_tests)
+        add_test(NAME cockpit COMMAND salvus_cockpit_tests)
+    endif()
 endif()

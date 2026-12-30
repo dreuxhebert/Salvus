@@ -1,4 +1,4 @@
-// The people on board: their bodies, suits and faces, and how they sit, look and reach.
+// The people on board: their bodies, suits and helmets, and how they sit, look and reach.
 // Everything is in the cabin's own axes: x to their right, y over their heads, -z where they face.
 #pragma once
 #include <functional>
@@ -9,7 +9,7 @@
 namespace salvus {
 
 // Surface types understood by cabin.fs, in place of the ones in lit.fs
-enum Inside { kPart = 0, kCloth = 1, kPadding = 2, kPanel = 3, kDisplay = 4, kStrip = 5, kSkin = 6, kEye = 7, kVisor = 8,
+enum Inside { kPart = 0, kCloth = 1, kPadding = 2, kPanel = 3, kDisplay = 4, kStrip = 5, kVisor = 8,
               kPane = 9, kWebbing = 10, kLabel = 11, kAlarmLight = 12, kButton = 13, kHazard = 14 };
 inline Paint paint(int r, int g, int b, Inside kind, float rough = 0.6f, float metal = 0) {
     return {{(unsigned char)r, (unsigned char)g, (unsigned char)b, 255}, metal, rough, Surface(kind)};
@@ -33,12 +33,11 @@ struct Person {
     Reach hand[2];               // left, right: fingertips when pointing, else the middle of the palm
     double lean = 0;             // forwards, rad
     double tension = 0;          // 0 calm .. 1 frightened
-    double talking = 0;          // 0..1
     double limp = 0;             // 1 = passed out
     // How far they have got with it
     Vec3 handAt[2], handSpeed[2], fingers[2], palm[2];
     double yaw = 0, pitch = 0, yawSpeed = 0, pitchSpeed = 0, roll = 0;
-    double eyeYaw = 0, eyePitch = 0, leaning = 0, blink = 0, nextBlink = 1, jaw = 0, worry = 0, clock = 0;
+    double leaning = 0, worry = 0, clock = 0;
     Vec3 sway;                   // how far the last jolt has thrown the head
     Vec3 swaySpeed;
 
@@ -51,10 +50,10 @@ class CrewModels {
 public:
     static constexpr int kPeople = 4;
     void load();
-    void add(const Person& p, int who, double rattle, Interior& room) const;
+    // `eyesIn`: the picture is taken from inside this helmet, so leave it out
+    void add(const Person& p, int who, double rattle, bool eyesIn, Interior& room) const;
 
 private:
-    Mesh head_[kPeople], eye_[kPeople], lid_[kPeople];
     Mesh helmet_, trim_, visor_, torso_, harness_, upperArm_, foreArm_, thigh_, shin_;
     Mesh relaxed_[2], point_[2];
 };

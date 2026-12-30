@@ -11,7 +11,7 @@ enum class Shot {
     BodyDown, BodyUp, Engines, Staging, Flap,             // bolted to the hull
     Tracking, Pad,                                        // on the ground
     Chase, Lagoon, Ignition, Tower, Flyby, Blast,         // only the automatic view uses these
-    Free, Cabin, Count
+    Free, Cabin, Seat, Count                              // Cabin: a camera on the wall. Seat: through the eyes of one of the crew
 };
 const char* name(Shot s);
 constexpr bool onHull(Shot s) { return s >= Shot::BodyDown && s <= Shot::Flap; }
@@ -42,6 +42,7 @@ public:
     double sincePick() const { return clock_ - pickedAt_; }
     double noise() const { return noise_; }   // static on the picture of a hull camera, 0..1
     bool signalLost() const { return clock_ < lostUntil_; }
+    static bool hullView(Shot s, const Sim& sim, double blend, View& v);   // straight from a camera on the hull; false when it is gone
     bool followsCapsule() const { return subjectIsCapsule_; }
 
 private:

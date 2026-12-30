@@ -435,6 +435,7 @@ void Hud::drawFlying(const Sim& sim, const Player& player) {
 
 Rectangle Hud::skipButton() const {
     const float u = float(height) / 1080.0f;
+    if (seat) return {float(width) - 364 * u, float(height) - 88 * u, 340 * u, 64 * u};
     return {float(width) - 408 * u, 108 * u, 360 * u, 72 * u};
 }
 

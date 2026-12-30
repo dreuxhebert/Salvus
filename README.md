@@ -44,7 +44,8 @@ It lowers its own sharpness if your computer can't keep up. Press G to pick a gr
 | 5 | Stage joint: inside, where the stages come apart |
 | 6 | Flap and heat shield |
 | 7, 8 | On the ground: long lens, launch pad |
-| 9 | Cabin: inside with the crew. Press 9 again to move to the next of seven seats and corners |
+| 9 | Cabin: inside with the crew. Press 9 again to move to the next of seven corners |
+| K | Cockpit: look through the eyes of one of the crew, with every screen and switch in reach. Press K again for the next seat |
 | 0 | Automatic: cuts between shots by itself. Drag or zoom to take over |
 | V | Free camera: WASD to move, Q and E for down and up, Shift for fast, Ctrl for slow, drag to look |
 | Mouse drag, wheel | Work in every view: a fixed camera turns on its mount and zooms. Press its key again to put it back |
@@ -114,6 +115,19 @@ Four people sit on board: commander, pilot, engineer and specialist. They read t
 
 The displays say who is in charge. Today that is always the crew. `--in-charge salvus` shows what it looks like once the AI makes the decisions: the crew keeps its hands off, and Salvus speaks. It is only a preview, since the same autopilot still flies underneath. In code it is `Cabin::inCharge` in `app/cabin.hpp`. The layout follows what NASA and others have published about real capsules, with a design of its own.
 
+### In your seat
+
+Press **K** to sit down as the commander, the pilot, the engineer or the specialist. Five displays show two pages each, and everything you see can be used with the mouse:
+
+- **Click** a button on a display, one of the page keys under it, or a switch on the console. Switches under a red cover need a second click within five seconds.
+- **Drag** to look round, use the **wheel** to zoom, and **right-click** a display or a switch to lean in. Right-click again to lean back.
+- An alarm comes with its own checklist. It asks questions, opens the page that answers them, and moves on when you flip the switch it asks for.
+- Pages: flight, orbit, engines, tanks, thrusters, power, cooling, cabin air, heat shield, parachutes, hull cameras, checklist and alarms.
+
+The displays only know what the sensors say. Sensors can be wrong, and nothing on board names the cause of a problem. When the crew flies, their hands do the same things on the same switches, and you can watch them or step in. The pages are in `app/cockpit.cpp`, the room in `app/room.cpp`.
+
+For recordings: `--camera cockpit --seat 1 --mouse "1:0.5:0.4c,3:0.3:0.6r"` sits in the pilot's seat, moves the mouse and clicks (c) or right-clicks (r) at those times.
+
 ## Recording
 
 For a live capture, press H to hide the text and record the screen with OBS or similar.
@@ -130,7 +144,7 @@ Add any of these to change the look:
 | Option | What it does |
 | --- | --- |
 | `--time sunset` | Light: `morning`, `day`, `sunset` or `twilight` |
-| `--camera engines` | One view for the whole clip: `third-person`, `body-down`, `body-up`, `engines`, `staging`, `flap`, `tracking`, `pad` or `cabin`. Without it a recording uses `auto`, which cuts between shots by itself |
+| `--camera engines` | One view for the whole clip: `third-person`, `body-down`, `body-up`, `engines`, `staging`, `flap`, `tracking`, `pad`, `cabin` or `cockpit`. Without it a recording uses `auto`, which cuts between shots by itself |
 | `--quality ultra` | Sharpest shadows, clouds and edges |
 | `--blur 8` | Real motion blur: 8 pictures averaged into every frame |
 | `--cinema` | Widescreen bars and no text |
