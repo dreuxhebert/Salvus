@@ -56,7 +56,12 @@ std::vector<Harm> Sim::trace(const Body& b, const Hazard& grain, const Vec3& fro
         const double y = entry.y;
         for (int i = 0; i < 2; ++i) {
             const salvus::Tank& t = m.tanks[size_t(i)];
-            if (y > t.base - 0.2 && y < t.base + t.height + 0.2) { add(Harm::Tank, i, hole * 0.8, entry); reach = std::min(reach, 0.6); }
+            if (y > t.base - 0.2 && y < t.base + t.height + 0.2) {
+                // The shock in the liquid can split the wall of a tank that a large grain enters
+                const bool burst = grain.size > 0.010 && rng.chance(0.3);
+                add(Harm::Tank, i, burst ? rng.range(0.10, 0.28) : hole * 0.8, entry);
+                reach = std::min(reach, 0.6);
+            }
         }
         if (side.z > 0.25) add(Harm::Shield, 0, clamp(grain.size * 1000 * rng.range(0.012, 0.045), 0.02, 0.75), entry);
         // Radiators: thin pipes in the skin along both sides
@@ -212,7 +217,7 @@ void Sim::harm(Body& b, const Harm& h) {
             t.hole += kPi / 4 * h.size * h.size;
             t.holePoint = {h.at.x, clamp(h.at.y, t.base, t.base + t.height), h.at.z};
             t.holeDir = normalize(Vec3{h.at.x, 0, h.at.z}, {1, 0, 0});
-            say = format("%.0f mm hole in the ", h.size * 1000) + (h.which ? "methane tank" : "oxygen tank");
+            say = (h.size > 0.09 ? format("%.0f cm tear in the ", h.size * 100) : format("%.0f mm hole in the ", h.size * 1000)) + (h.which ? "methane tank" : "oxygen tank");
             break;
         }
         case Harm::Engine: m.engines[w].health = 0; say = std::string(w < 3 ? "Main" : "Backup") + format(" engine %.0f dead", double(w < 3 ? w + 1 : w - 2)); break;
