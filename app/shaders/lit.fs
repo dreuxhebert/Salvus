@@ -202,6 +202,14 @@ void main() {
     vec3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(v, H), 0.0), 5.0);
     vec3 color = ((1.0 - F) * (1.0 - metal) * albedo + min(D * G, 60.0) * F) * sun * ndl * lit * 4.3;
 
+    vec3 moon = moonlightAt(h, up);
+    if (moon.b > 0.0) {               // no shadows from the Moon, only a side that is dark
+        vec3 m = moonDir();
+        float ml = max(dot(n, m), 0.0), mh = max(dot(n, normalize(v + m)), 0.0);
+        float md = mh * mh * (a * a - 1.0) + 1.0;
+        color += (albedo * (1.0 - metal) + min(a * a / (PI * md * md) * 0.25, 20.0) * f0) * moon * ml * 4.3;
+    }
+
     // Everything that is not direct sun
     float skyward = 0.5 + 0.5 * dot(n, up);
     vec3 floorTint = mix(vec3(0.24, 0.21, 0.16), vec3(0.14, 0.24, 0.40), smoothstep(2000.0, 40000.0, h));

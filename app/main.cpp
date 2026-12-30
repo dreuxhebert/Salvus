@@ -359,18 +359,22 @@ public:
             case Phase::ShipBurn: w = 8; break;
             case Phase::Ascent: w = alt > 11000 ? 4 : 1; break;
             case Phase::Return: w = 3; break;
-            case Phase::Entry: w = alt > 115000 ? 60 : alt > 85000 ? 6 : alt > 35000 ? 5 : alt > 3500 ? 8 : 1; break;
+            case Phase::Entry: w = alt > 115000 ? 60 : alt > 85000 ? 6 : alt > 35000 ? 5 : clamp(untilFlip(*b, alt) / 1.5, 1, 8); break;
             default: break;
         }
         return std::min(w, std::max(1.0, next / 2));
     }
+    // Seconds until the ship flips upright for its landing burn
+    double untilFlip(const Body& b, double alt) const { return (alt - pilot_.flipHeight() - 100) / std::max(20.0, -dot(b.vel - planet::airVelocity(b.pos), normalize(b.pos))); }
     // The person outside may see the hit coming. In a seat, or with the controls in hand, nobody does.
     bool foreseen() const { return scenario_.strike && !byHand() && !inCabin(); }
     // A new alarm or a knock ends every kind of fast forward.
     bool alert() const {
         const Panel& p = sim_.panel();
         if (p.jolt() >= 0 && sim_.time() - p.jolt() < 12) return true;
-        for (const Alert& a : p.alarms()) if (sim_.time() - a.since < 12 || (!a.acknowledged && a.active)) return true;
+        // On the way down the crew has its hands full with the landing, and an old alarm changes nothing
+        const bool falling = pilot_.phase() == Phase::Entry && !byHand();
+        for (const Alert& a : p.alarms()) if (sim_.time() - a.since < (falling ? 5 : 12) || (!falling && !a.acknowledged && a.active)) return true;
         return false;
     }
     // The crew is working on something
@@ -402,7 +406,7 @@ public:
         switch (pilot_.phase()) {
             case Phase::Ascent: case Phase::ShipBurn: return alt > 11000 && !b->has(ModuleKind::Booster);
             case Phase::Orbit: case Phase::Return: return true;
-            case Phase::Entry: return alt > 3500;
+            case Phase::Entry: return alt > (byHand() ? 3500 : pilot_.flipHeight() + 150);
             default: return false;
         }
     }
@@ -418,7 +422,10 @@ public:
             const double w = player_.throttle() > 0 ? 4 : pilot_.phase() == Phase::Orbit || alt > 110000 ? 90 : sim_.capsule() ? 15 : 4;
             return std::min(w, std::max(1.0, next / 2));
         }
-        return std::min(clamp(smartWarp() * 4, 30, 120), std::max(1.0, next / 2));
+        double w = clamp(smartWarp() * 4, 30, 120);
+        // Brakes softly, so that the landing burn starts at normal speed
+        if (const Body* b = sim_.stack(); b && !sim_.capsule() && pilot_.phase() == Phase::Entry) w = std::min(w, std::max(1.0, untilFlip(*b, planet::altitude(b->pos))));
+        return std::min(w, std::max(1.0, next / 2));
     }
     // Whether to offer the button: a quiet stretch that it would really shorten.
     bool canSkip() const { return quiet() && skipWarp() > normalWarp() * 1.5; }
@@ -576,6 +583,7 @@ public:
         }
         if (hit(KEY_H)) opt_.hud = !opt_.hud;
         if (hit(KEY_TAB)) director_.toggleSubject();
+        if (hit(KEY_V)) setView(director_.shot == Shot::Seat ? Shot::Orbit : Shot::Seat);        // your seat, or outside
         for (const ViewKey& v : kViews) if (hit(v.key)) setView(v.shot == Shot::Free && director_.shot == Shot::Free ? Shot::Orbit : v.shot);
         if (director_.shot == Shot::Free) {
             auto axis = [](int plus, int minus) { return double(IsKeyDown(plus)) - double(IsKeyDown(minus)); };

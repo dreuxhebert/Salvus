@@ -353,7 +353,7 @@ void Hud::draw(const Sim& sim, const Autopilot& pilot, const Director& director,
     text((key ? std::string(1, key->key) + "   " : "") + name(director.shot) + (director.shot == Shot::Auto ? std::string(": ") + name(director.current()) : ""), w - pad, 66 * u, 22, kDim, false, 1);
     views(director);
     text(sim.scenario().title, pad, 34 * u, 32, kText, true);
-    text(flier == Flier::You ? "Esc menu   F1 help   Y let the crew fly" : "Esc menu   F1 help   Y take the controls", pad, 72 * u, 20, Fade(kDim, 0.8f));
+    text(flier == Flier::You ? "Esc menu   F1 help   V cockpit   Y let the crew fly" : "Esc menu   F1 help   V cockpit   Y take the controls", pad, 72 * u, 20, Fade(kDim, 0.8f));
 
     // Final result, once the dust has had a moment to settle
     if (!sim.outcome().finished) finishedAt_ = -1;
@@ -506,7 +506,7 @@ void Hud::drawHelp() {
         {"Esc", "Pause and menu"}, {"M", "Mission select"}, {"R", "Fly this mission again, with new luck"}, {"Space", "Pause"},
         {", and .", "Slow down, speed up time"}, {"F", "Fast forward, in slow moments"}, {"T", "Skip the quiet parts automatically"},
         {"B, - and =", "Sound on or off, quieter, louder"}, {"L", "Time of day"}, {"G", "Graphics quality"}, {"C", "Cinema bars"},
-        {"Tab", "Follow the ship or the capsule"},
+        {"V", "Your seat in the cockpit, and back outside"}, {"Tab", "Follow the ship or the capsule"},
         {"H", "Hide all text, for recording"}, {"P", "Save a screenshot"}, {"F11", "Borderless full screen or window"}};
     const char* mouse[][2] = {{"Drag", "Move round the rocket, or turn a fixed camera"}, {"Wheel", "Zoom"}, {"Right drag", "Look higher or lower along the rocket"}, {"Same key again", "Put the camera back"}};
     const float col = 700 * u, pw = 2 * col + 72 * u, x = w / 2 - pw / 2;

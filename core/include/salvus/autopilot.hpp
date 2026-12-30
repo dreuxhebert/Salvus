@@ -65,6 +65,7 @@ public:
     double decisionTime() const { return decisionTime_; }
     const std::vector<Decision>& decisions() const { return decisions_; }
     const Emergency& emergency() const { return emergency_; }
+    double flipHeight() const { return flipHeight_; }   // where the landing burn begins, m
     bool diverted() const { return divert_; }   // comes down away from the base
     Verdict explain(const Sim& sim) const;      // once the flight is over
 
@@ -116,6 +117,7 @@ private:
 
     // Where it comes down: the base, or land under the path when there is no time to wait for that
     Vec3 site_ = planet::kLandingSite;
+    double flipHeight_ = 700;
     bool divert_ = false;
     double homeAt_ = 1e18;             // mission seconds of the next chance to head for the base
     bool hands_ = true;                // may press switches. False while a person flies

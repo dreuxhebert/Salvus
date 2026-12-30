@@ -59,7 +59,8 @@ Launch, once round the planet, and home. Some time after reaching orbit a grain 
 | 9 | Cabin: inside with the crew. Press 9 again to move to the next of seven corners |
 | K | Cockpit: look through the eyes of one of the crew, with every screen and switch in reach. Press K again for the next seat |
 | 0 | Automatic: cuts between shots by itself. Drag or zoom to take over |
-| V | Free camera: WASD to move, Q and E for down and up, Shift for fast, Ctrl for slow, drag to look |
+| V | Switch between your seat in the cockpit and third person |
+| N | Free camera: WASD to move, Q and E for down and up, Shift for fast, Ctrl for slow, drag to look |
 | Mouse drag, wheel | Work in every view: a fixed camera turns on its mount and zooms. Press its key again to put it back |
 | B, - and = | Sound on or off, quieter, louder (or the slider under **Settings** in the menu) |
 | L | Time of day: morning, day, sunset, twilight |

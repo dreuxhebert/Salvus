@@ -742,8 +742,8 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     const double thrust = std::max(main, backup) * 0.7;
     const double speed = -dot(wind, up);
     const double brake = std::max(1.0, thrust / b.mass - planet::kG0);
-    const double flipHeight = speed * 7.0 + speed * speed / (2 * brake) + 60;
-    if (alt < clamp(flipHeight, 250.0, 5000.0)) enter(sim, Phase::Landing);
+    flipHeight_ = clamp(speed * 7.0 + speed * speed / (2 * brake) + 60, 250.0, 5000.0);
+    if (alt < flipHeight_) enter(sim, Phase::Landing);
 }
 
 // From orbital speed: how much lift reaches the base? Fly the rest of the entry in the head

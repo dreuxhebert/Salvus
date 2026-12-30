@@ -5,7 +5,7 @@
 namespace salvus {
 
 const std::vector<ViewKey> kViews = {
-    {'1', Shot::Orbit, "third-person", "Move all round the rocket"},
+    {'1', Shot::Orbit, "third-person", "Move all round the rocket. V: to your seat and back"},
     {'2', Shot::BodyDown, "body-down", "From the nose, down over the heat shield tiles"},
     {'3', Shot::BodyUp, "body-up", "From the bottom, up along the whole body"},
     {'4', Shot::Engines, "engines", "On a fin, at the engines"},
@@ -16,7 +16,7 @@ const std::vector<ViewKey> kViews = {
     {'9', Shot::Cabin, "cabin", "Inside with the crew. 9 again: another camera"},
     {'K', Shot::Seat, "cockpit", "Your seat, with every screen and switch. K again: the next seat"},
     {'0', Shot::Auto, "auto", "Cuts between shots by itself, like a film"},
-    {'V', Shot::Free, "free", "Fly the camera yourself: W A S D, Q E"}};
+    {'N', Shot::Free, "free", "Fly the camera yourself: W A S D, Q E"}};
 
 const ViewKey* findView(Shot s) {
     for (const ViewKey& v : kViews) if (v.shot == s) return &v;

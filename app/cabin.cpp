@@ -525,7 +525,7 @@ void Cabin::drawSeat(Hud& hud, const Sim& sim, Vector2 mouse, bool pointer) cons
     if (a > 0 && !speaking()) {
         const std::string who = std::string(kRoles[seat_]) + "'S SEAT";
         hud.text(who, w / 2, h - 118 * u, 40, Fade(kInk, a), true, 0.5f);
-        hud.text("Click screens and switches.  Drag to look.  Right-click to lean in.  Wheel zooms.  K for the next seat", w / 2, h - 68 * u, 26, Fade(kDim, a), false, 0.5f);
+        hud.text("Click screens and switches.  Drag to look.  Right-click to lean in.  Wheel zooms.  K for the next seat. V to go outside", w / 2, h - 68 * u, 26, Fade(kDim, a), false, 0.5f);
     }
     const std::string s = pointer ? cockpit.hint(sim, cockpit.hovered()) : "";
     if (s.empty()) return;
