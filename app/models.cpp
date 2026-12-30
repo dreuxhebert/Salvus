@@ -27,6 +27,8 @@ Vec3 ring(double angle, double r, double y) { return {r * std::cos(angle), y, r 
 }  // namespace
 
 void MeshBuilder::vertex(Vec3 p, Vec3 n, double u, double v, const Paint& k) {
+    p = at_ + turn_.rotate(p);
+    n = turn_.rotate(n);
     pos_.insert(pos_.end(), {float(p.x), float(p.y), float(p.z)});
     normal_.insert(normal_.end(), {float(n.x), float(n.y), float(n.z)});
     uv_.insert(uv_.end(), {float(u), float(v)});
@@ -388,13 +390,10 @@ Mesh capsuleMesh() {
     b.revolve({{2.12f, 1.1f}, {1.32f, 3.3f}}, kWhite, {}, 80);
     b.revolve({{2.13f, 1.1f}, {2.135f, 1.12f}, {2.085f, 1.26f}, {2.06f, 1.27f}}, kBlack, {}, 80);
     b.revolve({{1.32f, 3.3f}, {1.34f, 3.33f}, {1.20f, 3.68f}, {1.16f, 3.70f}}, kBlack, {}, 80);
-    std::vector<Vector2> nose;
-    for (int i = 0; i <= 14; ++i) {
-        const float t = i / 14.0f;
-        nose.push_back({1.16f * std::sqrt(std::max(0.0f, 1 - t * t)), 3.70f + 0.90f * t});
-    }
-    b.revolve(nose, kWhite, {}, 64, true);
-    b.tube({0, 4.5, 0}, {0, 4.66, 0}, 0.34, kDarkSteel, 24, 0.28);
+    // The tunnel to the docking ring. A cap covers it for most of the flight
+    b.revolve({{1.16f, 3.70f}, {0.92f, 3.74f}, {0.84f, 4.38f}, {0.80f, 4.46f}, {0.68f, 4.46f}, {0.66f, 3.95f}, {0, 3.95f}}, kSteel, {}, 56);
+    b.revolve({{0, 3.965f}, {0.5f, 3.965f}}, kDarkSteel, {}, 32);
+    for (double a : {0.5, kPi - 0.5}) b.tube(ring(a, 0.98, 3.75), ring(a, 0.98, 3.90), 0.09, kPlainWhite, 12);          // docking lights
     // Windows, set back in dark frames
     const double slope = std::atan2(2.12 - 1.32, 2.2);
     for (double a : {kPi / 2 - 1.15, kPi / 2 - 0.45, kPi / 2 + 0.45, kPi / 2 + 1.15}) {
@@ -883,6 +882,7 @@ void Models::load() {
     plants = plantsMesh();
     b.sphere({}, 1, kWhite, 28);
     ball = b.upload();
+    loadStation();
 }
 
 }  // namespace salvus

@@ -43,6 +43,7 @@ struct Options {
     bool smart = true;
     Plan plan = Plan::Judge;
     bool fixedSeed = false;
+    bool calm = false;             // no hit
     bool sound = true;
     Flier flier = Flier::Crew;     // who flies
     bool preview = false;          // show Salvus in charge although the crew's pilot flies
@@ -69,6 +70,7 @@ void usage() {
         "  --leg NAME --after S  with --to: begin at depart, cruise, arrive, orbit, lower,\n"
         "                        entry, brake, land, down or past, S seconds into it\n"
         "  --eye NAME            with --to: third, down, up, ground, rover, drone or auto\n"
+        "  --calm                nothing hits the ship on this flight\n"
         "  --window              start in a window (F11 switches)\n"
         "  --size W H            window or recording size\n"
         "  --scale S             render scale: 2 is sharper, 0.5 is faster\n"
@@ -138,6 +140,7 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--leg" && left) o.leg = argv[++i];
         else if (a == "--after" && left) o.after = num();
         else if (a == "--eye" && left) o.eye = argv[++i];
+        else if (a == "--calm") o.calm = true;
         else if (a == "--window") o.window = true;
         else if (a == "--size" && left > 1) { o.width = int(num()); o.height = int(num()); }
         else if (a == "--scale" && left) { o.scale = float(clamp(num(), 0.25, 3)); o.fixedScale = true; }
@@ -232,6 +235,7 @@ public:
         voyage_.stop();
         scenario_ = s;
         sim_.reset(s, seed_);
+        if (opt_.calm) sim_.spare();
         pilot_.reset();
         player_.reset();
         setFlier(menu_.flier);

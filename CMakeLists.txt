@@ -68,7 +68,7 @@ if(SALVUS_BUILD_APP)
         DEPENDS ${maps} app/embed.cmake VERBATIM)
     target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1)
     add_library(salvus_app OBJECT      # everything but main, so that the tests can use it too
-        app/player.cpp app/talk.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/cockpit.cpp app/room.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp app/ground.cpp app/voyage_view.cpp ${generated} ${generated_maps})
+        app/player.cpp app/talk.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/station_model.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/cockpit.cpp app/room.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp app/ground.cpp app/voyage_view.cpp ${generated} ${generated_maps})
     target_include_directories(salvus_app PUBLIC app)
     target_include_directories(salvus_app SYSTEM PUBLIC ${raylib_SOURCE_DIR}/src)  # for the OpenGL loader inside raylib
     target_link_libraries(salvus_app PUBLIC salvus_core raylib Threads::Threads)

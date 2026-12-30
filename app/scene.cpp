@@ -8,7 +8,7 @@ void Scene::reset() {
     gaps_.clear();
     shield_ = 1;
     seen_ = 0;
-    flash_ = shake_ = legs_ = arm_ = blastPower_ = 0;
+    flash_ = shake_ = legs_ = arm_ = blastPower_ = cover_ = ring_ = 0;
 }
 
 const char* name(Daylight d) {
@@ -35,6 +35,12 @@ Pose Scene::poseOf(const Sim& sim, const Body& b, double blend) {
     const double t = sim.time() - Sim::kStep * (1 - blend);
     const Quat g = planet::groundRotation(t).conj();
     return {planet::toGround(lerp(b.prevPos, b.pos, blend), t), normalize(g * nlerp(b.prevRot, b.rot, blend))};
+}
+
+Pose Scene::stationPose(const Sim& sim, double blend) {
+    const Station& s = *sim.station();
+    const double back = Sim::kStep * (1 - blend), t = sim.time() - back;
+    return {planet::toGround(s.pos - s.vel * back, t), normalize(planet::groundRotation(t).conj() * s.rot)};
 }
 
 // The sim says how much of the heat shield is left. Take the tiles off where it was hit.
@@ -106,6 +112,8 @@ void Scene::afterStep(const Sim& sim, double dt) {
     const Body* s = sim.stack();
     const bool down = s && s->modules[size_t(s->find(ModuleKind::Ship))].legsDeployed;
     legs_ = clamp(legs_ + (down ? dt / 1.6 : -dt), 0, 1);
+    cover_ = clamp(cover_ + (sim.panel().isOn(Switch::NoseCover) ? dt : -dt) / 9, 0, 1);
+    ring_ = sim.station() ? sim.station()->ring : 0;
     arm_ = clamp(arm_ + (sim.time() > 1.0 ? dt / 6.0 : -dt), 0, 1);
 }
 
@@ -150,6 +158,18 @@ void Scene::drawBody(const Body& b, const Pose& pose, double pressure, double ti
             DrawItem shield = d;
             shield.mesh = &models_.capsuleShield;
             f.items.push_back(shield);
+            DrawItem cap = d;                       // folds back over the pilots' heads
+            cap.mesh = &models_.noseCap;
+            cap.scars.clear();
+            cap.pos = at({0, base + 3.70, -1.20});
+            cap.rot = pose.rot * axisAngle({1, 0, 0}, -smoothstep(0, 1, cover_) * 150 * kDeg);
+            f.items.push_back(cap);
+            if (cover_ > 0) {
+                cap.mesh = &models_.dockRing;
+                cap.pos = at({0, base + lerp(4.20, 4.90, ring_), 0});
+                cap.rot = pose.rot;
+                f.items.push_back(cap);
+            }
         }
 
         for (size_t k = 0; k < m.flaps.size(); ++k) {
@@ -265,6 +285,40 @@ void Scene::drawBody(const Body& b, const Pose& pose, double pressure, double ti
     }
 }
 
+// The station with its wings towards the sun. From far away it is a bright star, like the real one.
+void Scene::addStation(const Sim& sim, double blend, const View& view, Frame& f) {
+    if (!sim.station()) return;
+    const Pose p = stationPose(sim, blend);
+    const double d = length(p.pos - view.pos);
+    const Vec3 up = normalize(p.pos + Vec3{0, planet::kRadius, 0});
+    const double day = smoothstep(-0.36, -0.32, dot(f.sun, up));          // it sees the sun long after the ground below has lost it
+    DrawItem s;
+    if (d > 2500) {
+        if (d > 1.5e6 || day <= 0) return;
+        s.mesh = &models_.ball;
+        s.pos = p.pos;
+        const double r = d * 0.0009;
+        s.scale = {r, r, r};
+        s.heat = 700 + 1900 * day;
+        s.castsShadow = false;
+        f.items.push_back(s);
+        if (d > 30000) return;
+    }
+    s = {};
+    s.pos = p.pos;
+    s.rot = p.rot;
+    s.lamp = 0.15 + 0.5 * (1 - day);
+    s.mesh = &models_.station;
+    f.items.push_back(s);
+    if (!sim.station()->hatchOpen) { s.mesh = &models_.stationHatch; f.items.push_back(s); }
+    // Panels lie in the plane of the truss and the wings' own long side. Turn that side across the light
+    const Vec3 light = p.rot.unrotate(f.sun);
+    s.mesh = &models_.stationWings;
+    s.pos = p.pos + p.rot.rotate({-14, 10.5, 0});
+    s.rot = p.rot * axisAngle({0, 0, 1}, std::atan2(-light.x, light.y));
+    f.items.push_back(s);
+}
+
 void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
     f.view = view;
     f.time = sim.time() - Sim::kStep * (1 - blend);
@@ -279,6 +333,7 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
         f.shadowCentre = poseOf(sim, *main, blend).pos;
     }
     for (const Body& b : sim.bodies()) addBody(sim, b, blend, f);
+    addStation(sim, blend, view, f);
 
     // The base, unless it is far over the horizon
     f.nearBase = length(view.pos) < 9000;
@@ -330,7 +385,21 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
         f.fireColor = Vec3{1.0, 0.6, 0.28} * (blastPower_ * 400000);
     }
 
-    if (view.lamp >= 1 || (view.lamp > 0 && brightest < 0.01 && blastPower_ <= 0.02)) {
+    // The two lamps next to the ship's docking ring
+    bool lit = false;
+    if (sim.station() && main && brightest < 0.01 && blastPower_ <= 0.02 && sim.panel().isOn(Switch::DockingLights) && main->has(ModuleKind::Capsule)) {
+        const Pose p = poseOf(sim, *main, blend);
+        const Pose port = stationPose(sim, blend);
+        const Vec3 lamp = p.pos + p.rot.rotate({0, main->totalLength() - main->cg - 0.8, 1.1});
+        const double far = length(port.pos + port.rot.rotate(station::kPort) - lamp);
+        if (far < 400) {
+            f.firePos = lamp;
+            f.fireColor = Vec3{1.0, 0.95, 0.86} * (900 * clamp(far * far / 400, 0.004, 1));      // turned down on the way in
+            lit = true;
+        }
+    }
+
+    if (view.lamp >= 1 || (view.lamp > 0 && !lit && brightest < 0.01 && blastPower_ <= 0.02)) {
         f.firePos = view.pos;
         f.fireColor = Vec3{1.0, 0.95, 0.86} * (view.lamp * (view.lamp < 1 && dot(f.sun, up) > 0 ? 7000 : 1500));   // must hold its own against a daylight exposure
     }
