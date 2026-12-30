@@ -43,3 +43,34 @@ jobs:
           path: |
             build/bin/salvus*
             !build/bin/salvus_tests*
+            !build/bin/salvus_cockpit_tests*
+  # Every push to main that builds and passes its tests on all three systems becomes the newest download.
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: build-${{ github.run_number }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: builds
+      - name: Zip
+        run: |
+          cd builds
+          for system in windows mac linux; do
+            chmod +x salvus-$system/*
+            (cd salvus-$system && zip -r ../salvus-$system.zip .)
+          done
+      - name: Publish
+        run: |
+          cat > notes.md <<'EOF'
+          Download the file for your system, unzip it and run `salvus`. Work in progress, so expect rough edges.
+
+          The programs are not signed, so Windows and macOS will warn you the first time. [What to do then](https://github.com/dreuxhebert/Salvus#download).
+          EOF
+          gh release create "$TAG" builds/salvus-*.zip --target "$GITHUB_SHA" --title "Salvus, build ${{ github.run_number }}" --notes-file notes.md --latest
