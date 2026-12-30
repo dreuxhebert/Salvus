@@ -95,6 +95,7 @@ enum class Kind { Capsule, Nose, Bay, Tank, Ring, Separator, Engines };
 struct Part {
     Kind kind = Kind::Tank;
     std::string id, name;
+    std::string real;                                  // piece of a real rocket it was taken from, see realParts()
     double d = 4, L = 4;                               // m
     Wall wall;
     double cork = 0;                                   // mm of heat layer outside
@@ -131,6 +132,7 @@ bool same(const Rocket& a, const Rocket& b);
 Part make(Kind k, double d, Fluid fluid = Fluid::Oxygen);
 struct Ready { const char *id, *name, *note; };
 const std::vector<Ready>& readyMade();
+Rocket workedOut(Rocket r);                            // the same without any published weight, all of it estimated
 Rocket ready(const std::string& id);                   // one of readyMade(), empty if there is none
 
 // The same file for a person and an AI. read() takes anything, keeps every number within what the formulas
@@ -157,6 +159,7 @@ struct Sheet {                         // a wall at the temperature it works at
     const char* how = "";
     double area = 0;                                   // kg/m2
 };
+struct RealPart;
 struct Item { std::string name; double kg = 0; bool cargo = false; };
 struct Check {
     enum What { Burst, Crush, Heat, Shield, Chute, Escape } what = Burst;
@@ -183,6 +186,8 @@ struct Built {                         // one part, worked out
     double worst = 9;
     Fail fail;                                         // the first moment it really breaks, t < 0: never
     double hot = 293;
+    const RealPart* real = nullptr;                    // the real piece this was taken from
+    bool published = false;                            // still just like it, so its weight is the published one. Otherwise dry is our estimate
 };
 struct Stage {
     int no = 1;
@@ -247,6 +252,23 @@ Vec3 seat(int n, double nozzle, double bay, int k);                    // where 
 double warm(const Part& p, const Built& o, double T, const Sky& s, double speed, double x, bool wet, double dt);     // K the skin has after dt, x m behind the nose
 double windAt(double most, double h);                                  // m/s, the storm every rocket is checked against
 Sky sky(double h, bool warm);
+
+// ---- Pieces of real rockets --------------------------------------------------------------------
+
+// A piece is one part or several in a row, such as a stage. As long as all of them are there, in order and unchanged,
+// together they weigh what was published. How that is spread over them is our estimate, and so are the walls.
+// Only the name, the cargo and how full a tank is may differ. Anything else, and the builder works the weight out again.
+struct RealPart {
+    enum What { Stage, Fairing, Between, Ring } what = Stage;
+    std::string id, name, about;                       // about: one sentence for people
+    std::vector<Part> parts;                           // from the nose down, ready to put in a rocket
+    double kg = 0, low = 0, high = 0;                  // published, and how far apart the sources are
+    const char *source = "", *url = "";
+};
+const std::vector<RealPart>& realParts();
+const RealPart* realPart(const std::string& id);       // null: there is none
+size_t addReal(Rocket& r, size_t at, const std::string& id);           // puts all its parts before part `at`, gives back how many
+std::string weightNote(const Built& o);                // where the weight of a part comes from, one or two sentences
 
 // ---- Real stages, to see how far off the weights are --------------------------------------------
 

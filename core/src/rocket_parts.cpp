@@ -7,6 +7,7 @@
 #include "salvus/rocket.hpp"
 
 namespace salvus::rocket {
+Rocket realReady(const std::string& id);               // rocket_real.cpp
 
 // ---- Materials ---------------------------------------------------------------------------------
 // Sources: NIST IR 3979, MakeItFrom, ASTM STP 46981S (301), NCAMP CAM-RP-2009-015 (carbon fibre), Special Metals (718),
@@ -379,7 +380,7 @@ bool read(const std::string& text, Rocket& out, std::string& error) {
         const Fluid fluid = fluidOf(q["fluid"], Fluid::Oxygen);
         Part p = make(Kind(kind), num(q["d"], 0, 1e4, 6), fluid);
         p.d = num(q["d"], 0, 1e4, p.d); p.L = num(q["L"], 0, 1e4, p.L);
-        p.id = word(q["id"], "", 20); p.name = word(q["name"], p.name, 40); p.wall = wallFrom(q["wall"], p.wall); p.cork = num(q["cork"], 0, 1e4, 0);
+        p.real = plain(word(q["real"], "", 40)); p.id = word(q["id"], "", 20); p.name = word(q["name"], p.name, 40); p.wall = wallFrom(q["wall"], p.wall); p.cork = num(q["cork"], 0, 1e4, 0);
         p.fill = num(q["fill"], 0, 100, 100); p.p = num(q["p"], 0, 1e4, 3); p.foam = yes(q["foam"], false); p.share = yes(q["share"], false);
         p.crew = num(q["crew"], 0, 1e4, p.crew); p.equip = num(q["equip"], 0, 1e9, p.equip); p.cargo = num(q["cargo"], 0, 1e9, p.cargo); p.label = word(q["label"], p.label, 80);
         p.shield = word(q["shield"]["mat"], p.shield, 20); p.shieldT = num(q["shield"]["t"], 0, 1e4, p.shieldT);
@@ -458,6 +459,7 @@ std::string write(const Rocket& r) {
         if (p.wall.build == Build::Sandwich) w.add("core", p.wall.core);
         if (p.wall.skirt > 0) w.add("skirt", p.wall.skirt);
         l.add("id", p.id).add("type", kKinds[int(p.kind)]).add("name", p.name).add("d", p.d).add("L", p.L).raw("wall", w.end());
+        if (!p.real.empty()) l.add("real", p.real);
         if (p.cork > 0) l.add("cork", p.cork);
         if (p.kind == Kind::Tank) l.add("fluid", info(p.fluid).id).add("fill", p.fill).add("p", p.p).is("foam", p.foam).is("share", p.share);
         if (p.kind == Kind::Capsule)
@@ -519,18 +521,27 @@ const Text kReady[] = {
 };
 }  // namespace
 
-const std::vector<Ready>& readyMade() {
-    static const std::vector<Ready> all{
-        {"small", "First small rocket", "Two stages, one engine each. The best one to learn on."},
-        {"salvus", "Salvus", "The rocket Salvus flies today, with a crew of four."},
-        {"saturn", "Saturn V", "The Moon rocket, rebuilt here to test the builder against real numbers."}};
-    return all;
-}
-Rocket ready(const std::string& id) {
+Rocket readyText(const std::string& id) {
     Rocket r;
     std::string error;
     for (const Text& t : kReady) if (id == t.id) read(t.json, r, error);
     return r;
+}
+
+const std::vector<Ready>& readyMade() {
+    static const std::vector<Ready> all{
+        {"small", "First small rocket", "Two stages, one engine each. The best one to learn on."},
+        {"salvus", "Salvus", "The rocket Salvus flies today, with a crew of four."},
+        {"saturn", "Saturn V", "The Moon rocket. Every stage weighs what the real one did."},
+        {"atlas", "Atlas V", "A real rocket with one engine per stage and a steel upper stage as thin as paper. Published weights."},
+        {"delta", "Delta IV", "A real rocket that burns hydrogen in both stages. Published weights."},
+        {"zenit", "Zenit", "A real rocket from Ukraine with the strongest liquid engine ever flown. Published weights."}};
+    return all;
+}
+Rocket workedOut(Rocket r) { for (Part& p : r.parts) p.real.clear(); return r; }
+Rocket ready(const std::string& id) {
+    if (Rocket r = realReady(id); !r.parts.empty()) return r;
+    return readyText(id);
 }
 
 // ---- Numbers for people ------------------------------------------------------------------------

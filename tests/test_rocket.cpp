@@ -1,5 +1,6 @@
 // The rocket builder: weights against the real Saturn V, walls, the file, and flights of sane and of wild designs.
 #include "doctest.h"
+#include <algorithm>
 #include "salvus/planet.hpp"
 #include "salvus/testflight.hpp"
 
@@ -18,7 +19,7 @@ TestFlight fly(const Rocket& r, double most = 1500, uint64_t seed = 1) {
 }  // namespace
 
 TEST_CASE("builder: the Saturn V comes out as heavy as the real one") {
-    const Report R = analyze(ready("saturn"));
+    const Report R = analyze(workedOut(ready("saturn")));      // our own estimate, not the published weights
     REQUIRE(R.stages.size() == 3);
     CHECK(R.stages[0].dry == doctest::Approx(136131).epsilon(0.07));     // S-IC with its interstage, kg
     CHECK(R.height == doctest::Approx(110.6).epsilon(0.02));
@@ -47,6 +48,65 @@ TEST_CASE("builder: empty weights of real stages stay as close as they are") {
     }
     CHECK(fair == 5);
     CHECK(sum / fair < 0.09);
+}
+
+TEST_CASE("builder: a piece of a real rocket weighs what was published, until somebody changes it") {
+    auto empty = [](const Report& R, size_t from, size_t n) {
+        double kg = 0;
+        for (size_t i = from; i < from + n; ++i) for (const Item& it : R.parts[i].items) if (!it.cargo) kg += it.kg;
+        return kg;
+    };
+    std::vector<std::string> seen;
+    for (const RealPart& q : realParts()) {
+        CAPTURE(q.id);
+        CHECK(std::find(seen.begin(), seen.end(), q.id) == seen.end());
+        seen.push_back(q.id);
+        CHECK(std::string(q.url).rfind("https://", 0) == 0);
+        CHECK(q.low <= q.kg); CHECK(q.kg <= q.high);
+        // Twice in a row, under a nose, saved and opened again
+        Rocket r, back;
+        std::string error;
+        r.parts.push_back(make(Kind::Nose, q.parts[0].d));
+        REQUIRE(addReal(r, 1, q.id) == q.parts.size());
+        REQUIRE(addReal(r, 1, q.id) == q.parts.size());
+        tidy(r);
+        REQUIRE(read(write(r), back, error));
+        for (size_t i = 1; i < r.parts.size(); ++i) CHECK(back.parts[i] == r.parts[i]);
+        const size_t n = q.parts.size();
+        const bool alone = q.what == RealPart::Fairing || q.what == RealPart::Between;     // computers may ride along in these
+        Report R = analyze(back);
+        for (size_t i = 1; i <= 2 * n; ++i) { CHECK(R.parts[i].real == &q); CHECK(R.parts[i].published); }
+        if (!alone) { CHECK(empty(R, 1, n) == doctest::Approx(q.kg)); CHECK(empty(R, 1 + n, n) == doctest::Approx(q.kg)); }
+        CHECK(weightNote(R.parts[1]).rfind("Published", 0) == 0);
+        // A thicker wall: that copy is an estimate now, the other one is not. Undone, it is real again
+        const Rocket was = back;
+        back.parts[1].wall.t += 0.5;
+        R = analyze(back);
+        for (size_t i = 1; i <= n; ++i) CHECK(!R.parts[i].published);
+        CHECK(R.parts[1 + n].published);
+        CHECK(weightNote(R.parts[1]).rfind("Estimate", 0) == 0);
+        CHECK(analyze(was).parts[1].published);
+        // One part gone
+        if (n > 1) { back = was; back.parts.erase(back.parts.begin() + 1); CHECK(!analyze(back).parts[1].published); }
+    }
+}
+
+TEST_CASE("builder: cargo, fuel and names leave a published weight alone, and so does finding the lightest walls") {
+    Rocket r = ready("atlas");
+    const RealPart& nose = *realPart("atlas-v-fairing");
+    const double dry = analyze(r).dry;
+    r.parts[0].cargo += 500; r.parts[0].name = "My cargo";
+    for (Part& p : r.parts) if (p.kind == Kind::Tank) p.fill = 90;
+    const Report R = analyze(r);
+    for (const Built& o : R.parts) CHECK(o.published);
+    CHECK(R.dry == doctest::Approx(dry + 500));
+    CHECK(R.parts[0].dry == doctest::Approx(nose.kg + r.parts[0].cargo));
+    CHECK(lightest(r).parts == r.parts);
+    CHECK(!analyze(workedOut(r)).parts[0].published);
+    Rocket odd = r;
+    odd.parts[1].real = "no-such-piece";
+    CHECK(analyze(odd).parts[1].real == nullptr);
+    CHECK(addReal(odd, 0, "no-such-piece") == 0);
 }
 
 TEST_CASE("builder: pressure lets a steel balloon tank be paper thin, as on the Centaur") {
