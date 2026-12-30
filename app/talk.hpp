@@ -81,7 +81,7 @@ private:
     struct Known {
         size_t events = 0, stops = 0;             // of the sim's list: what the cabin and what the radio has dealt with
         bool emergency = false, leak = false, fire = false, thin = false, booster = true, weak = false, thinking = false;
-        bool tight = false;
+        bool tight = false, holding = false;
         int lost = 0, unanswered = 0, called = -1;
         std::string burn, burned;
         double decision = -1, jolt = -1, liftoff = -1;

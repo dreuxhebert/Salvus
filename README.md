@@ -134,9 +134,14 @@ Press **K** to sit down as the commander, the pilot, the engineer or the special
 - **Click** a button on a display, one of the page keys under it, or a switch on the console. Switches under a red cover need a second click within five seconds.
 - **Drag** to look round, use the **wheel** to zoom, and **right-click** a display or a switch to lean in. Right-click again to lean back.
 - An alarm comes with its own checklist. It asks questions, opens the page that answers them, and moves on when you flip the switch it asks for.
-- Pages: flight, orbit, engines, tanks, thrusters, power, cooling, cabin air, heat shield, parachutes, hull cameras, checklist and alarms.
+- Pages: flight, orbit, burn, docking, engines, tanks, thrusters, power, cooling, cabin air, heat shield, parachutes, hull cameras, radio, checklist and alarms. **Burn** has the next push on the engines and the way to the station. **Docking** is the view out of the port with distance, speed, how far off the line and how crooked, and the switches for nose cover, lights, ring, hooks and hatch.
+- The crew opens the page it needs, flips each switch by hand, and the two grips move with the hands that fly.
 
 The displays only know what the sensors say. Sensors can be wrong, and nothing on board names the cause of a problem. When the crew flies, their hands do the same things on the same switches, and you can watch them or step in. The pages are in `app/cockpit.cpp`, the room in `app/room.cpp`.
+
+### On the radio
+
+Mission control talks to the crew all the way: it gives the go for each step, reads up the burns, and hears what the crew finds. The crew asks for its next go, and near the station the station answers too. Everybody only knows what the gauges and reports say. In the glowing air of the re-entry there is no signal, and nobody hears anybody for some minutes. The last calls stand on the radio page, and `app/talk.cpp` has the lines.
 
 For recordings: `--camera cockpit --seat 1 --mouse "1:0.5:0.4c,3:0.3:0.6r"` sits in the pilot's seat, moves the mouse and clicks (c) or right-clicks (r) at those times.
 
