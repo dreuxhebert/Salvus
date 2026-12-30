@@ -394,12 +394,14 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
 
     auto abandon = [&](const std::string& why) { this->abandon(sim, b, c, why); };
 
+    const double inTanks = strike ? std::min(sim.panel().reading(Read::ShipOxygen).value, sim.panel().reading(Read::ShipMethane).value) / 100
+                                  : std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level);
     if (crewAboard && !abandoned_) {
         const bool landing = phase_ == Phase::Landing;
         if (shipHot_ > 7) abandon("Fire is spreading: getting the crew off");
         else if (hull < 0.3) abandon("Hull is failing: getting the crew off");
         else if (spinning_ > 2.5) abandon("Tumbling out of control: getting the crew off");
-        else if (!boosting && orbit.perigee > 90000 && !(travelling() && trip_.leg >= Leg::Approach) && std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level) < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
+        else if (!boosting && orbit.perigee > 90000 && !(travelling() && trip_.leg >= Leg::Approach) && inTanks < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
         else if (phase_ == Phase::Ascent && alt < 50000 && dot(b.vel, normalize(b.pos)) < (alt < 3000 ? -4 : -25)) abandon("Falling back: getting the crew off");
         else if (!landing && !boosting && phase_ != Phase::ShipBurn && phase_ != Phase::Orbit && phase_ != Phase::Return && alt < 9000 && alt > 2500) {
             // Last calm moment: would the ship land safely?

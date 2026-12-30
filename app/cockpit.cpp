@@ -53,8 +53,7 @@ std::vector<Read> readingsOf(AlarmId id) {
 }
 
 // Along the station's orbit and above it, m, the way a rendezvous is always drawn
-std::pair<double, double> fromStation(const Vec3& pos, const Vec3& vel, const Vec3& at, const Vec3& speed) {
-    (void)vel;
+std::pair<double, double> fromStation(const Vec3& pos, const Vec3& at, const Vec3& speed) {
     const Vec3 up = normalize(at), ahead = normalize(reject(speed, up)), side = cross(ahead, up);
     const Vec3 flat = reject(pos, side);
     return {std::atan2(dot(flat, ahead), dot(flat, up)) * length(at), length(pos) - length(at)};
@@ -628,7 +627,7 @@ void Cockpit::docking(Drawing& d) {
     const Panel& p = d.p;
     if (!s) { d.text("NO STATION ON THIS FLIGHT", 512, 300, 48, kDim, 0.5f); return; }
     const bool seen = p.reading(Read::Range).health == Health::Good, near = seen && p.reading(Read::Range).value < 3000;
-    const Rectangle box{262, 66, 500, 404};
+    const Rectangle box{262, 66, 500, 384};
     if (d.feed.id) {                                 // the middle of the wide picture
         const float wide = float(d.feed.height) * box.width / box.height;
         DrawTexturePro(d.feed, {(float(d.feed.width) - wide) / 2, 0, wide, -float(d.feed.height)}, {d.x + box.x, d.y + box.y, box.width, box.height}, {0, 0}, 0, WHITE);
@@ -663,10 +662,10 @@ void Cockpit::docking(Drawing& d) {
     const bool far = range >= 10000;
     stat(Read::Range, 64, "RANGE", far ? "km" : "m", far ? 0.001 : 1, far ? 1 : range < 100 ? 1 : 0);
     stat(Read::RangeRate, 148, "RATE", "m/s", 1, std::abs(now(Read::RangeRate)) < 10 ? 2 : 1);
-    // How fast is fine at this distance: slower and slower, a tenth of a metre a second at the end
+    // How fast is fine at this distance. Above that the alarm goes off
     const float bar = 236;
     if (near) {
-        const double most = clamp(range / 200, 0.10, 3), share = clamp(-now(Read::RangeRate) / most / 1.5, 0, 1);
+        const double most = 0.17 + 0.006 * range, share = clamp(-now(Read::RangeRate) / most / 1.5, 0, 1);
         d.bar({16, bar, 226, 18}, share, share > 1 / 1.5 ? kWarm : kGood);
         d.line(16 + 226 / 1.5f, bar - 5, 16 + 226 / 1.5f, bar + 23, kInk, 4);
         d.text(print("up to %.2f", most), 242, bar + 22, 24, kDim, 1, false);
@@ -756,7 +755,7 @@ void Cockpit::burn(Drawing& d) {
     d.fill(box, kNight); d.frame(box, kLine);
     const Station* s = d.sim.station();
     if (!s || !home) { d.text("NO STATION", box.x + box.width / 2, 320, 40, kDim, 0.5f); return; }
-    const auto here = fromStation(home->pos, home->vel, s->pos, s->vel);
+    const auto here = fromStation(home->pos, s->pos, s->vel);
     // The scale follows the distance in steps, so that the picture does not creep
     double reach = 250;
     while (reach < std::max(std::abs(here.first), 2.2 * std::abs(here.second)) * 1.15) reach *= 2;
@@ -773,7 +772,7 @@ void Cockpit::burn(Drawing& d) {
         Vector2 last = at(here.first, here.second);
         for (int i = 0; i < 300; ++i) {
             for (auto [x, v] : {std::pair{&pos, &vel}, std::pair{&there, &speed}}) { *v += planet::gravity(*x) * (h / 2); *x += *v * h; *v += planet::gravity(*x) * (h / 2); }
-            const auto q = fromStation(pos, vel, there, speed);
+            const auto q = fromStation(pos, there, speed);
             const Vector2 to = at(q.first, q.second);
             if (std::abs(to.x - last.x) < box.width / 2 && i % 4 != 3) DrawLineEx(last, to, 3, Fade(kGuide, float(1 - i / 330.0)));
             last = to;
@@ -1079,7 +1078,7 @@ void Cockpit::update(const Sim& sim, double dt, bool watching) {
     }
     if (const Station* s = sim.station(); s && sim.crewBody() && (track_.empty() || sim.time() - track_.back().time >= 30 || sim.time() < track_.back().time)) {
         if (!track_.empty() && sim.time() < track_.back().time) track_.clear();
-        const auto [ahead, above] = fromStation(sim.crewBody()->pos, sim.crewBody()->vel, s->pos, s->vel);
+        const auto [ahead, above] = fromStation(sim.crewBody()->pos, s->pos, s->vel);
         track_.push_back({sim.time(), ahead, above});
         if (track_.size() > 1200) track_.pop_front();
     }

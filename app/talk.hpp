@@ -4,6 +4,7 @@
 // sensor is wrong. No graphics, so that the tests can listen in.
 #pragma once
 #include <deque>
+#include <functional>
 #include <set>
 #include <string>
 #include <vector>
@@ -39,6 +40,13 @@ public:
     double signal() const { return signal_; }                  // 0..1
     const std::deque<Line>& heard() const { return heard_; }   // the radio's last lines, newest last
 
+    // What has to be recorded to say a line: sentences, and the words of its numbers one by one
+    static std::vector<std::string> phrases(const std::string& text);
+    // How long a recorded line takes, s, < 0 when there is none. Without it the length of the text decides
+    std::function<double(Voice, const std::string&)> lasts;
+    // Lines that few flights need, so that the recordings are complete
+    static std::vector<std::pair<Voice, std::string>> rehearsal();
+
     // A line in a conversation. `gap`: s of silence before it, < 0 for what feels natural
     struct Turn { Voice who; bool radio; std::string text; double gap = -1; };
 
@@ -73,7 +81,7 @@ private:
     struct Known {
         size_t events = 0, stops = 0;             // of the sim's list: what the cabin and what the radio has dealt with
         bool emergency = false, leak = false, fire = false, thin = false, booster = true, weak = false, thinking = false;
-        bool tight = false;
+        bool tight = false, holding = false;
         int lost = 0, unanswered = 0, called = -1;
         std::string burn, burned;
         double decision = -1, jolt = -1, liftoff = -1;

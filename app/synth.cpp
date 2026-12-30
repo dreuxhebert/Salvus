@@ -59,6 +59,42 @@ void Synth::silence() {
     seed_ = seed;
 }
 
+void Synth::speak(Speech s) {
+    said_ = std::move(s);
+    saidAt_ = 0; saidClock_ = 0;
+    talking_ = said_.pcm && !said_.pcm->empty();
+    low_.tune(said_.radio ? 3000.0f : 6500.0f, 0.75f);
+    high_.tune(said_.radio ? 380.0f : 130.0f, 0.75f);
+    air_.tune(1900, 0.6f);
+}
+
+// A voice in the ear. Over the radio: a click, hiss under it, thin and a little too loud for the wire
+float Synth::speech() {
+    constexpr float kBeep = 0.22f;
+    if (!talking_) { open2_ *= 0.9992f; return open2_ > 1e-4f ? white() * open2_ * 0.02f : 0.0f; }
+    const float lead = said_.radio ? said_.ground ? kBeep + 0.06f : 0.10f : 0.0f, t = float(saidClock_), length = float(said_.pcm->size()) / kRate;
+    saidClock_ += 1.0 / kRate;
+    float x = 0;
+    if (t >= lead && saidAt_ < said_.pcm->size()) x = (*said_.pcm)[saidAt_++];
+    const float tail = t - lead - length;
+    if (tail > (said_.ground ? kBeep + 0.04f : 0.05f)) { talking_ = false; return 0; }
+    high_(x); low_(high_.high);
+    if (!said_.radio) return low_.low;
+    x = std::tanh(low_.low * 3.2f) * 0.42f;
+    open2_ += (1 - open2_) * 0.004f;
+    air_(white());
+    x = x * (1 - 0.8f * hiss_) + air_.band * open2_ * (0.012f + 0.16f * hiss_);
+    if (t < 0.004f || (tail > 0 && tail < 0.004f)) x += white() * 0.10f;                       // the switch
+    if (said_.ground) {
+        const float on = t < kBeep ? t : tail > 0.02f ? tail - 0.02f : -1;                     // the tones that open and close the ground's transmitter
+        if (on >= 0 && on < kBeep) {
+            beep_ += (t < kBeep ? 2525.0f : 2475.0f) / kRate; beep_ -= std::floor(beep_);
+            x += std::sin(kTwoPi * beep_) * 0.045f * std::min(1.0f, std::min(on, kBeep - on) * 250);
+        }
+    }
+    return x;
+}
+
 void Synth::tuneAll() {
     for (size_t i = 0; i < beds_.size(); ++i)
         for (Filter& f : beds_[i].filter) f.tune(kRecipes[i].hz * beds_[i].tone * (0.55f + 0.45f * mix_.speed), kRecipes[i].q);
@@ -409,6 +445,11 @@ void Synth::render(float* stereo, int frames) {
 
         const float warn = alarm();
         l += warn; r += warn;
+        // Everything else steps back a little while somebody talks
+        voice_ += (mix_.voice - voice_) * ramp;
+        hiss_ += (mix_.hiss - hiss_) * ramp;
+        duck_ += ((talking_ ? 1 - 0.45f * std::min(1.0f, voice_) : 1.0f) - duck_) * slow;
+        l *= duck_; r *= duck_;
         l -= rumbleCut_[0](l); r -= rumbleCut_[1](r);
 
         // Ears and microphones give way to loud sounds, and so does this: a blast pushes the rest down for a moment.
@@ -416,10 +457,11 @@ void Synth::render(float* stereo, int frames) {
         press_ += (peak - press_) * (peak > press_ ? pump : relax);
         const float ease = press_ > 0.45f ? std::pow(press_ / 0.45f, -0.62f) : 1.0f;
         const float gain = ease * volume_ * open_;
+        const float voice = speech() * voice_ * 1.5f * volume_ * open_;
         // A soft ceiling: untouched below half, never past 1
         auto ceiling = [](float x) { const float a = std::abs(x); return a < 0.5f ? x : std::copysign(0.5f + 0.48f * std::tanh((a - 0.5f) / 0.48f), x); };
-        stereo[2 * i] = ceiling(l * gain);
-        stereo[2 * i + 1] = ceiling(r * gain);
+        stereo[2 * i] = ceiling(l * gain + voice);
+        stereo[2 * i + 1] = ceiling(r * gain + voice);
     }
 }
 
