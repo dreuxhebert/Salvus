@@ -373,6 +373,8 @@ bool Panel::disagree(Read r) const {
             return std::abs(c[0].value - c[1].value) > (r == Read::RangeRate ? 0.04 + 1.5e-4 * far : 0.25 + 1e-3 * far) + 0.03 * size;
         }
     }
+    // Two good gyros agree to a hair, and the computer steers by them
+    if (r >= Read::SpinX && r <= Read::SpinZ) return std::abs(c[0].value - c[1].value) > 0.12;
     return std::abs(c[0].value - c[1].value) > (r == Read::ShipOxygen || r == Read::ShipMethane ? 0.012 : 0.03) * span;
 }
 

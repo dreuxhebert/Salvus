@@ -90,8 +90,7 @@ Vec3 Autopilot::aimAt(const Sim& sim, Vec3 pos, Vec3 vel, double t, double arriv
 
 // ---- Burns -------------------------------------------------------------------------------------
 
-void Autopilot::planBurn(const Sim& sim, const Body& b, const std::string& name, double when, const Vec3& speed) {
-    (void)sim;
+void Autopilot::planBurn(const Body& b, const std::string& name, double when, const Vec3& speed) {
     burn_ = {};
     burn_.name = name;
     burn_.wanted = length(speed);
@@ -187,7 +186,7 @@ void Autopilot::planBoost(const Sim& sim, const Body& b) {
         at += 40;
     }
     trip_.arrive = when + climb;
-    planBurn(sim, b, "Boost", when, change);
+    planBurn(b, "Boost", when, change);
 }
 
 // ---- Hands on the sticks ---------------------------------------------------------------------------
@@ -234,6 +233,13 @@ void Autopilot::slide(const Sim& sim, const Body& b, Command& c, const Vec3& wan
 
 // ---- Go or no go --------------------------------------------------------------------------------------
 
+// The two docking sensors differ, and nobody has decided yet which one to believe.
+bool Autopilot::portDoubt(const Sim& sim) const {
+    const Panel& p = sim.panel();
+    for (Read r : {Read::Range, Read::RangeRate, Read::OffsetRight, Read::OffsetUp}) if (p.disagree(r) && p.source(r) < 0) return true;
+    return false;
+}
+
 bool Autopilot::fit(const Sim& sim, Gate g, std::string& why) const {
     const Panel& p = sim.panel();
     auto now = [&](Read r) { return p.reading(r).value; };
@@ -257,11 +263,7 @@ bool Autopilot::fit(const Sim& sim, Gate g, std::string& why) const {
     int eyes = 0;
     for (int c = 0; c < 2; ++c) eyes += p.reading(Read::Range, c).health == Health::Good && p.reading(Read::OffsetRight, c).health == Health::Good;
     if (!eyes) { why = "Neither docking sensor sees the port."; return false; }
-    if (p.disagree(Read::Range) || p.disagree(Read::RangeRate) || p.disagree(Read::OffsetRight) || p.disagree(Read::OffsetUp)) {
-        bool sorted = true;
-        for (Read r : {Read::Range, Read::RangeRate, Read::OffsetRight, Read::OffsetUp}) sorted = sorted && (!p.disagree(r) || p.source(r) >= 0);
-        if (!sorted) { why = "The two docking sensors tell different stories."; return false; }
-    }
+    if (portDoubt(sim)) { why = "The two docking sensors tell different stories."; return false; }
     why = g == Gate::KeepOut ? "The ship sees the port and answers to every push." : "Lined up, slow and steady.";
     return true;
 }
@@ -317,7 +319,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
         return length(d);
     };
     // A new alarm on the way in: stop where the ship is and sort it out first
-    const bool stop = !jobs_.empty() && uneasy_ > 0 && !(trip.leg == Leg::Last && port.ahead < 6);
+    const bool stop = ((!jobs_.empty() && uneasy_ > 0) || portDoubt(sim)) && !(trip.leg == Leg::Last && port.ahead < 6);
     const bool docking = phase_ == Phase::Hold || phase_ == Phase::FinalApproach || (phase_ == Phase::Approach && trip.leg != Leg::Approach);
     if (hands_ && docking) for (Switch k : {Switch::NoseCover, Switch::DockingLights}) if (!sim.panel().isOn(k)) sim.press(k, true, Who::Crew);
 
@@ -334,7 +336,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
                 const double middle = burn_.time + 0.5 * burn_.wanted * b.mass / 200000;
                 Vec3 p = b.pos, v = b.vel;
                 coast(p, v, middle - t, b.mass);
-                planBurn(sim, b, "Boost", middle, aimAt(sim, p, v, middle, trip.arrive, {-kFirstBehind, -kFirstBelow, 0}));
+                planBurn(b, "Boost", middle, aimAt(sim, p, v, middle, trip.arrive, {-kFirstBehind, -kFirstBelow, 0}));
             }
             if (flyBurn(sim, b, c)) go(sim, Leg::Climb, Phase::Rendezvous);
             break;
@@ -351,7 +353,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
                     coast(p, v, half - t, b.mass);
                     const Vec3 dv = aimAt(sim, p, v, half, trip.arrive, target);
                     if (length(dv) < 0.03) { trip.corrected = true; break; }
-                    planBurn(sim, b, "Midcourse", half, dv);
+                    planBurn(b, "Midcourse", half, dv);
                 }
                 if (trip.planned && flyBurn(sim, b, c)) { trip.corrected = true; trip.planned = false; }
                 break;
@@ -361,7 +363,6 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
                 if (length(at.pos - target) < 260 || t > trip.arrive) go(sim, Leg::Below, Phase::Hold);
                 break;
             }
-            const double below = first ? kFirstBelow : kSecondBelow;
             const char* const name = first ? "Close" : "Coelliptic";
             if (!trip.planned && t > trip.arrive - 260) {
                 Vec3 p = b.pos, v = b.vel;
@@ -369,9 +370,8 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
                 const Station there = later(s, trip.arrive - t);
                 const Near end = nearStation(there, p, v);
                 const Vec3 out = normalize(p), right = there.rot.rotate({0, 0, 1}), d = level(-end.pos.y) - end.vel;
-                planBurn(sim, b, name, trip.arrive, normalize(cross(out, right)) * d.x + out * d.y + right * d.z);
+                planBurn(b, name, trip.arrive, normalize(cross(out, right)) * d.x + out * d.y + right * d.z);
             }
-            (void)below;
             if (trip.planned && flyBurn(sim, b, c)) go(sim, first ? Leg::WaitTransfer : Leg::WaitApproach, Phase::Rendezvous);
             break;
         }
@@ -390,7 +390,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
                 const double when = t + std::max(wait, 30.0);
                 coast(p, v, when - t, b.mass);
                 trip.arrive = when + takes;
-                planBurn(sim, b, first ? "Transfer" : "Approach", when, aimAt(sim, p, v, when, trip.arrive, target));
+                planBurn(b, first ? "Transfer" : "Approach", when, aimAt(sim, p, v, when, trip.arrive, target));
             }
             if (trip.planned && flyBurn(sim, b, c)) go(sim, first ? Leg::Transfer : Leg::Approach, first ? Phase::Rendezvous : Phase::Approach);
             break;
@@ -503,7 +503,7 @@ void Autopilot::depart(const Sim& sim, const Body& b) {
     const Vec3 up = normalize(b.pos), ahead = normalize(reject(b.vel, up));
     const bool below = nearStation(*sim.station(), b.pos, b.vel).pos.y < -100;
     go(sim, Leg::Clear, Phase::Departing);
-    planBurn(sim, b, "Departure", sim.time() + 10, (below ? ahead * -1.2 - up * 0.4 : ahead * 1.2 + up * 0.6) * (urgent_ || uneasy_ > 0 ? 2.0 : 1.0));
+    planBurn(b, "Departure", sim.time() + 10, (below ? ahead * -1.2 - up * 0.4 : ahead * 1.2 + up * 0.6) * (urgent_ || uneasy_ > 0 ? 2.0 : 1.0));
 }
 
 // Docked: pull in, close the hooks, check the seal, open up, unload. Later the same backwards.

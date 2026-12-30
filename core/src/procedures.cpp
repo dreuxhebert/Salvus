@@ -145,7 +145,30 @@ void Autopilot::workThePanel(Sim& sim) {
     const CheckState& compared = p.check(Check::Sensors);
     if (compared.done && sorted_ < compared.ends) {
         sorted_ = compared.ends;
+        pickedAt_ = t;
         for (int r = 0; r < int(Read::Count); ++r) if (p.suspect(Read(r)) >= 0) sim.choose(Read(r), 1 - p.suspect(Read(r)));
+    }
+    // Picked the wrong gyro? The stars show how the ship really turns
+    if (const Body* b = sim.seen(kStack); b && phase_ != Phase::Docked && circling()) {
+        if (angleBetween(b->rot.rotate({0, 1, 0}), advice_[kStack].nose) < 8 * kDeg) heldAt_ = t;
+        const bool fights = std::max({sim.working(0), sim.working(1), sim.working(2), sim.working(3)}) > 0.6;
+        if ((fights || t - heldAt_ > 60) && t - pickedAt_ > 45) {
+            if (starsAt_ < t - 10) { starsAt_ = t; stars_ = b->rot; }
+            else if (t - starsAt_ > 1) {
+                const Quat turned = stars_.conj() * b->rot;
+                const Vec3 rate = Vec3{turned.x, turned.y, turned.z} * (2 * (turned.w < 0 ? -1 : 1) / (t - starsAt_) / kDeg);
+                const double by[3] = {rate.x, rate.y, rate.z};
+                pickedAt_ = t;
+                for (int i = 0; i < 3; ++i) {
+                    const Read r = Read(int(Read::SpinX) + i);
+                    if (p.source(r) < 0 || !p.disagree(r)) continue;
+                    const int right = std::abs(p.reading(r, 0).value - by[i]) < std::abs(p.reading(r, 1).value - by[i]) ? 0 : 1;
+                    if (right == p.source(r)) continue;
+                    decide(sim, "The ship swings, so that was the wrong gyro. Taking the other one.");
+                    sim.choose(r, right);
+                }
+            }
+        }
     }
     for (int r = 0; r < int(Read::Count); ++r)       // the one they picked has died since
         if (p.source(Read(r)) >= 0 && p.reading(Read(r)).health == Health::Dead) sim.choose(Read(r), -1);
@@ -233,6 +256,8 @@ double Autopilot::lastsUntil(const Sim& sim, std::string& what, bool toStation) 
     const double air = sim.falling(Read::AirSupply) / 60;
     // Once the visors are shut and the cabin is given up, four suits draw 1.2 g a second
     if (air > 3e-4) until(std::min(now(Read::AirSupply), 8.0) / 0.0012 + now(Read::SuitOxygen) * 60 - (toStation ? 300 : kWayDown), "air");
+    // The supply is gone or shut: only what the suits carry is left
+    else if (p.isOn(Switch::SuitsSealed) && sim.falling(Read::SuitOxygen) > 0.5) until(now(Read::SuitOxygen) * 60 - (toStation ? 300 : kWayDown), "air");
     const double heating = -sim.falling(Read::BayElectronics) / 60;
     if (heating > 1e-3 && now(Read::BayElectronics) > 30) until((66 - now(Read::BayElectronics)) / heating - (toStation ? 0 : kWayDown * 0.3), "cooling");
     const double jets = sim.falling(Read::ThrusterFuel) / 60;
