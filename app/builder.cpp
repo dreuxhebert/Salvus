@@ -908,7 +908,7 @@ void Builder::dialog() {
     const float W = ui_.width();
     ui_.area({0, 0, W, 1080}, 50);
     ui_.rect({0, 0, W, 1080}, {0, 0, 0, 150});
-    const float w = dialog_ == Dialog::Materials || dialog_ == Dialog::Real ? 1180.0f : 900.0f, h = dialog_ == Dialog::Real ? 520.0f : dialog_ == Dialog::Invent ? 640.0f : 800.0f;
+    const float w = dialog_ == Dialog::Materials || dialog_ == Dialog::Real ? 1180.0f : 900.0f, h = dialog_ == Dialog::Real ? 550.0f : dialog_ == Dialog::Invent ? 640.0f : 800.0f;
     const Ui::Box b{W / 2 - w / 2, 140, w, h};
     ui_.rect(b, {24, 27, 31, 255}, 12);
     if (ui_.button({b.x + b.w - 100, b.y + 18, 80, 36}, "Close") || (in_.hit(KEY_ESCAPE) && !ui_.typing()) || (in_.pressed && !ui_.hover(b))) { dialog_ = Dialog::None; ui_.layer(0); return; }
@@ -1088,8 +1088,8 @@ void Builder::realDialog(const Ui::Box& b) {
         y += 12;
     };
     part(x0, l, "Worked out with the real formulas", {"How much each wall can carry before it tears or crumples, with NASA's methods and measured strengths of real metals.", "The load on every wall in every moment of the climb: the weight above, the pressure inside, and wind bending the rocket.", "Engines, from their pressure and nozzle, or the published numbers of real ones.", "The flight itself, 50 times a second: gravity, air, wind with gusts, steering, throttle, stages. When a wall gets more than it can take, the rocket comes apart right there.", "The heat of coming home soaking through the shield."});
-    part(x0, l, "Checked against real rockets", {"A Saturn V with the real sizes: its three stages come out 6% too light, 13% and 7% too heavy. Liftoff weight and the hardest air push fit within a few percent.", "First stages of five other rockets come out 4 to 20% too light."});
-    part(x1, r, "Simpler than in reality", {"Pipes, cables, pumps and frames weigh what they weigh on other real rockets, scaled to size.", "Thin steel balloon tanks come out about twice too heavy.", "Nose covers stay on until orbit. Real ones drop off early.", "The frames and small tanks of thrusters are our estimate."});
+    part(x0, l, "Checked against real rockets", {"A Saturn V with the real sizes: its first stage weighs what the real one did, the second comes out 8% too heavy and the third 6% too light. Liftoff weight and the hardest air push fit within a few percent.", "Five stages kept aside as a fair test are off by 9% on average, the worst by 26%. Some first stages come out 13 to 23% too light."});
+    part(x1, r, "Simpler than in reality", {"Pipes, cables, pumps and frames weigh what they weigh on other real rockets, scaled to size.", "Stages with thin steel balloon tanks come out about 15% too heavy.", "Nose covers stay on until orbit. Real ones drop off early.", "The frames and small tanks of thrusters are our estimate."});
     part(x1, r, "Not in it yet", {"Rockets strapped to the side.", "Stages that fly home and land.", "Liquid sloshing about, and the rocket shaking along its length.", "Your own rocket on the missions with a crew. Those still fly the Salvus rocket."});
 }
 
