@@ -85,21 +85,23 @@ struct Cockpit::Drawing {
     void line(float x0, float y0, float x1, float y1, Color col, float thick = 3) const { DrawLineEx({x + x0, y + y0}, {x + x1, y + y1}, thick, col); }
     void frame(Rectangle r, Color col, float thick = 3) const { DrawRectangleLinesEx({x + r.x, y + r.y, r.width, r.height}, thick, col); }
     void fill(Rectangle r, Color col) const { DrawRectangleRec({x + r.x, y + r.y, r.width, r.height}, col); }
-    void touch(Rectangle r, std::function<void(Sim&)> go, const std::string& hint = "") const {
-        c.screens_[size_t(display)].hits.push_back({{r.x, y + r.y, r.width, r.height}, std::move(go), hint});
+    static int tagOf(Switch s) { return int(s); }
+    static int tagOf(Check k) { return int(Switch::Count) + int(k); }
+    void touch(Rectangle r, std::function<void(Sim&)> go, const std::string& hint = "", int tag = -1) const {
+        c.screens_[size_t(display)].hits.push_back({{r.x, y + r.y, r.width, r.height}, std::move(go), hint, tag});
     }
     bool hovered(Rectangle r) const {
         const Spot& o = c.over_;
         return o.kind == Spot::Glass && o.index == display && CheckCollisionPointRec(o.at, {r.x, y + r.y, r.width, r.height});
     }
     // Something to touch: always the same look, so that it is clear what can be pressed
-    void button(Rectangle r, const std::string& s, std::function<void(Sim&)> go, Color ink = kInk, Color body = kKey, float size = 38, const std::string& hint = "") const {
+    void button(Rectangle r, const std::string& s, std::function<void(Sim&)> go, Color ink = kInk, Color body = kKey, float size = 38, const std::string& hint = "", int tag = -1) const {
         fill(r, body);
         frame(r, hovered(r) ? kInk : ColorLerp(body, kInk, 0.35f), hovered(r) ? 5.0f : 3.0f);
         const float wide = MeasureTextEx(hud.font(true), s.c_str(), size, size * 0.03f).x;
         size = std::min(size, size * (r.width - 20) / std::max(wide, 1.0f));
         text(s, r.x + r.width / 2, r.y + (r.height - size) / 2 - 2, size, ink, 0.5f);
-        touch(r, std::move(go), hint);
+        touch(r, std::move(go), hint, tag);
     }
     // A switch, with the position it is in
     void flip(Rectangle r, Switch s, const std::string& label = "") const {
@@ -113,7 +115,7 @@ struct Cockpit::Drawing {
         text(sure ? "PRESS AGAIN" : label.empty() ? i.label : label, r.x + r.width / 2, r.y + r.height * 0.08f, size, sure ? kInk : kDim, 0.5f, false);
         text(on ? i.on : i.off, r.x + r.width / 2, r.y + r.height * 0.45f, size * 1.18f, ink, 0.5f);
         if (ago < 4) text(name(c.toucher_[size_t(s)]), r.x + r.width - 8, r.y - 26, 24, kCyan, 1);
-        if (!done) touch(r, [this_ = &c, s](Sim& sm) { this_->flip(sm, s); }, std::string(i.label) + (i.guarded ? ": press twice" : on ? std::string(": set to ") + i.off : std::string(": set to ") + i.on));
+        if (!done) touch(r, [this_ = &c, s](Sim& sm) { this_->flip(sm, s); }, std::string(i.label) + (i.guarded ? ": press twice" : on ? std::string(": set to ") + i.off : std::string(": set to ") + i.on), tagOf(s));
     }
     void test(Rectangle r, Check k) const {
         const CheckState& s = p.check(k);
@@ -125,7 +127,7 @@ struct Cockpit::Drawing {
             const float size = std::min(26.0f, r.height * 0.36f);
             text(info(k).label, r.x + r.width / 2, r.y + r.height * 0.08f, std::min(size, size * (r.width - 16) / wideOf(info(k).label, size)), kDim, 0.5f, false);
             text(print("%.0f s left", std::max(0.0, s.ends - sim.time())), r.x + r.width / 2, r.y + r.height * 0.44f, size * 1.3f, kInk, 0.5f);
-        } else button(r, info(k).label, [k](Sim& sm) { sm.run(k, Who::You); }, kInk, kKey, std::min(36.0f, r.height * 0.6f), info(k).about);
+        } else button(r, info(k).label, [k](Sim& sm) { sm.run(k, Who::You); }, kInk, kKey, std::min(36.0f, r.height * 0.6f), info(k).about, tagOf(k));
     }
     void result(float px, float py, float wide, Check k) const {
         const CheckState& s = p.check(k);
@@ -367,7 +369,7 @@ void Cockpit::engines(Drawing& d) {
         if (st == State::Failed) { DrawLineEx({c.x - r * 0.6f, c.y - r * 0.6f}, {c.x + r * 0.6f, c.y + r * 0.6f}, 6, kBad); DrawLineEx({c.x + r * 0.6f, c.y - r * 0.6f}, {c.x - r * 0.6f, c.y + r * 0.6f}, 6, kBad); }
         DrawRing(c, r - (d.hovered(area) ? 7.0f : 4.0f), r, 0, 360, 40, !d.p.isOn(s) ? kWarm : stateColor(st));
         d.text(label, px, py - 19, 36, kInk, 0.5f);
-        d.touch(area, [this, s](Sim& sm) { flip(sm, s); }, std::string(info(s).label) + ", " + (d.p.isOn(s) ? "armed. Press to shut it off" : "off. Press to arm it"));
+        d.touch(area, [this, s](Sim& sm) { flip(sm, s); }, std::string(info(s).label) + ", " + (d.p.isOn(s) ? "armed. Press to shut it off" : "off. Press to arm it"), Drawing::tagOf(s));
     };
     const Gauges& g = d.sim.gauges();
     d.text(booster ? "BOOSTER" : ship ? "SHIP" : "CAPSULE", 24, 70, 34, kCyan);
@@ -728,7 +730,7 @@ void Cockpit::reset() {
     clock_ = 0; drawn_ = -1; liftoff_ = -1;
     armed_ = -1; armedAt_ = -10;
     cover_.assign(kKnobs.size(), 0); pressed_.assign(kKnobs.size(), 100);
-    touched_.fill(-100);
+    touched_.fill(-100); held_.fill(-100);
     books_.clear(); book_ = -1;
     seen_ = 0; alertsSeen_ = 0;
     past_.clear();
@@ -804,6 +806,33 @@ void Cockpit::follow(const Sim& sim, const Action& a) {
     const Running& r = books_[size_t(book_)];
     const Step& s = checklist(r.id).steps[size_t(r.step)];
     if (a.what == Action::Flipped && s.kind == Step::Flip && s.flip == a.flip && s.on == a.on) go(sim, s.yes, "DONE");
+}
+
+Cockpit::Place Cockpit::placeOf(const Action& a) const {
+    auto onKnob = [](const KnobInfo& k) { return Place{true, k.kind == KnobInfo::Handle, k.mount.out(0, 0, 0.02), k.mount.rot.rotate({0, 0, 1})}; };
+    auto onGlass = [](int i, double x, double y) { const Mount& m = kDisplayAt[size_t(i)]; return Place{true, false, m.out((x / kDisplayPxW * 2 - 1) * kDisplayW, (1 - y / kDisplayPxH * 2) * kDisplayH, 0.003), m.rot.rotate({0, 0, 1})}; };
+    for (const KnobInfo& k : kKnobs) {
+        if (a.what == Action::Flipped && k.does == KnobInfo::Flips && k.flips == a.flip) return onKnob(k);
+        if (a.what == Action::Acknowledged && k.does == KnobInfo::Acknowledges) return onKnob(k);
+        if (a.what == Action::Silenced && k.does == KnobInfo::Silences) return onKnob(k);
+    }
+    // No lever for it: a button on a display
+    const Sheet page = Sheet(int(a.what == Action::Tested ? info(a.test).page : a.what == Action::Flipped ? info(a.flip).page : a.page));
+    const int tag = a.what == Action::Tested ? Drawing::tagOf(a.test) : a.what == Action::Flipped ? Drawing::tagOf(a.flip) : -1;
+    if (tag >= 0) for (int i = 0; i < kDisplays; ++i) for (const Hit& h : screens_[size_t(i)].hits) if (h.tag == tag) return onGlass(i, h.area.x + h.area.width / 2, h.area.y + h.area.height / 2);
+    for (int i : {2, 1, 3, 0, 4}) for (int h = 0; h < 2; ++h) if (screens_[size_t(i)].sheet[h] == page) {
+        if (a.what != Action::Looked) return onGlass(i, kDisplayPxW * 0.7, (h + 0.6) * kHalf);
+        for (int k = 0; k < kSheets; ++k) if (kPageKeyOrder[size_t(k)] == page) {        // the key under the display that opens it
+            const Mount& m = kDisplayAt[size_t(i)];
+            return {true, false, m.out((k - (kSheets - 1) / 2.0) * kKeyPitch, kKeyY, 0.016), m.rot.rotate({0, 0, 1})};
+        }
+    }
+    return {};
+}
+
+void Cockpit::hold(Switch s, double seconds) {
+    held_[size_t(s)] = clock_ + seconds;
+    for (size_t i = 0; i < kKnobs.size(); ++i) if (kKnobs[i].does == KnobInfo::Flips && kKnobs[i].flips == s) pressed_[i] = -float(seconds);
 }
 
 void Cockpit::update(const Sim& sim, double dt, bool watching) {
@@ -945,11 +974,11 @@ void Cockpit::dress(Room& room, const Sim& sim) const {
     for (size_t i = 0; i < kKnobs.size(); ++i) {
         const KnobInfo& k = kKnobs[i];
         Room::KnobState& s = room.knobs[i];
-        const float down = pressed_[i] < 0.35f ? 1.0f : 0.0f;
+        const float down = pressed_[i] >= 0 && pressed_[i] < 0.35f ? 1.0f : 0.0f;
         s.cover = cover_[i];
         s.glow = 0;
         if (k.does == KnobInfo::Flips) {
-            const bool on = p.isOn(k.flips);
+            const bool on = p.isOn(k.flips) != (clock_ < held_[size_t(k.flips)]);
             const float to = k.kind == KnobInfo::Button ? std::max(down, on ? 0.6f : 0.0f) : on ? 1.0f : 0.0f;
             s.thrown += (to - s.thrown) * 0.35f;
             if (k.kind == KnobInfo::Button) s.glow = on ? 0.30f : 0.02f;

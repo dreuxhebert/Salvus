@@ -44,11 +44,16 @@ public:
     Shot feedShot(const Sim& sim) const;
 
     void open(int display, int half, Sheet s);
+
+    // Where a hand has to go for something that was done, room axes
+    struct Place { bool known = false, handle = false; Vec3 at, out; };
+    Place placeOf(const Action& a) const;
+    void hold(Switch s, double seconds);                  // the lever moves when the finger is there
     bool brightLamps = true;
     bool stepAsked = false, escapeAsked = false;          // the pilot's "next step" button was touched; main.cpp takes it from here
 
 private:
-    struct Hit { Rectangle area; std::function<void(Sim&)> go; std::string hint; };
+    struct Hit { Rectangle area; std::function<void(Sim&)> go; std::string hint; int tag = -1; };      // `tag`: which switch or test it is
     struct Display {
         Sheet sheet[2]{};
         int active = 0, menu = -1;                        // the half the page keys work on; the half that shows the page list
@@ -80,6 +85,7 @@ private:
     std::vector<float> cover_, pressed_;                  // per knob: how far open, seconds since it was pressed
     std::array<double, size_t(Switch::Count)> touched_{};  // when each switch last moved
     std::array<Who, size_t(Switch::Count)> toucher_{};
+    std::array<double, size_t(Switch::Count)> held_{};     // until when a lever still shows where it was
     std::vector<Running> books_;
     int book_ = -1;                                       // the checklist on show
     size_t seen_ = 0;                                     // of the panel's log
