@@ -91,7 +91,8 @@ enum class Ask {
     TwoMainsWork, Engine1Failed, Engine2Failed, Engine3Failed, Engine4Failed, Engine5Failed, Engine6Failed, Engine7Failed,   // three mains, four backups
     BusAShort, BusBShort, CellAIdle, CellBIdle, AnyBusAlive, BusALow, BusBLow, Above60, PumpsFine, StillHeating,
     BothGyrosTurn, ThrusterFuelFalling, ThrustersBusy, PushStopped, FuelStopped,
-    SeveralLost, InTheAir, TwoMainChutes, FreeOfBooster
+    SeveralLost, InTheAir, TwoMainChutes, FreeOfBooster,
+    PortSensorsAgree, NoseCoverOpen, RingOut
 };
 struct Step {
     enum Kind { Question, Flip, Test, Wait, End } kind = End;

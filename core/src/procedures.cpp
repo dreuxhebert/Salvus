@@ -87,6 +87,9 @@ bool Autopilot::answer(const Sim& sim, Ask a) const {
         }
         case Ask::InTheAir: return now(Read::AirPressure) > 0.05;
         case Ask::TwoMainChutes: return (p.chute(2) != State::Failed) + (p.chute(3) != State::Failed) + (p.chute(4) != State::Failed) >= 2;
+        case Ask::PortSensorsAgree: return !p.disagree(Read::Range) && !p.disagree(Read::RangeRate) && !p.disagree(Read::OffsetRight) && !p.disagree(Read::OffsetUp);
+        case Ask::NoseCoverOpen: return p.isOn(Switch::NoseCover);
+        case Ask::RingOut: return p.isOn(Switch::DockingRing);
         case Ask::FreeOfBooster: return p.reading(Read::BoosterOxygen).health == Health::Dead;
     }
     return false;

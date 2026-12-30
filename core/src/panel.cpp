@@ -324,6 +324,23 @@ std::vector<Checklist> writeBook() {
         ask(Ask::FreeOfBooster, "Are you free of the booster?", Page::Flight, 2, 3),
         end("Carry on to orbit.", Page::Flight),
         end("Leave in the capsule.", Page::Flight)});
+    constexpr Page D = Page::Docking;
+    put(AlarmId::ClosingFast, "Closing too fast", {
+        ask(Ask::PortSensorsAgree, "Do both docking sensors show the same range and rate?", D, 2, 1),
+        test("Compare the sensors", Check::Sensors, 3),
+        end("Push back until the rate is a hundredth of the range or less. Inside 20 m never faster than 0.1 m/s.", D),
+        end("Hold where you are. Fly on when you know which sensor is right.", D)});
+    put(AlarmId::OffCorridor, "Outside the approach corridor", {
+        ask(Ask::PortSensorsAgree, "Do both docking sensors show the same offsets?", D, 2, 1),
+        test("Compare the sensors", Check::Sensors, 3),
+        end("Stop closing. Slide back to the middle first, then go on.", D),
+        end("Hold where you are. Fly on when you know which sensor is right.", D)});
+    put(AlarmId::NotCaught, "No capture", {
+        ask(Ask::NoseCoverOpen, "Is the nose cover open?", D, 2, 1),
+        flip("Open the nose cover", Switch::NoseCover, true, 2),
+        ask(Ask::RingOut, "Is the docking ring out?", D, 4, 3),
+        flip("Reach out with the docking ring. It takes 30 seconds", Switch::DockingRing, true, 4),
+        end("Back out to 20 m and stop. Try again inside 10 cm and 4 degrees, at 0.05 to 0.10 m/s.", D)});
     return all;
 }
 }  // namespace
