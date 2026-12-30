@@ -816,6 +816,19 @@ Rocket balanced(const Rocket& r, int stage) {
     return d;
 }
 
+const char* label(Fix::What f) {
+    switch (f) {
+        case Fix::Size: return "Fix the wall";
+        case Fix::Balance: return "Match the fuel";
+        case Fix::Foam: return "Insulate it";
+        case Fix::Length: return "Make it longer";
+        case Fix::Shield: return "Thicken it";
+        case Fix::Cork: return "Add cork";
+        case Fix::MoreEngines: return "Add engines";
+        case Fix::Widen: return "Make it wider";
+        default: return "";
+    }
+}
 bool apply(Rocket& r, const Note& n) {
     size_t at = r.parts.size();
     for (size_t i = 0; i < r.parts.size(); ++i) if (r.parts[i].id == n.part) at = i;

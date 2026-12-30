@@ -28,6 +28,8 @@ struct DrawItem {
     std::vector<Vector4> scars;
     std::vector<Vector4> gaps; // where heat shield tiles have come off: local position, radius
     double plasma = 0;         // re-entry glow around this part
+    Vec3 tint;                 // painted over in this colour,
+    double tinted = 0;         // this much, 0..1
 };
 
 struct PlumeItem {
@@ -36,6 +38,7 @@ struct PlumeItem {
     std::vector<Vector4> jets; // x, y, z, power
     double spread = 0, length = 40, size = 0.6;
     double ground = 1e9;       // metres of flow before it hits the ground
+    Vec3 color{1, 1, 1};       // against the yellow flame of the usual engines
 };
 
 struct Puff {
@@ -95,6 +98,7 @@ struct Frame {
     Vec3 shadowCentre;
     double shadowRadius = 75;
     bool nearBase = false;     // the base is close enough for wide shadows and reflections
+    Vec3 base;                 // which launch pad the floodlights and the wide shadows belong to
     std::vector<DrawItem> items;
     std::vector<PlumeItem> plumes;
     std::vector<Puff> puffs;   // any order; sorted here
@@ -167,7 +171,7 @@ private:
     Target shadowMap_, shadowWide_, smokeMap_, mirror_, cloud_, ray_, ldr_, sum_, bloom_[6];
     Matrix shadowMatrix_{}, wideMatrix_{}, smokeMatrix_{}, keyMatrix_{};
     double exposure_ = 1;
-    Vec3 wideSun_;             // sun direction when the wide map was last drawn
+    Vec3 wideSun_, wideAt_;    // sun direction and place when the wide map was last drawn
     int width_ = 0, height_ = 0, quality_ = 2, samples_ = 0;
     float builtScale_ = 0;
 };

@@ -411,12 +411,13 @@ void TestFlight::check(size_t i, const Sky& s) {
     if (p.ours && !ending_.over) {
         const double hot = skin_[size_t(worst)] - 273;
         const bool heat = hot > R_.parts[size_t(worst)].w.m->tmax, turned = b.dynamicPressure > 1500 && std::max(tilt_, b.angleOfAttack) > 20 * kDeg;
+        auto number = [&](double v) { return how.can < 100 ? tenth(v) : whole(v); };
         std::string text = how.burst ? "The pressure pulled on the wall with " + whole(how.load) + " MPa, and it tears at " + whole(how.can) + "."
-                                     : "Its wall had to carry " + whole(how.load) + " kN for every metre around, and it gives way at " + whole(how.can) + ".";
+                                     : "Its wall had to carry " + number(how.load) + " kN for every metre around, and it gives way at " + number(how.can) + ".";
         if (turned) text = "The rocket had turned " + whole(std::max(tilt_, b.angleOfAttack) / kDeg) + " degrees off its path, so the air hit it from the side. " + text;
         else if (heat) text = "Rubbing against the air had heated it to " + whole(hot) + " °C, and it goes soft above " + whole(R_.parts[size_t(worst)].w.m->tmax) + ". " + text;
         else if (!how.burst && R_.breaks < 0) text += " It went wrong in the wind " + tenth(planet::altitude(b.pos) / 1000) + " km up.";
-        end(false, name + (how.burst ? " burst" : std::string(" ") + kFold) + " " + whole(std::max(0.0, clock())) + " s after liftoff", text, worst, turned || heat ? Fix{} : Fix{Fix::Size});
+        end(false, name + (how.burst ? " burst" : std::string(" ") + kFold) + (clock() < 1 ? std::string(" at liftoff") : " " + whole(clock()) + " s after liftoff"), text, worst, turned ? Fix{} : heat ? Fix{Fix::Cork} : Fix{Fix::Size});
     }
     split(i, worst, how.burst ? " burst" : " crumpled");
 }

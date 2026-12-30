@@ -13,6 +13,7 @@ const Color kText{242, 243, 245, 255}, kDim{196, 202, 210, 255}, kInk{14, 15, 17
 
 struct Entry { const char* label; const char* about; };
 const Entry kHome[] = {{"PLAY", "Station delivery"},
+                       {"BUILD A ROCKET", "New"},
                        {"MISSION SELECT", ""},
                        {"EXPLORE THE PLANETS", "Later"},
                        {"SETTINGS", ""},
@@ -55,7 +56,7 @@ const std::vector<int>& missions() {
     return list;
 }
 const Scenario& mission(int i) { return scenarios()[size_t(missions()[size_t(i)])]; }
-constexpr int kPlanets = 2;            // the entry of the home page that is not open yet
+constexpr int kPlanets = 3;            // the entry of the home page that is not open yet
 }  // namespace
 
 int Menu::count() const {
@@ -120,9 +121,10 @@ Choice Menu::choose() {
     if (page_ == Page::Worlds) return {Choice::Travel, world_};
     if (page_ == Page::Home) switch (selected_) {
         case 0: return {Choice::Mission, 0};
-        case 1: go(Page::Missions); return {};
-        case 2: go(Page::Worlds); return {};
-        case 3: go(Page::Settings); return {};
+        case 1: return {Choice::Build, 0};
+        case 2: go(Page::Missions); return {};
+        case 3: go(Page::Worlds); return {};
+        case 4: go(Page::Settings); return {};
         default: return {Choice::Quit, 0};
     }
     if (page_ == Page::Paused) switch (selected_) {

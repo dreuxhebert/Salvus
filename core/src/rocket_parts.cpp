@@ -478,7 +478,7 @@ const Text kReady[] = {
 {"id":"p7","type":"tank","name":"Booster methane tank","fluid":"ch4","d":6,"L":11.27,"fill":100,"p":3,"wall":{"mat":"2219","t":3,"build":"isogrid","weld":"lands","rib":25,"ribW":2.5,"cell":220,"skirt":3.3},"foam":false,"share":true},
 {"id":"p8","type":"tank","name":"Booster oxygen tank","fluid":"lox","d":6,"L":16.42,"fill":100,"p":3,"wall":{"mat":"2219","t":4.4,"build":"isogrid","weld":"lands","rib":25,"ribW":2.5,"cell":300,"skirt":5.1},"foam":false,"share":false},
 {"id":"p9","type":"engines","name":"Booster engines","d":6,"L":4,"engine":"sv-b","n":9,"wall":{"mat":"2219","t":4.2,"build":"isogrid","weld":"lands","rib":35,"ribW":2.5,"cell":220},"fins":{"n":4,"root":6,"tip":2.5,"span":2.4,"t":80,"mat":"2219"}}]})json"},
-    {"saturn", R"json({"format":"salvus-rocket/1","name":"Saturn V check","note":"A real rocket rebuilt here, to test the builder against known numbers","flight":{"orbit":185,"wind":75,"gMax":4,"qMax":45,"air":"warm","sf":1.4},"materials":[],"parts":[
+    {"saturn", R"json({"format":"salvus-rocket/1","name":"Saturn V","note":"A real rocket rebuilt here, to test the builder against known numbers","flight":{"orbit":185,"wind":75,"gMax":4,"qMax":45,"air":"warm","sf":1.4},"materials":[],"parts":[
 {"id":"p1","type":"nose","name":"Apollo spacecraft","d":6.6,"L":19,"wall":{"mat":"2219","t":1,"build":"sandwich","weld":"lands","core":10},"cargo":43500},
 {"id":"p2","type":"bay","name":"Instrument ring","d":6.6,"L":1,"wall":{"mat":"2219","t":1,"build":"sandwich","weld":"lands","core":10},"equip":1750,"label":"The real Instrument Unit"},
 {"id":"p3","type":"tank","name":"S-IVB hydrogen tank","fluid":"lh2","d":6.6,"L":8.41,"fill":100,"p":2.3,"wall":{"mat":"2219","t":2.3,"build":"isogrid","weld":"lands","rib":25,"ribW":2.5,"cell":220,"skirt":2.9},"foam":true,"share":true},
@@ -509,7 +509,7 @@ const std::vector<Ready>& readyMade() {
     static const std::vector<Ready> all{
         {"small", "First small rocket", "Two stages, one engine each. The best one to learn on."},
         {"salvus", "Salvus", "The rocket Salvus flies today, with a crew of four."},
-        {"saturn", "Saturn V check", "The Moon rocket, rebuilt here to test the builder against real numbers."}};
+        {"saturn", "Saturn V", "The Moon rocket, rebuilt here to test the builder against real numbers."}};
     return all;
 }
 Rocket ready(const std::string& id) {

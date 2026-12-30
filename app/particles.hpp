@@ -2,7 +2,7 @@
 #pragma once
 #include <vector>
 #include "renderer.hpp"
-#include "salvus/sim.hpp"
+#include "seen.hpp"
 
 namespace salvus {
 
@@ -28,7 +28,8 @@ class Particles {
 public:
     void clear() { list_.clear(); wrecks_.clear(); }
     void update(double dt);
-    void follow(const Sim& sim, double dt);     // smoke from engines, fires, leaks and entry
+    void follow(const Seen& flight, double dt); // smoke from engines, fires, leaks and entry
+    void follow(const Sim& sim, double dt);     // the same, and what only that simulation has
     void burst(const Event& e);                 // explosions, hits, splashes
     void shed(const Vec3& pos, const Vec3& vel, const Vec3& out, double spread, int count);   // heat shield tiles coming off
     // `lag`: seconds to step back, since vehicles are drawn between two sim steps

@@ -65,17 +65,20 @@ struct Models {
     Mesh rock, panel, tile;
     Mesh ground, arm;        // launch site, and the swinging access arm (hinge at the origin)
     Mesh plants;             // palms, bushes and grass around the base
+    Mesh beach, beachPlants; // the rocket builder's own pad, around rocket::kPad
     Mesh ball;               // unit sphere
     Mesh noseCap, dockRing;  // hinge at the origin; and the docking ring that reaches out of the tunnel under it
     Mesh station, stationWings, stationHatch;    // axes as in station.hpp. The wings turn about z through station::kWings
     void load();
 private:
     void loadStation();      // station_model.cpp
+    void loadBeach();        // rocket_model.cpp
 };
 
 // For building other sets out of the same parts
 void railing(MeshBuilder& b, Vec3 centre, double halfX, double halfZ);
 enum class Wheels { Car, Truck, Tanker };
 void vehicle(MeshBuilder& b, Vec3 at, double yaw, Wheels kind, Color c);
+Mesh bellMesh(float exit, float length);       // an engine. The nozzle ends at y = 0, the pump sits 0.9 m above the throat
 
 }  // namespace salvus

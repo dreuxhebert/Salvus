@@ -231,6 +231,7 @@ Report analyze(const Rocket& r);
 Rocket lightest(const Rocket& r, const std::string& only = "");        // the thinnest walls that pass, everywhere or for one part
 Rocket balanced(const Rocket& r, int stage);                           // fuel tanks to match the oxygen
 bool apply(Rocket& r, const Note& n);                                  // do what the note proposes
+const char* label(Fix::What f);                                        // for a button that does it
 
 struct Sky { double T, p, rho, a; };
 Sheet sheetOf(const Rocket& r, const Wall& w, double R, double T);

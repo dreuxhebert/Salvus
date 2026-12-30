@@ -21,6 +21,8 @@ public:
     void idle(const Sim& sim, double dt);          // instead of afterStep while the sim is not running
     // `blend` 0..1 slides between the last two sim steps, so motion is smooth at any frame rate.
     void build(const Sim& sim, double blend, const View& view, Frame& frame);
+    // Ground, plants and buildings of the launch sites, and the sun. `f.time` has to be set. Which pad: `f.base`
+    void place(const View& view, Frame& f);
     static Pose poseOf(const Sim& sim, const Body& b, double blend);
     static Pose stationPose(const Sim& sim, double blend);    // there has to be one
     static Vec3 sunDirection(double time, Daylight d);   // ground frame

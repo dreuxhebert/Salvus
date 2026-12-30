@@ -47,10 +47,10 @@ void Particles::update(double dt) {
     std::erase_if(wrecks_, [](const Wreck& w) { return w.age > 40; });
 }
 
-void Particles::follow(const Sim& sim, double dt) {
-    const double t = sim.time();
+void Particles::follow(const Seen& flight, double dt) {
+    const double t = flight.time;
     const Quat g = planet::groundRotation(t);
-    for (const Body& b : sim.bodies()) {
+    for (const Body& b : *flight.bodies) {
         if (!b.active()) continue;
         const Vec3 pos = planet::toGround(b.pos, t);
         const Vec3 vel = g.unrotate(b.vel - planet::airVelocity(b.pos));
@@ -84,7 +84,7 @@ void Particles::follow(const Sim& sim, double dt) {
             const double height = std::max(0.0, dot(tail - pos, up) + alt);
             if (height < reach && dot(out, up) < -0.5) {
                 const double strength = 1 - height / reach;
-                const bool pad = std::hypot(tail.x, tail.z) < 70, big = power > 0.6;
+                const bool pad = std::hypot(tail.x - flight.pad.x, tail.z - flight.pad.z) < 70, big = power > 0.6;
                 n = int(dt * (big ? 330 : 70) * strength * (0.35 + power) + rng_.uniform());
                 const Vec3 e1 = anyPerpendicular(up), e2 = cross(up, e1);
                 for (int i = 0; i < n; ++i) {
@@ -113,22 +113,22 @@ void Particles::follow(const Sim& sim, double dt) {
         }
 
         const int shipAt = b.find(ModuleKind::Ship);
-        if (b.status == BodyStatus::Clamped || (b.has(ModuleKind::Booster) && alt < 60 && speed < 12)) {
+        if (b.status == BodyStatus::Clamped || ((b.has(ModuleKind::Booster) || m.kind == ModuleKind::Stage) && alt < 60 && speed < 12)) {
             // Cold tanks breathing on the pad, and water poured on the mount before ignition
-            for (double y : {17.2, 39.9, 47.0}) for (int n = int(dt * 16 + rng_.uniform()); n > 0; --n) {
-                const double a = (y < 30 ? 1.9 : y < 45 ? 0.6 : 2.6) + rng_.range(-0.12, 0.12);
+            for (const Seen::Vent& v : flight.vents) for (int n = int(dt * 16 + rng_.uniform()); n > 0; --n) {
+                const double a = v.angle + rng_.range(-0.12, 0.12);
                 Particle p;
                 const Vec3 o{std::cos(a), 0, std::sin(a)};
-                p.pos = pos + rot.rotate(o * 3.1 + Vec3{0, y - b.cg, 0});
+                p.pos = pos + rot.rotate(o * (v.radius + 0.1) + Vec3{0, v.y - b.cg, 0});
                 p.vel = vel * 0.8 + rot.rotate(o) * rng_.range(3, 7) + Vec3{1.6, -1.2, 0.8};
                 p.life = random(2, 4.5); p.size0 = 0.35f; p.size1 = random(2.2, 4.5); p.alpha = 0.32f; p.shade = 1; p.seed = random(0, 1); p.drag = 0.9f; p.rise = -0.7f; p.swirl = 1.6f;
                 add(p);
             }
-            if (sim.time() > 2.5 && speed < 5) for (int n = int(dt * 90 + rng_.uniform()); n > 0; --n) {
+            if (t > flight.wet && speed < 5) for (int n = int(dt * 90 + rng_.uniform()); n > 0; --n) {
                 const double a = rng_.range(0, 2 * kPi);
                 Particle p;
                 const Vec3 o{std::cos(a), 0, std::sin(a)};
-                p.pos = o * 6.0 + Vec3{0, 6.2, 0}; p.vel = o * rng_.range(-4, 5) + Vec3{0, rng_.range(-1, 3), 0};
+                p.pos = flight.pad + o * flight.mountRadius + Vec3{0, flight.mountHeight, 0}; p.vel = o * rng_.range(-4, 5) + Vec3{0, rng_.range(-1, 3), 0};
                 p.life = random(1, 2.6); p.size0 = 0.6f; p.size1 = random(2.5, 6); p.alpha = 0.30f; p.shade = 1; p.seed = random(0, 1); p.rise = -4; p.drag = 0.7f; p.swirl = 2;
                 add(p);
             }
@@ -140,7 +140,7 @@ void Particles::follow(const Sim& sim, double dt) {
             for (int n = int(dt * 1500 * k + rng_.uniform()); n > 0; --n) {
                 const double a = rng_.range(0, 2 * kPi), back = std::pow(rng_.uniform(), 0.7);
                 const bool low = rng_.chance(0.35);
-                const double y = (low ? 7.0 : shoulder) - back * 9, r = 2.9 + back * (low ? 3.2 : 4.6);
+                const double y = (low ? 2.3 * m.radius : shoulder) - back * 3 * m.radius, r = m.radius * (0.97 + back * (low ? 1.07 : 1.53));
                 Particle p;
                 p.pos = pos + rot.rotate({r * std::cos(a), y - b.cg, r * std::sin(a)});
                 p.vel = vel * 0.96 + rng_.direction() * 2;
@@ -210,17 +210,26 @@ void Particles::follow(const Sim& sim, double dt) {
             for (int i = int(dt * 60 * hot + rng_.uniform()); i > 0; --i) {
                 Particle p;
                 p.spark = true; p.carry = vel;
-                p.pos = pos + rot.rotate({rng_.range(-3, 3), rng_.range(-b.cg, b.totalLength() - b.cg), 0}); p.vel = vel + back * rng_.range(120, 320) + rng_.direction() * 8;
+                p.pos = pos + rot.rotate({rng_.range(-m.radius, m.radius), rng_.range(-b.cg, b.totalLength() - b.cg), 0}); p.vel = vel + back * rng_.range(120, 320) + rng_.direction() * 8;
                 p.life = random(0.2, 0.9); p.size0 = p.size1 = 0.05f; p.heat = random(0.3, 0.8); p.drag = 0;
                 add(p);
             }
         }
-        if (sim.controls.dumpPropellant && b.has(ModuleKind::Ship) && m.prop > 0) {
-            Particle p;
-            p.pos = pos + rot.rotate({0, 1 - b.cg, -3.1}); p.vel = vel * 0.95 + rot.rotate({0, -6, -24}) + rng_.direction() * 3;
-            p.life = 2.2f; p.size0 = 0.6f; p.size1 = 9; p.alpha = air > 0.003 ? 0.3f : 0.05f; p.seed = random(0, 1); p.shade = 1; p.drag = 0.8f;
-            add(p);
-        }
+    }
+}
+
+void Particles::follow(const Sim& sim, double dt) {
+    follow(Seen::of(sim), dt);
+    const double t = sim.time();
+    const Quat g = planet::groundRotation(t);
+    if (sim.controls.dumpPropellant) for (const Body& b : sim.bodies()) {
+        if (!b.active() || !b.has(ModuleKind::Ship) || b.modules[0].prop <= 0) continue;
+        const Quat rot = g.conj() * b.rot;
+        const Vec3 pos = planet::toGround(b.pos, t), vel = g.unrotate(b.vel - planet::airVelocity(b.pos));
+        Particle p;
+        p.pos = pos + rot.rotate({0, 1 - b.cg, -3.1}); p.vel = vel * 0.95 + rot.rotate({0, -6, -24}) + rng_.direction() * 3;
+        p.life = 2.2f; p.size0 = 0.6f; p.size1 = 9; p.alpha = density(pos) > 0.003 ? 0.3f : 0.05f; p.seed = random(0, 1); p.shade = 1; p.drag = 0.8f;
+        add(p);
     }
     // Meteors burn on the way in
     for (const Incoming& in : sim.incoming()) {

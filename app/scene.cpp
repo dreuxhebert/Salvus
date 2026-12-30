@@ -319,13 +319,31 @@ void Scene::addStation(const Sim& sim, double blend, const View& view, Frame& f)
     f.items.push_back(s);
 }
 
+void Scene::place(const View& view, Frame& f) {
+    f.sun = sunDirection(f.time, daylight);
+    const Vec3 up = normalize(view.pos + Vec3{0, planet::kRadius, 0});
+    f.nearBase = length(view.pos - f.base) < 9000;             // unless it is far over the horizon
+    if (length(view.pos) > 400000 || length(view.pos + Vec3{0, planet::kRadius, 0}) - planet::kRadius > 200000) return;
+    const double dusk = 1 - smoothstep(0.02, 0.35, dot(f.sun, up));
+    DrawItem g;
+    g.lamp = 0.25 + 1.2 * dusk;
+    g.fixed = true;
+    g.frost = 0.8;
+    f.flood = 1 - smoothstep(-0.02, 0.10, f.sun.y);
+    for (const Mesh* m : {&models_.ground, &models_.plants, &models_.beach, &models_.beachPlants}) { g.mesh = m; f.items.push_back(g); }
+    g.fixed = false;
+    g.mesh = &models_.arm;
+    g.pos = {-12.6 - (insideCapsule ? 2.2 : 0), 6.0 + 44 + 22 + 1.6, 0};     // its end reaches into the hull, which would show on board
+    g.rot = axisAngle({0, 1, 0}, -smoothstep(0, 1, arm_) * 115 * kDeg);
+    f.items.push_back(g);
+}
+
 void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
     f.view = view;
     f.time = sim.time() - Sim::kStep * (1 - blend);
     f.sun = sunDirection(f.time, daylight);
     const Vec3 up = normalize(view.pos + Vec3{0, planet::kRadius, 0});
     const double camAlt = length(view.pos + Vec3{0, planet::kRadius, 0}) - planet::kRadius;
-
 
     const Body* main = sim.stack() ? sim.stack() : sim.crewBody();
     if (main) {
@@ -335,25 +353,7 @@ void Scene::build(const Sim& sim, double blend, const View& view, Frame& f) {
     for (const Body& b : sim.bodies()) addBody(sim, b, blend, f);
     addStation(sim, blend, view, f);
 
-    // The base, unless it is far over the horizon
-    f.nearBase = length(view.pos) < 9000;
-    if (length(view.pos) < 400000 && camAlt < 200000) {
-        const double dusk = 1 - smoothstep(0.02, 0.35, dot(f.sun, up));
-        DrawItem g;
-        g.mesh = &models_.ground;
-        g.lamp = 0.25 + 1.2 * dusk;
-        g.fixed = true;
-        g.frost = 0.8;
-        f.flood = 1 - smoothstep(-0.02, 0.10, f.sun.y);
-        f.items.push_back(g);
-        g.mesh = &models_.plants;
-        f.items.push_back(g);
-        g.fixed = false;
-        g.mesh = &models_.arm;
-        g.pos = {-12.6 - (insideCapsule ? 2.2 : 0), 6.0 + 44 + 22 + 1.6, 0};     // its end reaches into the hull, which would show on board
-        g.rot = axisAngle({0, 1, 0}, -smoothstep(0, 1, arm_) * 115 * kDeg);
-        f.items.push_back(g);
-    }
+    place(view, f);
 
     for (const Incoming& in : sim.incoming()) for (const Body& b : sim.bodies()) {
         if (b.id != in.bodyId) continue;

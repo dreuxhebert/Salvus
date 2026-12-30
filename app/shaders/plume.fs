@@ -15,6 +15,7 @@ uniform float uSize;         // nozzle exit radius
 uniform float uGround;       // metres from the nozzles to the ground along the flow
 uniform sampler2D uDepth;
 uniform float uUseDepth;
+uniform vec3 uColor;
 out vec4 outColor;
 
 void main() {
@@ -73,6 +74,6 @@ void main() {
             sum += power * fade * pow(thin, 1.35) * (edge * body * 1.35 + heart * core * 1.35 * exp(-along * 2.2) + vec3(1.0, 0.80, 0.58) * shock * 3.6) * dt / uSize;
         }
     }
-    sum *= vT * vClear * mix(0.85, 0.62, uSpread);
+    sum *= uColor * vT * vClear * mix(0.85, 0.62, uSpread);
     outColor = vec4(min(sum, vec3(60.0)), 0.0);
 }

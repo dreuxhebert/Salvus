@@ -39,6 +39,7 @@ uniform sampler2D uSmokeMap;
 uniform sampler2D uNoise;
 uniform float uShadowOn;
 uniform float uFlood;          // pad floodlights
+uniform vec3 uFloodAt;         // the pad they stand around
 uniform vec3 uFire;            // engine and explosion light, camera relative
 uniform vec3 uFirePos;
 
@@ -316,7 +317,7 @@ vec3 floodLight(vec3 p, vec3 n) {
     return vec3(0.0);
 #endif
     if (uFlood <= 0.0) return vec3(0.0);
-    vec3 sum = vec3(0.0), g = p + uCamPos;
+    vec3 sum = vec3(0.0), g = p + uCamPos - uFloodAt;
     if (dot(g, g) > 250000.0) return sum;
     const vec3 at[4] = vec3[4](vec3(60.0, 24.0, 48.0), vec3(60.0, 24.0, -48.0), vec3(-64.0, 24.0, 56.0), vec3(-64.0, 24.0, -56.0));
     for (int i = 0; i < 4; ++i) {
