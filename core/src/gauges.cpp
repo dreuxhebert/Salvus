@@ -17,7 +17,8 @@ void Sim::readGauges() {
             for (size_t i = 0; i < m.flaps.size(); ++i) gauges_.flaps[i] = m.flaps[i].deflection;
             for (size_t i = 0; i < m.engines.size(); ++i) {
                 const Engine& e = m.engines[i];
-                (capsule ? gauges_.escape[i] : *engineSlot(gauges_, m.kind, i)) = EngineGauge{e.throttle, e.throttle > 0.05, !e.usable()};
+                (capsule ? gauges_.escape[i] : *engineSlot(gauges_, m.kind, i)) = EngineGauge{e.throttle, e.throttle > 0.05,
+                    scenario_.strike && m.kind == ModuleKind::Ship ? systems_.engineFailed[9 + i] : !e.usable()};
             }
             if (capsule) { gauges_.cabinPressure = m.cabinPressure; continue; }
             const bool booster = m.kind == ModuleKind::Booster;

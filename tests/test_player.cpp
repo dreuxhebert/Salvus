@@ -126,3 +126,29 @@ TEST_CASE("the strike flown by hand can save ship and crew") {
     CHECK(crews >= 8);
     CHECK(ships >= 4);
 }
+
+// The gauges and the guide are there for a person too, but nobody does the checklists for them.
+TEST_CASE("the hit in orbit flown by hand is won at the panel") {
+    int crews[2] = {}, ships[2] = {};
+    for (int panel = 0; panel < 2; ++panel) for (uint64_t seed = 1; seed <= 16; ++seed) {
+        CAPTURE(seed);
+        Flight f(*findScenario("orbit-strike"), seed);
+        f.crew.shareWork = panel;                          // stands in for a person who works the checklists
+        while (!f.sim.outcome().finished && f.sim.time() < 20000) {
+            f.step();
+            if (!panel || !f.crew.wouldEscape() || f.sim.capsule()) continue;
+            Stick s;                                       // the guide says that the ship is done for
+            s.escape = true;
+            f.player.fly(f.sim, f.crew, s);
+            f.sim.step();
+        }
+        const Outcome o = f.sim.outcome();
+        CHECK(o.finished);
+        crews[panel] += o.crew != CrewFate::Lost;
+        ships[panel] += o.ship == ShipFate::Recovered || o.ship == ShipFate::Damaged;
+        if (panel && o.crew == CrewFate::Lost) MESSAGE("lost: ", f.crew.explain(f.sim).reason);
+    }
+    MESSAGE("ignoring the alarms ", crews[0], " crews and ", ships[0], " ships of 16, working the checklists ", crews[1], " and ", ships[1]);
+    CHECK(crews[1] >= 13);
+    CHECK(crews[1] > crews[0] + 2);
+}

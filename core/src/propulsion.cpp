@@ -6,6 +6,7 @@
 namespace salvus {
 namespace {
 constexpr double kJetIsp = 300;   // s
+constexpr double kMainsNeed = 150000;   // Pa in the ship's tanks, or the main engines' pumps run dry
 }
 
 double nextThrottle(const Module& m, const Engine& e, double wanted) {
@@ -46,7 +47,12 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
     for (size_t i = 0; i < m.engines.size(); ++i) {
         Engine& e = m.engines[i];
         const EngineControl* slot = engineSlot(controls, m.kind, i);
-        const double wanted = seat == kNobody ? 0 : slot ? slot->throttle : controls.escape[i];
+        double wanted = seat == kNobody ? 0 : slot ? slot->throttle : controls.escape[i];
+        if (m.kind != ModuleKind::Capsule) {
+            const int first = int(m.kind == ModuleKind::Booster ? Switch::Booster1 : Switch::Main1);
+            if (!pressed(Switch(first + int(i)))) wanted = 0;
+            if (scenario_.strike && m.kind == ModuleKind::Ship && e.group == EngineGroup::Main && m.tankPressure() * Tank::kPressure < kMainsNeed) wanted = 0;
+        }
         e.throttleCmd = wanted > 0 && e.usable() && m.fed() ? clamp(wanted, e.minThrottle, 1.0) : 0;
         const bool wasOn = e.throttle > 0.05;
         if (e.throttleCmd <= 0) e.starting = false;
@@ -93,7 +99,18 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
                 f.deflection = approach(f.deflection, clamp(controls.flaps[i], -1, 1), Flap::kRate / Flap::kTravel * kStep);
         }
         const bool ship = c.kind == ModuleKind::Ship;
-        if (!c.jets.empty()) c.podClosed = ship ? controls.shipPodClosed : controls.capsulePodClosed;
+        if (!c.jets.empty()) {
+            c.podClosed = ship ? controls.shipPodClosed : controls.capsulePodClosed;
+            for (size_t p = 0; p < 4; ++p) c.podClosed[p] = c.podClosed[p] || !pressed(Switch(int(ship ? Switch::PodA : Switch::CapsulePod1) + int(p)));
+            // A cut line spills, and what streams out pushes a little
+            for (size_t p = 0; ship && p < 4; ++p) {
+                if (systems_.podLeak[p] <= 0 || c.podClosed[p] || c.rcsProp <= 0) continue;
+                c.rcsProp = std::max(0.0, c.rcsProp - systems_.podLeak[p] * kStep);
+                const Vec3 at = c.jets[p * 3].pos, f = Vec3{0, 0, 1} * (systems_.podLeak[p] * 400);
+                force += f;
+                torque += cross(at + Vec3{0, base, 0}, f);
+            }
+        }
         for (size_t i = 0; i < c.jets.size(); ++i) {
             Jet& j = c.jets[i];
             const bool asked = seat != kNobody && (ship ? controls.shipJets : controls.capsuleJets)[i];

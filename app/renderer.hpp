@@ -54,7 +54,6 @@ struct Interior {
         Quat rot;
         float glow = 0;            // for buttons and printed labels
         bool castsShadow = true;
-        Vec3 face;                 // jaw open, brows up, brows together
         float stretch = 1;         // along its own y
     };
     bool on = false;
@@ -62,7 +61,8 @@ struct Interior {
     Quat rot;                      // room -> ground
     std::vector<Item> items, glass;
     unsigned int screens = 0;      // texture with what the displays show
-    Vec3 screenAt, screenLight[3];
+    struct Screen { Vec3 at, right, up, light; };   // right and up reach from the middle to the edges
+    Screen screen[5];
     double alarm = 0, lamps = 1, plasma = 0;
 };
 
@@ -117,6 +117,8 @@ constexpr Quality kQualities[] = {
 class Renderer {
 public:
     void load(float renderScale, int quality);
+    // A second, small picture of the same scene: borrows everything but the buffers from `main`.
+    void borrow(const Renderer& main, int quality);
     // Leaves the image on the current framebuffer. For motion blur, call it once per slice.
     void draw(const Frame& frame, int width, int height, int slice = 0, int slices = 1);
     void setDecal(Texture2D t) { decal_ = t; }

@@ -190,6 +190,17 @@ void Renderer::load(float scale, int quality) {
     setQuality(quality);
 }
 
+void Renderer::borrow(const Renderer& main, int quality) {
+    *this = main;
+    output = 0;
+    renderScale = 1;
+    bars = 0;
+    for (Target* t : {&solid_, &shadowMap_, &shadowWide_, &mirror_, &cloud_, &ray_, &ldr_, &sum_, &bloom_[0], &bloom_[1], &bloom_[2], &bloom_[3], &bloom_[4], &bloom_[5]}) *t = {};
+    openFbo_ = multiFbo_ = multiColor_ = multiDepth_ = 0;
+    builtScale_ = 0;
+    setQuality(quality);
+}
+
 // All maps in one array texture, one layer per World. Venus has none: it is all cloud.
 void Renderer::loadWorlds() {
     const std::pair<int, const assets::Blob*> maps[] = {{0, &assets::sun_jpg}, {1, &assets::mercury_jpg}, {3, &assets::earth_jpg}, {4, &assets::moon_jpg},
@@ -377,15 +388,15 @@ void Renderer::drawInside(const Frame& f, const Lens& lens, bool shadow, bool gl
         set(cabin_, "uLamps", float(in.lamps));
         set(cabin_, "uPlasma", float(in.plasma));
         set(cabin_, "uGlass", glass ? 1.0f : 0.0f);
-        set(cabin_, "uScreenAt", in.screenAt);
-        const Vector3 light[3] = {f3(in.screenLight[0]), f3(in.screenLight[1]), f3(in.screenLight[2])};
-        SetShaderValueV(cabin_, GetShaderLocation(cabin_, "uScreenLight"), light, SHADER_UNIFORM_VEC3, 3);
+        Vector3 at[5], right[5], up[5], light[5];
+        for (int i = 0; i < 5; ++i) { const Interior::Screen& s = in.screen[i]; at[i] = f3(s.at); right[i] = f3(s.right); up[i] = f3(s.up); light[i] = f3(s.light); }
+        const std::pair<const char*, const Vector3*> lists[] = {{"uScreenAt", at}, {"uScreenX", right}, {"uScreenY", up}, {"uScreenLight", light}};
+        for (const auto& [name, v] : lists) SetShaderValueV(cabin_, GetShaderLocation(cabin_, name), v, SHADER_UNIFORM_VEC3, 5);
     }
     for (const Interior::Item& d : glass ? in.glass : in.items) {
         if (shadow && !d.castsShadow) continue;
         if (!shadow) {
             set(cabin_, "uGlow", d.glow);
-            set(cabin_, "uFace", d.face);
         }
         DrawMesh(*d.mesh, shadow ? shadowMat_ : cabinMat_, place(in.pos - lens.pos + in.rot.rotate(d.pos), in.rot * d.rot, {1, d.stretch, 1}));
     }
@@ -812,6 +823,7 @@ void Renderer::draw(const Frame& input, int width, int height, int slice, int sl
     quad(final_, solid_.color, graded, 0, 0);
     rlDisableColorBlend();
     set(fxaa_, "uTexel", Vector2{1.0f / ldr_.w, 1.0f / ldr_.h});
+    set(fxaa_, "uPlain", f.inside.on && samples_ > 1 ? 1.0f : 0.0f);
     if (slice == slices - 1) quad(fxaa_, graded->color, nullptr, width, height);
 
     // Hand the state back for 2D drawing

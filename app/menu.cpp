@@ -12,9 +12,9 @@ namespace {
 const Color kText{242, 243, 245, 255}, kDim{196, 202, 210, 255}, kInk{14, 15, 17, 255}, kInkDim{84, 88, 94, 255};
 
 struct Entry { const char* label; const char* about; };
-const Entry kHome[] = {{"PLAY", "A good day"},
+const Entry kHome[] = {{"PLAY", "First flight"},
                        {"MISSION SELECT", ""},
-                       {"EXPLORE THE PLANETS", ""},
+                       {"EXPLORE THE PLANETS", "Later"},
                        {"SETTINGS", ""},
                        {"QUIT", ""}};
 const Entry kPaused[] = {{"RESUME", ""}, {"TAKE THE CONTROLS", ""}, {"RESTART MISSION", ""}, {"MISSION SELECT", ""}, {"SETTINGS", ""}, {"MAIN MENU", ""}};
@@ -29,6 +29,9 @@ const Pick kPicks[] = {{Flier::Crew, "WATCH THE CREW", "They fly and decide. You
 // What to expect, under the cards. Three columns: heading and text.
 struct Brief { const char* id; const char* columns[3][2]; };
 const Brief kBriefs[] = {
+    {"orbit-strike", {{"THE PLAN", "Nine engines, four people, once round the planet and home. Something smaller than a marble has other plans. It hits at another moment and another place on every flight."},
+                      {"WHAT THEY KNOW", "You know it is coming. They do not. All they have is gauges, alarms and a checklist, and any of those can be wrong."},
+                      {"SUCCESS", "The crew alive is worth 60 points, the ship home another 40. Every switch is yours if you want it: fly it yourself."}}},
     {"nominal", {{"WHAT HAPPENS", "Nine engines lift the rocket off the coast. The ship leaves the booster behind, circles the planet once and lands back at the base."},
                  {"THE DANGER", "None. This is how a flight should go."},
                  {"SUCCESS", "The ship stands on its pad and the crew walks out."}}},
@@ -36,15 +39,20 @@ const Brief kBriefs[] = {
                        {"THE CHOICE", "Escape at once: the crew lives, the ship is lost. Or hold on until the air is thin, split off and save both, if the booster lasts that long."},
                        {"SUCCESS", "The crew alive is worth 60 points and the ship home another 40. Carry on as if nothing happened and everyone dies."}}}};
 
-// Only finished missions are offered. The rest still run by name from the command line.
+// Finished missions first, then those that are waiting for their turn. They are shown in grey and
+// cannot be picked. All still run by name from the command line.
 const std::vector<int>& missions() {
     static const std::vector<int> list = [] {
-        std::vector<int> ready;
-        for (size_t i = 0; i < scenarios().size(); ++i) if (scenarios()[i].ready) ready.push_back(int(i));
-        return ready;
+        std::vector<int> shown;
+        for (size_t i = 0; i < scenarios().size(); ++i) if (scenarios()[i].ready) shown.push_back(int(i));
+        for (const char* id : {"nominal", "meteor-ascent"})
+            for (size_t i = 0; i < scenarios().size(); ++i) if (scenarios()[i].id == id) shown.push_back(int(i));
+        return shown;
     }();
     return list;
 }
+const Scenario& mission(int i) { return scenarios()[size_t(missions()[size_t(i)])]; }
+constexpr int kPlanets = 2;            // the entry of the home page that is not open yet
 }  // namespace
 
 int Menu::count() const {
@@ -136,7 +144,9 @@ Choice Menu::update(const Input& in, const Hud& hud) {
         const Rectangle who{area(0, hud).x, 880.0f * float(hud.height) / 1080, 900.0f * float(hud.height) / 1080, 50.0f * float(hud.height) / 1080};
         if (in.pressed(KEY_TAB) || in.pressed(KEY_Y) || (in.clicked && CheckCollisionPointRec(in.mouse, who))) { flier = flier == Flier::Crew ? Flier::You : Flier::Crew; return {}; }
     }
-    const int n = count();
+    // Grey entries are there to be seen, not to be picked
+    int n = count();
+    if (page_ == Page::Missions) while (n > 1 && !mission(n - 1).ready) --n;
     int& at = page_ == Page::Missions ? mission_ : page_ == Page::Worlds ? world_ : selected_;
     const int row = page_ == Page::Missions ? kColumns : page_ == Page::Worlds ? 3 : 1;
     const int step = row < n ? row : 0;  // one row of missions: up and down have nowhere to go
@@ -151,13 +161,16 @@ Choice Menu::update(const Input& in, const Hud& hud) {
         else at = (at + n + (down ? step : up ? n - step : 0)) % n;
         for (int i = 0; i < int(std::size(kPicks)); ++i)
             if (in.clicked && kPicks[i].flier != Flier::Salvus && CheckCollisionPointRec(in.mouse, flierArea(i, hud))) { flier = kPicks[i].flier; return {}; }
-    } else at = (at + (down ? step : up ? n - step : 0)) % n;
+    } else {
+        at = (at + (down ? step : up ? n - step : 0)) % n;
+        if (page_ == Page::Home && at == kPlanets) at += up ? -1 : 1;
+    }
     if ((page_ == Page::Missions && !onFliers_) || page_ == Page::Worlds) {
         if (in.pressed(KEY_RIGHT) || in.pressed(KEY_D)) at = (at + 1) % n;
         if (in.pressed(KEY_LEFT) || in.pressed(KEY_A)) at = (at + n - 1) % n;
     }
     if (in.moved || in.clicked) for (int i = 0; i < n; ++i) {
-        if (!CheckCollisionPointRec(in.mouse, area(i, hud))) continue;
+        if (!CheckCollisionPointRec(in.mouse, area(i, hud)) || (page_ == Page::Home && i == kPlanets)) continue;
         at = i;
         onFliers_ = false;
         if (in.clicked) return choose();
@@ -190,10 +203,11 @@ void Menu::drawList(Hud& hud, float alpha) const {
         const Entry& e = home ? kHome[i] : kPaused[i];
         const Rectangle r = area(i, hud);
         const bool on = i == selected_;
+        const float shown = home && i == kPlanets ? 0.32f * alpha : alpha;
         if (on) DrawRectangleRec(r, Fade(WHITE, 0.95f * alpha));
-        hud.text(!home && i == 1 && handsOn ? "LET THE CREW FLY" : e.label, r.x + (on ? 26 : 4) * u, r.y + 12 * u, 52, Fade(on ? kInk : kText, alpha), true);
-        const char* about = home && i == 0 && flier == Flier::You ? "A good day, you fly" : e.about;
-        if (about[0]) hud.text(about, r.x + r.width - 26 * u, r.y + 23 * u, 28, Fade(on ? kInkDim : kDim, alpha), false, 1);
+        hud.text(!home && i == 1 && handsOn ? "LET THE CREW FLY" : e.label, r.x + (on ? 26 : 4) * u, r.y + 12 * u, 52, Fade(on ? kInk : kText, shown), true);
+        const char* about = home && i == 0 && flier == Flier::You ? "First flight, you fly" : e.about;
+        if (about[0]) hud.text(about, r.x + r.width - 26 * u, r.y + 23 * u, 28, Fade(on ? kInkDim : kDim, shown), false, 1);
     }
     hud.text("Mouse or arrow keys, Enter to choose", 108 * u, h - 82 * u, 24, Fade(kDim, 0.85f * alpha));
 }
@@ -233,19 +247,20 @@ void Menu::drawMissions(Hud& hud, float alpha) const {
     for (int i = 0; i < count(); ++i) {
         const Rectangle r = area(i, hud);
         const bool on = i == mission_;
+        const Scenario& s = mission(i);
+        const float shown = s.ready ? alpha : 0.34f * alpha;
         DrawRectangleRec(r, on ? Fade(WHITE, 0.96f * alpha) : Fade(Color{10, 13, 18, 255}, 0.74f * alpha));
-        DrawRectangleLinesEx(r, 1.5f * u, Fade(WHITE, (on ? 1.0f : 0.20f) * alpha));
-        const Color main = Fade(on ? kInk : kText, alpha), soft = Fade(on ? kInkDim : kDim, alpha);
+        DrawRectangleLinesEx(r, 1.5f * u, Fade(WHITE, (on ? 1.0f : 0.20f) * shown));
+        const Color main = Fade(on ? kInk : kText, shown), soft = Fade(on ? kInkDim : kDim, shown);
         char number[16];
         std::snprintf(number, sizeof number, "%02d", i + 1);
         const float x = r.x + 24 * u;
         hud.text(number, x, r.y + 18 * u, 26, soft, true);
-        const Scenario& s = scenarios()[size_t(missions()[size_t(i)])];
-        hud.text(s.start == StartPoint::Pad ? "FROM THE PAD" : "FROM ORBIT", r.x + r.width - 24 * u, r.y + 20 * u, 22, soft, false, 1);
+        hud.text(!s.ready ? "LATER" : s.start == StartPoint::Pad ? "FROM THE PAD" : "FROM ORBIT", r.x + r.width - 24 * u, r.y + 20 * u, 22, soft, false, 1);
         hud.text(s.title, x, r.y + 60 * u, 37, main, true);
         hud.paragraph(s.summary, x, r.y + 112 * u, 26, r.width - 48 * u, soft);
     }
-    const Scenario& chosen = scenarios()[size_t(missions()[size_t(mission_)])];
+    const Scenario& chosen = mission(mission_);
     for (const Brief& b : kBriefs) {
         if (chosen.id != b.id) continue;
         const Rectangle last = area(count() - 1, hud);

@@ -99,7 +99,8 @@ void Autopilot::decide(const Sim& sim, const std::string& text) {
 
 void Autopilot::update(Sim& sim) {
     if (phase_ == Phase::Countdown && sim.scenario().start == StartPoint::Orbit) enter(sim, Phase::Orbit);
-    if (const Body* s = sim.stack()) {
+    if (sim.scenario().strike) workThePanel(sim);
+    if (const Body* s = sim.seen(kStack)) {
         if (s->atRest()) phase_ = Phase::Down;
         else {
             readBooster(sim, *s);
@@ -113,7 +114,7 @@ void Autopilot::update(Sim& sim) {
         endEmergency(sim);
     }
     if (crewLost_ < 0 && sim.outcome().crew == CrewFate::Lost) crewLost_ = sim.time();
-    if (const Body* c = sim.capsule()) {
+    if (const Body* c = sim.seen(kCapsule)) {
         if (c->atRest()) capsulePhase_ = CapsulePhase::Down;
         // Thrown clear with nobody reacting: nothing tells the parachutes to open.
         else if (plan == Plan::CarryOn && emergency_.start > 0 && !abandoned_) capsulePhase_ = CapsulePhase::Coast;
@@ -161,7 +162,9 @@ void Autopilot::advise(Sim& sim) {
     const Emergency before = emergency_;
     const bool free = sim.capsule() != nullptr;
     sim.command[kStack] = sim.command[kCapsule] = {};
+    hands_ = shareWork;
     update(sim);
+    hands_ = true;
     advice_[kStack] = sim.command[kStack];
     advice_[kCapsule] = sim.command[kCapsule];
     sim.command[kStack] = held[kStack];
@@ -187,6 +190,12 @@ void Autopilot::advise(Sim& sim) {
 
 void Autopilot::abandon(const Sim& sim, const Body& b, Command& c, const std::string& why) {
     if (abandoned_ || !b.has(ModuleKind::Capsule)) return;
+    // Without its computer the capsule cannot turn its shield to the wind.
+    const Panel& p = sim.panel();
+    if (sim.scenario().strike && p.computer(2) != State::On && (p.computer(0) == State::On || p.computer(1) == State::On)) {
+        decide(sim, "The capsule's computer is dead, so the crew stays with the ship.");
+        return;
+    }
     abandoned_ = true;
     c.separateCapsule = true;
     capsulePhase_ = CapsulePhase::Escape;
@@ -337,7 +346,10 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
     if (stuck && length(b.spin) > 0.03) { c.isolateRcs = true; decide(sim, "Shutting off the stuck thruster"); }
 
     // A fire on the ship gets the bottle first. If that doesn't do it, nobody waits to see how long it lasts.
-    shipHot_ = sim.gauges().shipBayTemp > kHotBay ? shipHot_ + Sim::kStep : 0;
+    const bool strike = sim.scenario().strike;
+    const bool hot = strike ? sim.panel().reading(Read::ShipBayTemp).value > kHotBay - 273 && !sim.panel().disagree(Read::ShipBayTemp) && !boosting
+                            : sim.gauges().shipBayTemp > kHotBay;
+    shipHot_ = hot ? shipHot_ + Sim::kStep : 0;
     if (shipHot_ > 0) sim.controls.shipPurge = true;
     double hull = 1;
     for (const Module& m : b.modules) {
@@ -361,15 +373,16 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
             const double thrust = std::max(maxThrust(ship, EngineGroup::Main, p), maxThrust(ship, EngineGroup::Landing, p));
             const Vec3 g = planet::toGround(b.pos, sim.time());
             if (thrust < b.mass * planet::kG0 * 1.3) abandon("Not enough thrust to land: crew takes the parachutes");
-            else if (ship.prop < 2200) abandon("Not enough propellant to land: crew takes the parachutes");
+            else if (strike ? ship.usable() < 3600 : ship.prop < 2200) abandon("Not enough propellant to land: crew takes the parachutes");
             else if (ship.legs < 0.4) abandon("Landing legs are gone: crew takes the parachutes");
-            else if (planet::isWater(g) && length(g - planet::kLandingSite) > 6000) abandon("Coming down at sea: crew takes the parachutes");
+            else if (planet::isWater(g) && length(g - site_) > 6000) abandon("Coming down at sea: crew takes the parachutes");
             // A sick computer wastes thruster fuel, and the flaps alone cannot hold it steady.
             else if (ship.avionics < (ship.rcsProp > 0 ? 0.35 : 0.7)) abandon("Cannot trust the flight computer to land: crew takes the parachutes");
         }
         // Just before the air gets thick. The capsule has its own heat shield.
         else if (phase_ == Phase::Entry && alt > 85000 && alt < 125000 && length(b.vel) > 3000) {
             if (ship.shield < 0.55) abandon("Heat shield will not hold: crew rides the capsule down");
+            else if (strike && ship.usable() < 4500) abandon("Too little propellant for the landing: crew rides the capsule down");
             else if (ship.prop < 2200) abandon("Tanks are empty, no way to land: crew rides the capsule down");
             else if (ship.flapHealth() < 0.4) abandon("Not enough control for entry: crew rides the capsule down");
         }
@@ -378,7 +391,8 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
     if (boosting && phase_ == Phase::Ascent && !abandoned_) handleBooster(sim, b, c);
 
     // In orbit or on the way up: is it still worth carrying on?
-    if (phase_ == Phase::Orbit && !urgent_) {
+    if (strike) { if (plan != Plan::CarryOn) judgeOrbit(sim, b, c); }
+    else if (phase_ == Phase::Orbit && !urgent_) {
         double air = 1;
         if (crewAboard) air = b.modules.back().cabinPressure;
         if (air < 0.6) { urgent_ = true; decide(sim, "Cabin is losing air: coming down right now"); }
@@ -538,13 +552,14 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             impact_ = hitPoint;
             // Along-track miss: positive while a burn now would fall short of the base.
             const Vec3 centre{0, planet::kRadius, 0};
-            const Vec3 a = normalize(hitPoint.pos + centre), s = normalize(planet::kLandingSite + centre);
+            const Vec3 a = normalize(hitPoint.pos + centre), s = normalize(site_ + centre);
             const Quat g = planet::groundRotation(t);
             const Vec3 track = g.unrotate(normalize(cross(b.pos, b.vel)));
             const double miss = std::atan2(dot(cross(a, s), track), dot(a, s)) * planet::kRadius;
             // Looking ahead is expensive, so only do it often when the moment is close.
             const double ahead = miss > 0 ? miss : miss + 2 * kPi * planet::kRadius;
             nextPredict_ = t + clamp(ahead / 7300 * 0.4, 1.0, 60.0);
+            if (!divert_) homeAt_ = t + ahead / 7300;
             const bool crossed = lastMiss_ > 0 && miss <= 0 && lastMiss_ - miss < 200000;
             lastMiss_ = miss;
             const bool settled = dot(b.rot.rotate({0, 1, 0}), c.nose) > 0.98;
@@ -571,7 +586,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             bool done = o.perigee < (urgent_ ? -60000 : -320000);
             if (!urgent_ && impact_.valid && o.perigee < 60000) {
                 const Vec3 centre{0, planet::kRadius, 0};
-                const Vec3 a = normalize(impact_.pos + centre), s = normalize(planet::kLandingSite + centre);
+                const Vec3 a = normalize(impact_.pos + centre), s = normalize(site_ + centre);
                 const Vec3 track = planet::groundRotation(t).unrotate(normalize(cross(b.pos, b.vel)));
                 done = done || dot(cross(a, s), track) >= 0;  // no longer overshooting
             }
@@ -599,7 +614,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
                 impact_ = predictImpact(b.pos, b.vel, t, 32000, kBellyDragArea);
             }
             const Vec3 here = planet::toGround(b.pos, t);
-            Vec3 miss = (impact_.valid ? planet::kLandingSite - impact_.pos : planet::kLandingSite - here);
+            Vec3 miss = (impact_.valid ? site_ - impact_.pos : site_ - here);
             miss.y = 0;
             const Vec3 missWorld = reject(planet::groundRotation(t).rotate(miss), up);
             const double fall = std::max(25.0, impact_.time);
@@ -663,13 +678,13 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
         impact_ = predictImpact(b.pos, b.vel, t, b.mass, fast ? kEntryDragArea : kBellyDragArea, fast ? entryLift_ : 0);
         if (fast) aimEntry(b, t);
         else if (impact_.valid) {
-            Vec3 miss = planet::kLandingSite - impact_.pos;
+            Vec3 miss = site_ - impact_.pos;
             // The landing flip burns sideways before it burns up. Leave room for that.
             // Settle on one heading for that, or the aim would circle round with the nose.
             if (alt < 12000 && length(approach_) < 0.5)
-                approach_ = normalize(reject(planet::groundRotation(t).unrotate(b.rot.rotate({0, 1, 0})), {0, 1, 0}));
+                approach_ = normalize(reject(planet::groundRotation(t).unrotate(b.rot.rotate({0, 1, 0})), siteUp()));
             miss -= approach_ * kFlipReach;
-            miss.y = 0;
+            miss = divert_ ? reject(miss, siteUp()) : Vec3{miss.x, 0, miss.z};
             const bool reachable = length(miss) < 400000;
             // Split the miss into along-track and cross-track. Along-track is steered by
             // lift in the vertical plane, which also works while still flying level.
@@ -746,8 +761,8 @@ void Autopilot::aimEntry(const Body& b, double t) {
             return std::atan2(dot(p, ahead), dot(p, up)) * planet::kRadius;
         };
         auto across = [&](const Vec3& ground) { return dot(g.rotate(ground + centre), side); };
-        const double miss = along(planet::kLandingSite) - along(impact_.pos);
-        aside = across(planet::kLandingSite) - across(impact_.pos);
+        const double miss = along(site_) - along(impact_.pos);
+        aside = across(site_) - across(impact_.pos);
         const Impact more = predictImpact(b.pos, b.vel, t, b.mass, kEntryDragArea, entryLift_ + 0.04);
         const double gain = more.valid ? (along(more.pos) - along(impact_.pos)) / 0.04 : 0;
         if (gain > 1000) entryLift_ += clamp(miss / gain, -0.02, 0.02);
@@ -775,7 +790,7 @@ void Autopilot::land(const Sim& sim, const Body& b, Command& c) {
 
     const Vec3 vel = b.vel - planet::airVelocity(b.pos);  // relative to the ground below
     const double height = std::max(0.0, planet::altitude(b.pos) - b.cg - 2.5);
-    const Vec3 miss = reject(planet::toInertial(planet::kLandingSite, t) - b.pos, up);
+    const Vec3 miss = reject(planet::toInertial(site_, t) - b.pos, up);
     const Vec3 slide = reject(vel, up);
 
     // Follow the speed profile of a constant, comfortable braking burn.
@@ -870,6 +885,7 @@ void Autopilot::flyCapsule(Sim& sim, const Body& b, Command& c) {
 // ---- Afterwards ------------------------------------------------------------------------
 
 Verdict Autopilot::explain(const Sim& sim) const {
+    if (sim.scenario().strike) return explainStrike(sim);
     const Outcome& o = sim.outcome();
     Verdict v;
     const bool crewLost = o.crew == CrewFate::Lost, shipHome = o.ship == ShipFate::Recovered || o.ship == ShipFate::Damaged;

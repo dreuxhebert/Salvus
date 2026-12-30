@@ -48,7 +48,10 @@ struct Options {
     bool preview = false;          // show Salvus in charge although the crew's pilot flies
     bool demo = false;             // a stand-in presses the keys
     bool autosteer = false;
+    int seat = 0;
     std::vector<std::pair<double, int>> presses;   // keys to press by itself: when, which
+    struct Mouse { double when; float x, y; char button; };
+    std::vector<Mouse> mouse;      // the same for the mouse, in the seat: where it should be, 0..1, and c or r to click
 };
 
 void usage() {
@@ -72,8 +75,10 @@ void usage() {
         "  --quality NAME        low, medium, high or ultra\n"
         "  --time NAME           morning, day, sunset or twilight\n"
         "  --camera NAME         third-person, body-down, body-up, engines, staging,\n"
-        "                        flap, tracking, pad, auto or free. Flights start in\n"
+        "                        flap, tracking, pad, cabin, cockpit, auto or free. Flights start in\n"
         "                        third-person, recordings in auto\n"
+        "  --seat N              with --camera cockpit: 0 commander, 1 pilot, 2 engineer,\n"
+        "                        3 specialist\n"
         "  --cinema              widescreen bars, no text\n"
         "  --no-hud              hide all text\n"
         "  --mute                start without sound (B switches)\n"
@@ -83,7 +88,9 @@ void usage() {
         "  --fps N               frames per second (60)\n"
         "  --blur N              motion blur, N pictures averaged per frame (try 8)\n"
         "  --real-time           do not skip the quiet parts\n"
-        "  --press LIST          press keys by itself, for example 2:down,3:enter");
+        "  --press LIST          press keys by itself, for example 2:down,3:enter\n"
+        "  --mouse LIST          move and click by itself in the seat: 2:0.5:0.4c moves to\n"
+        "                        the middle by second 2 and clicks, r right-clicks");
 }
 
 // "2:down,3.5:enter" into times and key codes
@@ -100,6 +107,18 @@ std::vector<std::pair<double, int>> parsePresses(const std::string& list) {
         int code = key.size() == 1 ? std::toupper((unsigned char)key[0]) : 0;    // raylib uses ASCII for letters and digits
         for (auto& [name, k] : names) if (key == name) code = k;
         if (code) out.push_back({std::atof(one.c_str()), code});
+    }
+    return out;
+}
+
+// "2:0.5:0.4c,3:0.1:0.2" into times, places and clicks
+std::vector<Options::Mouse> parseMouse(const std::string& list) {
+    std::vector<Options::Mouse> out;
+    for (size_t i = 0; i < list.size();) {
+        const size_t end = std::min(list.find(',', i), list.size());
+        Options::Mouse m{};
+        if (std::sscanf(list.substr(i, end - i).c_str(), "%lf:%f:%f%c", &m.when, &m.x, &m.y, &m.button) >= 3) out.push_back(m);
+        i = end + 1;
     }
     return out;
 }
@@ -146,6 +165,8 @@ bool parse(int argc, char** argv, Options& o) {
         }
         else if (a == "--blur" && left) o.blur = int(clamp(num(), 1, 32));
         else if (a == "--press" && left) o.presses = parsePresses(argv[++i]);
+        else if (a == "--mouse" && left) o.mouse = parseMouse(argv[++i]);
+        else if (a == "--seat" && left) o.seat = int(num());
         else if (a == "--cinema") { o.bars = true; o.hud = false; }
         else if (a[0] != '-') o.scenario = a;
         else { usage(); return false; }
@@ -174,6 +195,8 @@ public:
         menu_.load(logo_);
         renderer_.setDecal(logo_);
         cabin_.load(logo_);
+        cabin_.takeSeat(o.seat);
+        small_.borrow(renderer_, 0);
         voyage_.load();
         menu_.flier = o.flier;
         player_.autosteer = o.autosteer;
@@ -234,10 +257,6 @@ public:
         warp_ = 1;
         atHome_ = true;
         menu_.open(Menu::Page::Home);
-    }
-    void randomFlight() {
-        seed_ = uint64_t(GetTime() * 1000) + seed_ * 31 + 1;
-        start(randomScenario(seed_));
     }
 
     void setFlier(Flier f) {
@@ -314,16 +333,19 @@ public:
     double smartWarp() const {
         const Body* b = sim_.stack() ? sim_.stack() : sim_.crewBody();
         if (!b || sim_.outcome().finished) return 1;
-        if (!sim_.incoming().empty()) return sim_.incoming()[0].impactTime - sim_.time() < 0.45 ? 0.35 : 1;
         const double t = sim_.time();
+        const bool strike = scenario_.strike;
+        if (strike && alert()) return 1;
+        if (!sim_.incoming().empty() && (!strike || foreseen())) return sim_.incoming()[0].impactTime - t < 0.45 ? 0.35 : 1;
         const Emergency& e = pilot_.emergency();
         // Slow motion for the moment of impact
-        for (const Event& e : sim_.events()) if (e.type == EventType::Impact && t >= e.time && t - e.time < 0.8) return 0.35;
-        for (const Event& e : sim_.events()) if (!e.text.empty() && t - e.time < 7 && t >= e.time) return 1;
+        for (const Event& e : sim_.events()) if (e.type == EventType::Impact && (!e.secret || foreseen()) && t >= e.time && t - e.time < 0.8) return 0.35;
+        for (const Event& e : sim_.events()) if (!e.text.empty() && (!e.secret || foreseen()) && t - e.time < 7 && t >= e.time) return 1;
         if (e.active || (e.end >= 0 && t - e.end < 8)) return 1;   // every second counts
         if (t - pilot_.decisionTime() < 6 && pilot_.decisionTime() > 0) return 1;
         double next = 1e9;  // never skip past the next disaster
         for (const Hazard& h : scenario_.hazards) if (h.time > t) next = std::min(next, h.time - t);
+        if (foreseen() && sim_.nextStrike() > t) next = std::min(next, sim_.nextStrike() - t);
         double w = 1;
         if (byHand()) return 1;             // nothing passes by itself while somebody is flying
         const double alt = planet::altitude(b->pos);
@@ -333,7 +355,7 @@ public:
             w = ca > 130000 ? 60 : ca > 9000 ? 8 : pilot_.capsulePhase() == CapsulePhase::Mains && ca > 250 ? 12 : 1;
             if (pilot_.phase() == Phase::Landing) w = 1;
         } else switch (pilot_.phase()) {
-            case Phase::Orbit: w = 60; break;
+            case Phase::Orbit: w = strike && busy() ? 8 : 60; break;
             case Phase::ShipBurn: w = 8; break;
             case Phase::Ascent: w = alt > 11000 ? 4 : 1; break;
             case Phase::Return: w = 3; break;
@@ -342,6 +364,21 @@ public:
         }
         return std::min(w, std::max(1.0, next / 2));
     }
+    // The person outside may see the hit coming. In a seat, or with the controls in hand, nobody does.
+    bool foreseen() const { return scenario_.strike && !byHand() && !inCabin(); }
+    // A new alarm or a knock ends every kind of fast forward.
+    bool alert() const {
+        const Panel& p = sim_.panel();
+        if (p.jolt() >= 0 && sim_.time() - p.jolt() < 12) return true;
+        for (const Alert& a : p.alarms()) if (sim_.time() - a.since < 12 || (!a.acknowledged && a.active)) return true;
+        return false;
+    }
+    // The crew is working on something
+    bool busy() const {
+        for (const CheckState* c : {&sim_.panel().check(Check::FindHole), &sim_.panel().check(Check::PatchHole)}) if (c->running) return true;
+        const std::vector<Action>& log = sim_.panel().log();
+        return !log.empty() && sim_.time() - log.back().time < 20;
+    }
     double normalWarp() const { return smart_ ? smartWarp() * warp_ : warp_; }
     double warp() const { return fast_ && canSkip() ? skipWarp() : normalWarp(); }
 
@@ -349,11 +386,12 @@ public:
     bool quiet() const {
         const double t = sim_.time();
         const Emergency& em = pilot_.emergency();
-        if (sim_.outcome().finished || !sim_.incoming().empty() || em.active || (em.end >= 0 && t - em.end < 8)) return false;
+        if (scenario_.strike && alert()) return false;
+        if (sim_.outcome().finished || (!sim_.incoming().empty() && (!scenario_.strike || foreseen())) || em.active || (em.end >= 0 && t - em.end < 8)) return false;
         for (const Event& e : sim_.events()) {
             const bool trouble = e.type == EventType::Impact || e.type == EventType::Damage || e.type == EventType::Explosion ||
                                  e.type == EventType::Breakup || e.type == EventType::ChuteTorn || e.type == EventType::StagingFailed;
-            if (trouble && !e.text.empty() && t - e.time < 7) return false;
+            if (trouble && !e.text.empty() && (!e.secret || foreseen()) && t - e.time < 7) return false;
         }
         if (pilot_.phase() == Phase::Landing) return false;
         if (const Body* c = sim_.capsule(); c && !c->atRest())
@@ -372,6 +410,7 @@ public:
     double skipWarp() const {
         double next = 1e9;
         for (const Hazard& h : scenario_.hazards) if (h.time > sim_.time()) next = std::min(next, h.time - sim_.time());
+        if (foreseen() && sim_.nextStrike() > sim_.time()) next = std::min(next, sim_.nextStrike() - sim_.time());
         if (byHand()) {
             const Body* b = sim_.capsule() ? sim_.capsule() : sim_.stack();
             const double alt = b ? planet::altitude(b->pos) : 0;
@@ -398,6 +437,7 @@ public:
                 pilot_.update(sim_);
             }
             sim_.step();
+            if (sim_.time() - logged_ >= 2 || sim_.time() < logged_) { logged_ = sim_.time(); cabin_.cockpit.update(sim_, 0, !byHand()); }     // the graphs also need the minutes that nobody watched
             scene_.afterStep(sim_, Sim::kStep);
             owed_ -= Sim::kStep;
             if (fast_ && !quiet()) { fast_ = false; owed_ = std::min(owed_, Sim::kStep); }   // something to see: back to normal at once
@@ -422,11 +462,57 @@ public:
     }
     // Every way of switching views goes through here.
     void setView(Shot s) {
-        if (s == Shot::Cabin && !cabin_.available(sim_)) return;
-        if (s == Shot::Cabin && director_.shot == Shot::Cabin) cabin_.nextAngle();
+        if (inside(s) && !cabin_.available(sim_)) return;
+        if (inside(s)) {
+            cabin_.sit(s == Shot::Seat);
+            if (director_.shot == s) cabin_.nextAngle();
+            else if (s == Shot::Seat) cabin_.takeSeat(cabin_.seat());
+        }
         director_.pick(s);
     }
-    bool inCabin() const { return !atHome_ && !voyage_.on() && director_.shot == Shot::Cabin && cabin_.available(sim_); }
+    static bool inside(Shot s) { return s == Shot::Cabin || s == Shot::Seat; }
+    bool inCabin() const { return !atHome_ && !voyage_.on() && inside(director_.shot) && cabin_.available(sim_); }
+    bool inSeat() const { return inCabin() && director_.shot == Shot::Seat; }
+
+    // The mouse in the seat. Pressing and letting go in one place touches what is there; dragging looks round.
+    struct Pointer { Vector2 at{}; bool down = false, up = false, right = false, moved = false; float wheel = 0; };
+    Pointer pointer() {
+        Pointer p{GetMousePosition(), IsMouseButtonDown(MOUSE_BUTTON_LEFT), IsMouseButtonReleased(MOUSE_BUTTON_LEFT), IsMouseButtonPressed(MOUSE_BUTTON_RIGHT), false, GetMouseWheelMove()};
+        const Options::Mouse *from = nullptr, *to = nullptr;
+        for (const Options::Mouse& m : opt_.mouse) if (m.when <= clock_) from = &m; else if (!to) to = &m;
+        if (from || to) {
+            if (!from) from = to;
+            if (!to) to = from;
+            const float k = float(from == to ? 1 : smoothstep(std::max(from->when, to->when - 0.7), to->when, clock_));
+            p.at = {(from->x + (to->x - from->x) * k) * float(hud_.width), (from->y + (to->y - from->y) * k) * float(hud_.height)};
+        }
+        for (const Options::Mouse& m : opt_.mouse) if (m.button && m.when > lastInput_ && m.when <= clock_) {
+            p.at = {m.x * float(hud_.width), m.y * float(hud_.height)};
+            (m.button == 'r' ? p.right : p.up) = true;
+            dragged_ = 0;
+        }
+        return p;
+    }
+    Cockpit::Spot under(Vector2 at) const { return cabin_.aim(at.x / hud_.width, at.y / hud_.height, double(hud_.width) / hud_.height); }
+    void seatMouse() {
+        const Pointer p = pointer();
+        const Vector2 d = GetMouseDelta();
+        mouse_ = p.at;
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) dragged_ = pressedButton_ ? 1e6 : 0;
+        if (p.down) {
+            dragged_ += std::abs(d.x) + std::abs(d.y);
+            if (dragged_ > 9 && !pressedButton_) cabin_.look(d.x * 0.0026, d.y * 0.0026);
+        }
+        if (p.wheel != 0) cabin_.zoom(std::pow(0.90, p.wheel));
+        const Cockpit::Spot spot = p.down && dragged_ > 9 ? Cockpit::Spot{} : under(p.at);
+        cabin_.cockpit.hover(spot);
+        if (p.up && dragged_ <= 9) cabin_.click(sim_, spot);
+        if (p.right) { if (cabin_.leaning()) cabin_.leanBack(); else cabin_.lean(spot); }
+        // The pilot's own button on the flight page does what the keys do
+        if (cabin_.cockpit.stepAsked && byHand()) press_.step = true;
+        if (cabin_.cockpit.escapeAsked && byHand()) press_.escape = true;
+        cabin_.cockpit.stepAsked = cabin_.cockpit.escapeAsked = false;
+    }
     void readKeys() {
         if (hit(KEY_F11)) ToggleBorderlessWindowed();
         if (hit(KEY_B)) { menu_.sound = !menu_.sound; setVolume(); say(menu_.sound ? "Sound on" : "Sound off"); }
@@ -471,7 +557,6 @@ public:
             return;
         }
         if (hit(KEY_R)) startFresh(scenario_);
-        if (hit(KEY_N)) randomFlight();
         if (hit(KEY_SPACE)) paused_ = !paused_;
         if (hit(KEY_PERIOD)) warp_ = std::min(64.0, warp_ * 2);
         if (hit(KEY_COMMA)) warp_ = std::max(0.125, warp_ / 2);
@@ -498,7 +583,8 @@ public:
             director_.fly(Vec3{axis(KEY_D, KEY_A), axis(KEY_E, KEY_Q), axis(KEY_W, KEY_S)} * speed, std::min(0.05, double(GetFrameTime())));
         }
         if (hit(KEY_C)) bars_ = !bars_;
-        if (inCabin()) {
+        if (inSeat()) seatMouse();
+        else if (inCabin()) {
             const Vector2 d = GetMouseDelta();
             if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !pressedButton_) cabin_.look(d.x * 0.003, d.y * 0.003);
             cabin_.zoom(std::pow(0.92, GetMouseWheelMove()));
@@ -509,7 +595,7 @@ public:
         }
         if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && !inCabin()) director_.slideBy(GetMouseDelta().y * 0.001);
         if (const float wheel = GetMouseWheelMove(); wheel != 0 && !inCabin()) director_.zoomBy(std::pow(0.88, wheel));
-        if (hit(KEY_U) || hit(KEY_J)) {
+        if (!scenario_.strike && (hit(KEY_U) || hit(KEY_J))) {
             Rng r(uint64_t(GetTime() * 1e6));
             Hazard h;
             h.type = hit(KEY_U) ? HazardType::Meteoroid : HazardType(r.index(int(HazardType::Count)));
@@ -533,6 +619,24 @@ public:
         });
     }
 
+    // The live picture from outside for the displays: small, plain and ten times a second
+    void film(double blend) {
+        if (!cabin_.cockpit.wantsFeed(sim_) || (clock_ >= filmed_ && clock_ - filmed_ < 0.099)) return;
+        filmed_ = clock_;
+        if (!feed_.id) { feed_ = LoadRenderTexture(640, 310); SetTextureFilter(feed_.texture, TEXTURE_FILTER_BILINEAR); }
+        View v;
+        if (!Director::hullView(cabin_.cockpit.feedShot(sim_), sim_, blend, v)) {
+            BeginTextureMode(feed_); ClearBackground({4, 7, 11, 255}); EndTextureMode();
+            return;
+        }
+        Frame f;
+        scene_.insideCapsule = false;
+        scene_.build(sim_, blend, v, f);
+        scene_.insideCapsule = true;
+        small_.output = feed_.id;
+        small_.draw(f, feed_.texture.width, feed_.texture.height);
+    }
+
     // One picture, or one slice of it when motion blur is on.
     void render(double dt, int slice = 0, int slices = 1) {
         const double blend = clamp(owed_ / Sim::kStep, 0, 1);
@@ -551,7 +655,8 @@ public:
             director_.update(sim_, pilot_, blend, menu_.isOpen() ? 0 : dt, scene_.shake());
             const double passed = menu_.isOpen() || paused_ ? 0 : dt * std::min(1.0, warp());
             cabin_.update(sim_, pilot_, passed);
-            if (director_.shot == Shot::Cabin && !cabin_.available(sim_)) { setView(Shot::Orbit); say("The cabin camera is gone"); }
+            cabin_.sit(director_.shot == Shot::Seat);
+            if (inside(director_.shot) && !cabin_.available(sim_)) { setView(Shot::Orbit); say("The cabin camera is gone"); }
             scene_.insideCapsule = inCabin();
             const View v = inCabin() ? cabin_.view(sim_, blend) : director_.view();
             scene_.build(sim_, blend, v, f);
@@ -559,7 +664,10 @@ public:
             if (inCabin()) cabin_.build(sim_, blend, f);
         }
         if (slice == 0) BeginDrawing();
-        if (slice == 0 && inCabin()) cabin_.drawScreens(hud_, sim_, pilot_);
+        if (slice == 0 && inCabin()) {
+            film(blend);
+            cabin_.drawScreens(hud_, sim_, pilot_, byHand() ? &player_.guide() : nullptr, feed_.texture);
+        }
         const double w = canvas_.id ? canvas_.texture.width : GetRenderWidth(), h = canvas_.id ? canvas_.texture.height : GetRenderHeight();
         renderer_.bars = bars_ ? std::max(0.0, 0.5 - w / h / 2.39 / 2) : 0;
         renderer_.draw(f, int(w), int(h), slice, slices);
@@ -571,12 +679,19 @@ public:
         if (voyage_.on()) { if (opt_.hud && !menu_.isOpen()) voyage_.draw(hud_, flier_ == Flier::You, paused_); }
         else if (opt_.hud && !atHome_ && !menu_.isOpen()) {
             hud_.inside = inCabin();
+            hud_.seat = inSeat();
             hud_.flier = flier_;
-            hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());
-            if (byHand() && !help_) hud_.drawFlying(sim_, player_);
+            if (!inSeat()) hud_.draw(sim_, pilot_, director_, warp(), paused_, sim_.time());        // in the seat the displays say it all
+            if (!inSeat() && byHand() && !help_) hud_.drawFlying(sim_, player_);
             if (!paused_ && canSkip()) hud_.drawSkip(fast_, !canvas_.id && CheckCollisionPointRec(GetMousePosition(), hud_.skipButton()));
         }
         if (inCabin() && opt_.hud && !menu_.isOpen()) cabin_.drawTalk(hud_);
+        if (inSeat() && opt_.hud && !menu_.isOpen() && !help_) cabin_.drawSeat(hud_, sim_, mouse_, canvas_.id ? !opt_.mouse.empty() : !IsCursorHidden());
+        if (inSeat() && canvas_.id && !opt_.mouse.empty()) {       // a recording has no pointer of its own
+            const float u = float(hud_.height) / 1080.0f, x = mouse_.x, y = mouse_.y;
+            DrawTriangle({x - 2 * u, y - 4 * u}, {x - 2 * u, y + 29 * u}, {x + 22 * u, y + 20 * u}, BLACK);
+            DrawTriangle({x, y}, {x, y + 24 * u}, {x + 17 * u, y + 17 * u}, WHITE);
+        }
         menu_.draw(hud_, menuAlpha());
         if (help_) hud_.drawHelp();
         if (GetTime() < noteUntil_) hud_.note(note_);
@@ -658,7 +773,11 @@ private:
     Flier flier_ = Flier::Crew;    // of this flight
     Stick press_;                  // keys pressed since the last step
     Scene scene_;
-    Renderer renderer_;
+    Renderer renderer_, small_;    // the second one only for the displays' live pictures
+    RenderTexture2D feed_{};
+    double filmed_ = -1, logged_ = 0;
+    Vector2 mouse_{};
+    double dragged_ = 0;           // how far the mouse has gone since it was pressed, pixels
     Director director_;
     Cabin cabin_;
     VoyageView voyage_;

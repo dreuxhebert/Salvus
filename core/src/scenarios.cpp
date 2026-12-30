@@ -47,9 +47,10 @@ const std::vector<Scenario>& scenarios() {
     using M = ModuleKind;
     const StartPoint pad = StartPoint::Pad, orbit = StartPoint::Orbit;
     static const std::vector<Scenario> list = {
-        {"nominal", "A good day", "Launch, one orbit, and home again.", pad, {}, true},
+        {"orbit-strike", "First flight", "Launch, once round the planet, and home. That is the plan.", pad, {}, true, true},
+        {"nominal", "A good day", "Launch, one orbit, and home again.", pad, {}},
         {"meteor-ascent", "Struck on the way up", "A space rock tears open the booster a minute after launch.", pad,
-         {{H::Meteoroid, 62, 0.75, M::Booster, 0.12, 0.8, 20, 500, 0.25, 3, true}}, true},
+         {{H::Meteoroid, 62, 0.75, M::Booster, 0.12, 0.8, 20, 500, 0.25, 0, 3, true}}},
         {"engine-out", "Engines out", "Three booster engines quit just after liftoff.", pad,
          {{H::EngineFailure, 28, 0.33, M::Booster, 0, 0}}},
         {"booster-fire", "Fire in the engine bay", "A booster engine blows up and starts a fire.", pad,

@@ -2,8 +2,10 @@
 in vec2 vUv;
 uniform sampler2D texture0;   // luma in alpha
 uniform vec2 uTexel;
+uniform float uPlain;         // 1: leave it alone, it would chew up small print
 out vec4 outColor;
 void main() {
+    if (uPlain > 0.5) { outColor = vec4(texture(texture0, vUv).rgb, 1.0); return; }
     float m = texture(texture0, vUv).a;
     float nw = texture(texture0, vUv + vec2(-1, -1) * uTexel).a, ne = texture(texture0, vUv + vec2(1, -1) * uTexel).a;
     float sw = texture(texture0, vUv + vec2(-1, 1) * uTexel).a, se = texture(texture0, vUv + vec2(1, 1) * uTexel).a;

@@ -41,9 +41,10 @@ void Sim::updateDamage(Body& b) {
         weakest = std::min(weakest, m.hull);
         updateTanks(b, m);
         updateFire(b, m);
+        if (scenario_.strike) starveEngines(m, m.kind == ModuleKind::Ship);
         if (m.cabinLeak > 0) m.cabinPressure = std::max(0.0, m.cabinPressure - m.cabinLeak * kStep);
-        if (controls.dumpPropellant && m.kind == ModuleKind::Ship) m.burn(1400 * kStep);
-        if (m.kind == ModuleKind::Ship && controls.legs && !m.legsDeployed) m.legsDeployed = true;
+        if ((controls.dumpPropellant || pressed(Switch::DumpFuel)) && m.kind == ModuleKind::Ship) m.burn(1400 * kStep);
+        if (m.kind == ModuleKind::Ship && (controls.legs || pressed(Switch::Legs)) && !m.legsDeployed) { m.legsDeployed = true; flipped(Switch::Legs); }
     }
     for (const Module& m : b.modules) {
         if (m.hull > 0) continue;
@@ -85,7 +86,15 @@ void Sim::updateTanks(Body& b, Module& m) {
         t.leak = t.jet = 0;
         double gasOut = 0;  // m^3/s
         const double head = t.base + t.depth() - t.holePoint.y;
-        if (t.hole > 0 && t.mass > 0 && head > 0) {
+        // Without weight the liquid clings to every wall, so any hole spits liquid and gas by turns.
+        const bool adrift = scenario_.strike && push < 0.05;
+        if (adrift && t.hole > 0 && t.mass > 0) {
+            const double drive = std::max(0.0, t.pressure - outside), wet = 0.45;
+            t.leak = std::min(wet * 0.6 * t.hole * std::sqrt(2 * t.density * drive), t.mass / kStep);
+            t.jet = t.leak * std::sqrt(2 * drive / t.density);
+            t.mass -= t.leak * kStep;
+            gasOut = (1 - wet) * 0.6 * t.hole * 200;
+        } else if (t.hole > 0 && t.mass > 0 && head > 0) {
             const double drive = std::max(0.0, t.pressure - outside + t.density * push * head);
             t.leak = std::min(0.6 * t.hole * std::sqrt(2 * t.density * drive), t.mass / kStep);
             t.jet = t.leak * std::sqrt(2 * drive / t.density);
@@ -96,7 +105,8 @@ void Sim::updateTanks(Body& b, Module& m) {
         }
         const double used = burning * t.capacity / m.propCapacity / t.density;
         const double room = area * t.height * (1.03 - t.level());
-        const double in = Tank::kPressure * (1.3 * used + 0.3), out = t.pressure * (used + t.leak / t.density + gasOut);
+        const bool gas = m.kind != ModuleKind::Ship || pressed(&t == &m.tanks[1] ? Switch::MethaneGas : Switch::OxygenGas);
+        const double in = gas ? Tank::kPressure * (1.3 * used + 0.3) : 0, out = t.pressure * (used + t.leak / t.density + gasOut);
         const double floor = std::max(outside, t.mass > 0 ? kBoiling : 0.0);
         t.pressure = clamp(t.pressure + (in - out) / room * kStep, std::min(floor, Tank::kPressure), Tank::kPressure);
         m.leak += t.leak;
@@ -118,9 +128,11 @@ void Sim::ignite(Body& b, Module& m, double size, const std::string& what) {
 
 // A fire is as big as what feeds it: fuel spilling into the bay, and air or spilled oxygen.
 void Sim::updateFire(Body& b, Module& m) {
-    const bool purge = m.kind == ModuleKind::Booster ? controls.boosterPurge : m.kind == ModuleKind::Ship && controls.shipPurge;
+    const bool purge = m.kind == ModuleKind::Booster ? controls.boosterPurge || pressed(Switch::BoosterBottle)
+                     : m.kind == ModuleKind::Ship && (controls.shipPurge || pressed(Switch::ShipBottle));
     if (purge && !m.purged) {
         m.purged = true;
+        flipped(m.kind == ModuleKind::Booster ? Switch::BoosterBottle : Switch::ShipBottle);
         if (m.fire <= 0) {
             emit(EventType::Note, b, std::string(name(m.kind)) + " fire bottle used");
         } else if (rng_.chance(0.6)) {
@@ -212,6 +224,7 @@ void Sim::inject(Hazard h) {
 }
 
 void Sim::hit(Body& b, const Incoming& in) {
+    if (in.hazard.grain()) { pierce(b, in); return; }
     const int mi = in.module;
     const Vec3 point = in.point, closing = in.closing;
     const Hazard& h = in.hazard;
@@ -461,8 +474,10 @@ void Sim::explode(Body& b, const std::string& why) {
 }
 
 void Sim::breakUp(Body& b) {
-    emit(EventType::Breakup, b, std::string(name(b.modules.front().kind)) + " broke apart", 5e5);
-    explode(b, "Vehicle lost");
+    // The spent booster coming down is part of the plan, not a loss
+    const bool spent = scenario_.strike && b.modules.size() == 1 && b.modules.front().kind == ModuleKind::Booster;
+    emit(EventType::Breakup, b, spent ? std::string("The empty booster breaks up as it falls back") : std::string(name(b.modules.front().kind)) + " broke apart", 5e5);
+    explode(b, spent ? "" : "Vehicle lost");
 }
 
 }  // namespace salvus

@@ -140,6 +140,8 @@ void Soundscape::events(const Sim& sim, const Listener& ear, const Body* own) {
     if (seen_ > all.size()) seen_ = 0;
     for (; seen_ < all.size(); ++seen_) {
         const Event& e = all[seen_];
+        // Of a hit nobody saw, only the knock is heard, and only when it was loud enough
+        if (e.secret && (e.type != EventType::Impact || sim.panel().jolt() < e.time - 0.05)) continue;
         if (now_ - e.time > 0.6 + 1.5 * warp_ / 30) continue;       // a recording that starts mid-flight
         const bool wreck = e.type == EventType::Explosion || e.type == EventType::Breakup || e.type == EventType::Crash;
         Pending p{e, -1, false};
@@ -167,6 +169,7 @@ void Soundscape::events(const Sim& sim, const Listener& ear, const Body* own) {
 
 void Soundscape::play(const Pending& p, const Listener& ear) {
     const Event& e = p.event;
+    if (e.secret && (ear.inCabin || ear.onHull)) return;         // what is felt of it comes from the flight deck, see warnings()
     if (p.boom) {
         if (!ear.inCabin && !ear.onHull && heightOf(ear.pos) < 3000 && length(e.pos - ear.pos) < 60000)
             synth_->strike({Hit::SonicBoom, float(0.5 * (1 - 0.6 * hurry_)), 1, 1600, float(throughAir(e.pos, ear, 1).pan)});
@@ -191,7 +194,7 @@ void Soundscape::play(const Pending& p, const Listener& ear) {
         case EventType::Staging: strike(Hit::Staging, 0.9, 1, 200); break;
         case EventType::CapsuleSeparation: strike(Hit::Staging, 1.0, 1, 200); break;
         case EventType::StagingFailed: strike(Hit::Clunk, 0.9, 1, 120); break;
-        case EventType::Impact: strike(Hit::Impact, clamp(0.55 + 0.2 * std::log10(1 + e.size / 1e4), 0.5, 1.2), 1, 420); break;
+        case EventType::Impact: if (e.secret) { strike(Hit::Clang, clamp(0.35 + 0.12 * std::log10(1 + e.size / 1e3), 0.3, 0.9), 0.6, 60); break; } strike(Hit::Impact, clamp(0.55 + 0.2 * std::log10(1 + e.size / 1e4), 0.5, 1.2), 1, 420); break;
         case EventType::Damage: strike(Hit::Clang, e.size > 0 ? 0.9 : 0.45, e.size > 0 ? 1.4 : 0.9, 150); break;
         case EventType::Breakup: strike(Hit::Tearing, 1.0, 1, 500); break;
         case EventType::Crash: strike(Hit::Crash, 1.2, 1, 900); break;
@@ -273,18 +276,25 @@ void Soundscape::surroundings(const Sim& sim, const Listener& ear, const Body* o
 
 // ---- Alarms and sirens --------------------------------------------------------------------------
 
-void Soundscape::warnings(const Sim& sim, const Autopilot& pilot, const Listener& ear, const Body* crew) {
+void Soundscape::warnings(const Sim& sim, const Listener& ear, const Body* crew) {
     // In the cabin
     Alarm want = Alarm::None;
     const bool alive = crew && sim.outcome().crewHealth > 0;
     if (alive && crew->active()) {
-        const Module& cabin = crew->modules[size_t(crew->find(ModuleKind::Capsule))];
-        bool fire = false;
-        for (const Module& m : crew->modules) fire = fire || m.fire > 0.05;
-        for (const Event& e : sim.events()) if (e.type == EventType::Impact && now_ >= e.time && now_ - e.time < 6) want = Alarm::Master;
-        if (pilot.emergency().active) want = Alarm::Master;
-        if (fire) want = Alarm::Fire;
-        if (cabin.cabinLeak > 0 && cabin.cabinPressure > 0.05) want = Alarm::Pressure;
+        // The master alarm of the flight deck. It rings until somebody presses the button.
+        const Panel& p = sim.panel();
+        if (p.ringing()) {
+            want = Alarm::Master;
+            for (const Alert& a : p.alarms()) if (a.active && !a.acknowledged) {
+                if (a.id == AlarmId::Fire) want = Alarm::Fire;
+                if (a.id == AlarmId::CabinFalling || a.id == AlarmId::CabinLow) { want = Alarm::Pressure; break; }
+            }
+        }
+        // A knock through the structure
+        if (ear.inCabin && p.jolt() >= 0 && p.jolt() != jolt_) {
+            jolt_ = p.jolt();
+            if (now_ - jolt_ < 1) synth_->strike({p.joltSize() > 0.5 ? Hit::Impact : Hit::Clunk, float(0.35 + 0.65 * p.joltSize()), 0.7f, float(700 + 1400 * p.joltSize()), 0});
+        }
     }
     if (want != lastAlarm_) { alarmSince_ = clock_; lastAlarm_ = want; }
     mix_.alarm = want;
@@ -331,7 +341,7 @@ void Soundscape::warnings(const Sim& sim, const Autopilot& pilot, const Listener
 
 // ---- Putting it together ----------------------------------------------------------------------------
 
-void Soundscape::update(const Sim& sim, const Autopilot& pilot, const Listener& ear, double warp, double dt) {
+void Soundscape::update(const Sim& sim, const Autopilot&, const Listener& ear, double warp, double dt) {
     now_ = sim.time();
     clock_ += dt;
     warp_ = warp;
@@ -351,7 +361,7 @@ void Soundscape::update(const Sim& sim, const Autopilot& pilot, const Listener& 
     engines(sim, ear, own, dt);
     surroundings(sim, ear, own, dt);
     events(sim, ear, own);
-    warnings(sim, pilot, ear, crew);
+    warnings(sim, ear, crew);
     for (Mix::Engine& e : mix_.engines) { e.gain *= float(1 - 0.72 * hurry_); e.cutoff *= float(1 - 0.7 * hurry_); }
     for (size_t b = 0; b < mix_.beds.size(); ++b) if (Bed(b) != Bed::Rush) mix_.beds[b].gain *= float(1 - 0.6 * hurry_);
     lastEar_ = ear.pos;

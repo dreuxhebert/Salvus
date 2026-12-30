@@ -178,13 +178,14 @@ void Particles::follow(const Sim& sim, double dt) {
             if (k.leak > 0 && k.prop > 0) {
                 const Vec3 dir = rot.rotate(k.leakDir);
                 const double big = std::min(1.0, k.leak / 1000);   // a torn tank pours, a crack hisses
-                const int n = int(dt * (70 + 230 * big) + rng_.uniform());
+                const bool space = air <= 0.003;           // nothing holds it together: a thin fan that spreads and is gone
+                const int n = int(dt * (70 + 230 * big) * (space ? 0.8 : 1) + rng_.uniform());
                 for (int i = 0; i < n; ++i) {
                     Particle p;
                     p.pos = pos + rot.rotate(k.leakPoint + Vec3{0, base - b.cg, 0});
-                    p.vel = vel * (air > 0.003 ? lerp(0.90, 0.96, big) : 1.0) + dir * rng_.range(14, 40) * (1 + 1.6 * big) + rng_.direction() * (air > 0.003 ? 3 : 7);
-                    p.life = random(0.8, 2.4); p.size0 = 0.3f; p.size1 = float((3 + std::sqrt(k.leak) * 0.35) * (air > 0.003 ? 1 : 1.8));
-                    p.alpha = float(air > 0.003 ? 0.30 + 0.25 * big : 0.09 + 0.08 * big); p.seed = random(0, 1); p.drag = float(1.5 * std::min(1.0, air * 3)); p.shade = 1.0f;
+                    p.vel = vel * (air > 0.003 ? lerp(0.90, 0.96, big) : 1.0) + dir * rng_.range(14, 40) * (1 + 1.6 * big) + rng_.direction() * (air > 0.003 ? 3 : 10);
+                    p.life = space ? random(0.4, 1.3) : random(0.8, 2.4); p.size0 = space ? 0.12f : 0.3f; p.size1 = float((3 + std::sqrt(k.leak) * 0.35) * (air > 0.003 ? 1 : 1.8));
+                    p.alpha = float(air > 0.003 ? 0.30 + 0.25 * big : 0.035 + 0.06 * big); p.seed = random(0, 1); p.drag = float(1.5 * std::min(1.0, air * 3)); p.shade = 1.0f;
                     add(p);
                 }
             }
@@ -296,13 +297,18 @@ void Particles::burst(const Event& e) {
             break;
         }
         case EventType::Impact:
+            if (e.secret) {          // a grain: a flash, and a spray of bright dust that is gone at once
+                cloud({26, 70, 1.3, 0.45, 1.3, 0.2, 0.15, 0.9});
+                sparks(150, 260, 0.9);
+                break;
+            }
             cloud({60, 42, 5.5, 1.3, 1.25, 0.5, 0.25, 0.8});
             cloud({26, 16, 7, 4, 0.5, 0.5, 0.25, 0.5});
             sparks(240, 150, 1.8);
             scatter(16, 60, 0.6);
             break;
         case EventType::Damage:
-            if (e.size > 0) { cloud({44, 30, 7, 1.5, 1.2, 0.6, 0.16, 0.8}); sparks(120, 90, 1.4); scatter(8, 40, 0.5); }
+            if (e.size > 0 && !e.secret) { cloud({44, 30, 7, 1.5, 1.2, 0.6, 0.16, 0.8}); sparks(120, 90, 1.4); scatter(8, 40, 0.5); }
             break;
         case EventType::Breakup:
             cloud({60, 50, 10, 3, 1.0, 0.7, 0.4, 0.6}); sparks(200, 120, 2.2); scatter(26, 70, 1.4);

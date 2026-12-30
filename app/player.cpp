@@ -135,6 +135,7 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
         if (stick.full) throttle_ = 1;
         if (stick.cut) throttle_ = 0;
 
+        legs_ = legs_ || sim.panel().isOn(Switch::Legs);         // pressed on the flight deck
         const Command old = c;
         c = {};
         c.useMain = advice.useMain;
@@ -164,6 +165,8 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
         // capsules too. The parachutes are up to the person.
         Command& k = sim.command[kCapsule];
         k = crew.advice(kCapsule);
+        drogues_ = drogues_ || sim.panel().isOn(Switch::Drogues);
+        mains_ = mains_ || sim.panel().isOn(Switch::Mains);
         k.drogues = drogues_;
         k.mains = mains_;
     }
@@ -297,11 +300,32 @@ void Player::explain(const Sim& sim, const Autopilot& crew, Guide& g) const {
         }
         case Phase::Orbit:
             g.title = "In orbit";
+            if (g.escape) {
+                g.title = "The ship cannot bring you home";
+                g.text = "Leave in the capsule: pull the yellow handle, or press Backspace twice.";
+                break;
+            }
+            if (sim.scenario().strike && throttle_ <= 0) {
+                const Panel& p = sim.panel();
+                const Alert* worst = nullptr;
+                for (const Alert& x : p.alarms()) if (!worst || x.level < worst->level) worst = &x;
+                if (worst) {
+                    g.title = "Something is wrong";
+                    g.text = "The panel says " + worst->text + ". Take a seat with K, open the alarm's checklist and find out what is behind it. A gauge can lie.";
+                    break;
+                }
+                if (p.jolt() >= 0 && sim.time() - p.jolt() < 90) {
+                    g.title = "What was that?";
+                    g.text = "A knock went through the ship. Take a seat with K and look at the gauges before you do anything.";
+                    break;
+                }
+            }
             g.text = throttle_ > 0 ? "You made it. Cut the engines before you go too high." : "You are falling round the planet. Turn to the ring, tail first, and fast forward with F until it is time to go home.";
             break;
         case Phase::Deorbit:
             g.title = "Time to go home";
-            g.text = "Burn tail first to slow down. Cut the engines when the step says so and the path ends at the base.";
+            g.text = crew.diverted() ? "No time to wait for the base. Burn tail first and come down where the path ends."
+                                     : "Burn tail first to slow down. Cut the engines when the step says so and the path ends at the base.";
             break;
         case Phase::Return:
             g.title = "Turning back";

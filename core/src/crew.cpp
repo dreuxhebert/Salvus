@@ -45,7 +45,8 @@ void Sim::updateCrew(const Body& b) {
         strain_[i] = rates[i] > 0 ? strain_[i] + rates[i] * kStep : std::max(0.0, strain_[i] - kStep / 120);
         if (strain_[i] > 1) harm += 0.4 * rates[i];  // three and a half times the limit is fatal
     }
-    if (c.cabinPressure < 0.35) harm += 1.0 / 3600;  // suits buy some time
+    if (!scenario_.strike) { if (c.cabinPressure < 0.35) harm += 1.0 / 3600; }  // suits buy some time
+    else if (!(sealed() && systems_.suitOxygen > 0) && c.cabinPressure < 0.5) harm += (0.5 - c.cabinPressure) / 0.5 / 90;   // thin air: a minute or two
     if (c.skinTemp > 1000) harm += (c.skinTemp - 1000) / 1000 * 0.2;
     outcome_.crewHealth = std::max(0.0, outcome_.crewHealth - harm * kStep);
 }
