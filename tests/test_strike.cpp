@@ -97,9 +97,10 @@ TEST_CASE("every step in the book leads somewhere") {
             CHECK(s.yes > i);
             CHECK(s.yes < n);
             reached.insert(s.yes);
-            if (s.kind != Step::Question) continue;
+            if (s.kind != Step::Decide) continue;
             CHECK(s.ask != Ask::None);
-            CHECK(s.no > i);
+            CHECK(s.no >= 0);                     // a leak that goes on sends one back to listening
+            CHECK(s.no != i);
             CHECK(s.no < n);
             reached.insert(s.no);
         }

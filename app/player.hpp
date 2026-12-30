@@ -40,6 +40,8 @@ public:
         bool ready = false;                              // and whether it is time for it
         bool escape = false;                             // the crew would leave now
         std::string warning;
+        std::string due;                                 // the next piece of work on the timeline, and when
+        bool late = false;                               // it should have been done by now
         bool steer = false;                              // the dial means something
         Vec3 nose, aim;                                  // on the dial: x to the right, y ahead, z out of it. Where the stick holds the nose, where the guide wants it
         double throttle = 0, wanted = 0;                 // 0..1

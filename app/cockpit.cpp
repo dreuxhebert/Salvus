@@ -60,6 +60,10 @@ std::pair<double, double> fromStation(const Vec3& pos, const Vec3& at, const Vec
 }
 std::string distance(double m) { return std::abs(m) >= 10000 ? print("%.0f km", m / 1000) : std::abs(m) >= 1000 ? print("%.1f km", m / 1000) : print(std::abs(m) < 100 ? "%.1f m" : "%.0f m", m); }
 
+// Where hands go for things that are neither a switch nor a test
+enum Tag { kLoadTag = 1000, kTurnTag, kEnableTag, kStopTag, kNoteTag };
+std::string wait(double s) { return s < 5400 ? print("%.0f MIN", std::max(0.0, std::ceil(s / 60))) : print("%.1f H", s / 3600); }
+
 Color stateColor(State s) { return s == State::On ? kGood : s == State::Starting ? kCyan : s == State::Failed ? kBad : s == State::Unknown ? kWarm : kDim; }
 
 // Which side of the planet is which, for the map: x to the pad, y east along the equator, z the poles
@@ -75,7 +79,7 @@ struct Globe {
 }  // namespace
 
 const char* name(Sheet s) {
-    static const char* const names[] = {"FLIGHT", "ALARMS", "ENGINES", "TANKS", "POWER", "COOLING", "CABIN AIR", "THRUSTERS", "HEAT SHIELD", "PARACHUTES", "DOCKING", "ORBIT", "CHECKLIST", "CAMERAS", "BURN", "RADIO"};
+    static const char* const names[] = {"FLIGHT", "ALARMS", "ENGINES", "TANKS", "POWER", "COOLING", "CABIN AIR", "THRUSTERS", "HEAT SHIELD", "PARACHUTES", "DOCKING", "ORBIT", "CHECKLIST", "CAMERAS", "BURN", "RADIO", "TIMELINE"};
     return names[size_t(s) % std::size(names)];
 }
 
@@ -179,10 +183,10 @@ struct Cockpit::Drawing {
                 fill(box, chosen ? Color{26, 42, 56, 255} : kNight);
                 frame(box, hovered(box) ? kInk : chosen ? kCyan : kLine, 3);
                 text(show(r, v), box.x + box.width / 2, py + 1, 42, v.health != Health::Good || differ ? kWarm : chosen ? colorOf(r) : kDim, 0.5f);
-                if (p.suspect(r) == k) { line(box.x + 8, py + 24, box.x + box.width - 8, py + 24, kBad, 4); text("WRONG", box.x + box.width / 2, box.y - 20, 22, kBad, 0.5f); }
                 touch(box, [r, k, chosen, from](Sim& sm) { sm.choose(r, chosen && from >= 0 ? -1 : k); }, std::string("Believe sensor ") + (k ? "2" : "1"));
             }
-            if (wide > 440) text(i.unit, right - 316, py + 10, 28, kDim, 1, false);
+            if (p.compared(r)) text("MODEL " + number(p.expected(r), i.digits), right - 316, py + 12, 26, kCyan, 1);      // what the computer expects. The choice is up to whoever reads it
+            else if (wide > 440) text(i.unit, right - 316, py + 10, 28, kDim, 1, false);
             line(px, py + 56, right, py + 56, Fade(kLine, 0.5f), 2);
             return;
         }
@@ -193,6 +197,8 @@ struct Cockpit::Drawing {
         fill(box, kNight);
         frame(box, kLine, 2);
         text(label, box.x + 12, box.y + 6, 26, kDim, 0, false);
+        const double rate = -sim.falling(r);                       // the limits in the book are per minute
+        if (wideOf(label, 26) < box.width - 190) text((rate >= 0 ? "+" : "") + number(rate, info(r).high - info(r).low < 110 && info(r).digits > 1 ? 3 : 2) + "/min", box.x + box.width - 12, box.y + 6, 26, kInk, 1);
         const double now = sim.time();
         double low = 1e18, high = -1e18;
         for (const Past& q : c.past_) if (now - q.time < kSpan) { low = std::min(low, double(q.value[size_t(r)])); high = std::max(high, double(q.value[size_t(r)])); }
@@ -211,6 +217,22 @@ struct Cockpit::Drawing {
         text(number(high, digits), box.x + box.width - 10, top - 12, 24, kDim, 1, false);
         text(number(low, digits), box.x + box.width - 10, top + tall - 16, 24, kDim, 1, false);
         text("10 min", left + 2, top + tall - 24, 20, Fade(kDim, 0.7f), 0, false);
+    }
+    // Ten digits and what goes with them
+    void keypad(Rectangle r, const std::string& what, const std::string& typed, const std::string& unit) const {
+        fill(r, {10, 16, 23, 255});
+        frame(r, kCyan, 4);
+        text(what, r.x + 14, r.y + 8, 28, kDim, 0, false);
+        text(typed + (std::fmod(c.clock_, 1.0) < 0.5 ? "_" : " "), r.x + 14, r.y + 36, 52, kInk);
+        text(unit, r.x + r.width - 14, r.y + 52, 28, kDim, 1, false);
+        static const char* const keys[] = {"7", "8", "9", "BACK", "4", "5", "6", "CLEAR", "1", "2", "3", "CANCEL", "-", "0", ".", "ENTER"};
+        static const char codes[] = {'7', '8', '9', '<', '4', '5', '6', 'C', '1', '2', '3', 'E', '-', '0', '.', '\n'};
+        const float top = r.y + 100, wide = (r.width - 20) / 4.4f, tall = (r.height - 108) / 4;
+        for (int i = 0; i < 16; ++i) {
+            const int col = i % 4;
+            button({r.x + 10 + float(col) * wide, top + float(i / 4) * tall, (col == 3 ? 1.4f : 1.0f) * wide - 6, tall - 6}, keys[i], [this_ = &c, k = codes[i]](Sim& sm) { this_->key(sm, k); },
+                   i == 15 ? kNight : kInk, i == 15 ? kCyan : kKey, col == 3 ? 32.0f : 44.0f);
+        }
     }
     void bar(Rectangle r, double share, Color col) const {
         fill(r, {18, 26, 36, 255});
@@ -244,7 +266,7 @@ void Cockpit::flight(Drawing& d) {
         Vec3 H = normalize(cross(u, A));
         if (H.z < 0) H = -H;
         DrawCircleV(mid, r, {30, 92, 156, 255});
-        for (int i = 0; i < 40; ++i) {
+        for (int i = 0; i < 40 && u.z < 0.99999; ++i) {        // straight up is all sky
             const double t0 = kPi * i / 40, t1 = kPi * (i + 1) / 40;
             const Vector2 q[4] = {at(A * std::cos(t0) + H * std::sin(t0)), at(A * std::cos(t1) + H * std::sin(t1)), at(A * std::cos(t1) + G * std::sin(t1)), at(A * std::cos(t0) + G * std::sin(t0))};
             const Color earth{92, 66, 42, 255};
@@ -524,20 +546,34 @@ void Cockpit::cooling(Drawing& d) {
 }
 
 void Cockpit::cabin(Drawing& d) {
-    d.row(Read::CabinPressure, 74, 24, 560, "Pressure");
-    d.row(Read::CabinTemp, 136, 24, 560, "Temperature");
-    d.row(Read::CabinAirFlow, 198, 24, 560, "Air going in");
-    d.row(Read::AirSupply, 260, 24, 560, "Air supply left");
-    d.row(Read::SuitPressure, 322, 24, 560, "Suit pressure");
-    d.row(Read::SuitOxygen, 384, 24, 560, "Suit oxygen");
-    d.trend(Read::CabinPressure, {612, 72, 400, 178}, "CABIN PRESSURE", 2);
-    d.trend(Read::CabinAirFlow, {612, 260, 400, 178}, "AIR GOING IN", 1);
-    d.flip({24, 456, 270, 88}, Switch::SuitsSealed);
-    d.flip({314, 456, 270, 88}, Switch::CabinAir, "Air supply");
-    d.test({24, 560, 270, 72}, Check::FindHole);
-    d.test({314, 560, 270, 72}, Check::PatchHole);
-    const Check last = d.p.check(Check::PatchHole).done || d.p.check(Check::PatchHole).running ? Check::PatchHole : Check::FindHole;
-    d.result(612, 456, 396, last);
+    d.row(Read::CabinPressure, 72, 24, 560, "Pressure");
+    d.row(Read::CabinTemp, 130, 24, 560, "Temperature");
+    d.row(Read::CabinAirFlow, 188, 24, 560, "Air going in");
+    d.row(Read::AirSupply, 246, 24, 560, "Air supply left");
+    d.row(Read::SuitPressure, 304, 24, 560, "Suit pressure");
+    d.row(Read::SuitOxygen, 362, 24, 560, "Suit oxygen");
+    d.trend(Read::CabinPressure, {612, 70, 400, 112}, "PRESSURE", 2);
+    d.trend(Read::CabinAirFlow, {612, 188, 400, 112}, "AIR GOING IN", 1);
+    d.trend(Read::AirSupply, {612, 306, 400, 112}, "AIR SUPPLY", 0.4);
+    d.flip({12, 428, 200, 92}, Switch::SuitsSealed);
+    d.flip({12, 536, 200, 92}, Switch::CabinAir, "Air supply");
+    // The leak detector, one place after the other. What it hears is all it says
+    static const char* const places[] = {"HATCH", "COMMANDER", "PILOT", "ENGINEER", "SPECIALIST"};
+    const CheckState &listen = d.p.check(Check::FindHole), &patch = d.p.check(Check::PatchHole);
+    d.text("LEAK DETECTOR, dB", 232, 424, 26, kCyan);
+    if (patch.running || listen.running) d.text(patch.running ? print("PATCHING, %.0f s", std::ceil(patch.ends - d.sim.time())) : print("LISTENING, %.0f s", std::ceil(listen.ends - d.sim.time())), 1012, 424, 26, kInk, 1);
+    else if (patch.done) d.text("PATCH ON AT: " + std::string(places[size_t(std::max(0, patch.place))]), 1012, 424, 26, kDim, 1, false);
+    for (int i = 0; i < kSpots; ++i) {
+        const float px = 232 + float(i) * 157;
+        const double loud = d.p.heard(salvus::Spot(i));
+        d.fill({px, 454, 150, 176}, kNight);
+        d.frame({px, 454, 150, 176}, (listen.running && listen.place == i) || (patch.running && patch.place == i) ? kCyan : kLine, 3);
+        d.text(places[i], px + 75, 460, std::min(24.0f, 24.0f * 138 / d.wideOf(places[i], 24)), kDim, 0.5f, false);
+        d.text(loud < 0 ? "- -" : number(loud, 0), px + 75, 482, 44, loud < 0 ? kDim : kInk, 0.5f);
+        d.bar({px + 10, 528, 130, 10}, loud < 0 ? 0 : (loud - 25) / 60, kInk);
+        d.button({px + 6, 544, 138, 38}, "LISTEN", [i](Sim& sm) { sm.run(Check::FindHole, Who::You, i); }, kInk, kKey, 26, "Hold the detector to the wall there", i ? -1 : Drawing::tagOf(Check::FindHole));
+        d.button({px + 6, 588, 138, 38}, "PATCH", [i](Sim& sm) { sm.run(Check::PatchHole, Who::You, i); }, kWarm, kKey, 26, "Clean, sealant, press, let it set: two and a half minutes", i ? -1 : Drawing::tagOf(Check::PatchHole));
+    }
 }
 
 void Cockpit::thrusters(Drawing& d) {
@@ -653,6 +689,11 @@ void Cockpit::docking(Drawing& d) {
     auto stat = [&](Read r, float py, const char* label, const std::string& unit, double by, int digits) {
         const Reading v = p.reading(r);
         d.text(label, 16, py, 26, kDim, 0, false);
+        if (p.compared(r)) d.text("MODEL " + number(p.expected(r) * by, digits), 252, py + 28, 22, kCyan, 1);
+        if (info(r).channels > 1) for (int k = 0; k < 2; ++k) {       // which of the two sensors is shown
+            const bool on = p.source(r) == k || (p.source(r) < 0 && k == (p.reading(r, 0).health == Health::Good || p.reading(r, 1).health != Health::Good ? 0 : 1));
+            d.button({190 + float(k) * 32, py - 2, 29, 28}, k ? "2" : "1", [r, k](Sim& sm) { sm.choose(r, sm.panel().source(r) == k ? -1 : k); }, on ? kNight : kInk, on ? kCyan : kKey, 22, std::string("Believe sensor ") + (k ? "2" : "1"));
+        }
         const std::string word = v.health == Health::Dead ? "- - -" : number(v.value * by, digits);
         const float size = 54, wide = d.wideOf(word, size);
         d.text(word, 16, py + 24, size, v.health == Health::Good ? p.disagree(r) ? kWarm : d.colorOf(r) : kWarm);
@@ -710,48 +751,79 @@ void Cockpit::docking(Drawing& d) {
     }
 }
 
-// The next push: when, how much, which way. And the way to the station, drawn from the station's side
+// The next push. Left what control read up and what is in the computer, line by line, right the way to the
+// station, drawn from its side. The computer flies what was entered. Whether that is right, people check.
 void Cockpit::burn(Drawing& d) {
     const Burn& b = d.pilot.burn();
+    const Pad& pad = d.sim.pad();
+    const Nav& nav = d.sim.nav();
     const double t = d.sim.time();
     const Body* home = d.sim.crewBody();
-    if (b.name.empty()) { d.text("NO BURN PLANNED", 220, 90, 40, kDim, 0.5f); }
-    else {
-        std::string name = b.name;
+    const bool current = pad.number > 0 && !b.over && pad.name == b.name;
+    auto on = [&](double when) { const int n = int(std::lround(std::max(0.0, d.sim.clock(when)))); char c[24]; std::snprintf(c, sizeof c, "%02d:%02d:%02d", n / 3600, n / 60 % 60, n % 60); return std::string(c); };
+    {
+        std::string name = current ? pad.name : b.name.empty() || b.over ? "NO BURN DUE" : b.name;
         for (char& c : name) c = char(std::toupper((unsigned char)c));
-        d.text(name, 24, 64, 46, kCyan);
-        d.text(b.engines ? "ENGINES" : "THRUSTERS", 420, 74, 30, kDim, 1, false);
-        const double left = b.time - t;
-        d.text(b.over ? "DONE" : b.burning ? "BURNING" : "STARTS IN", 24, 118, 28, b.burning ? kWarm : b.over ? kGood : kDim, 0, false);
-        if (!b.burning && !b.over) {
-            const int k = int(std::max(0.0, std::ceil(left)));
+        d.text(name, 24, 62, 42, kCyan);
+        const double when = nav.loaded && !nav.over ? nav.time : b.over || b.name.empty() ? -1 : b.time;
+        if (when > 0) {
+            const int k = int(std::ceil(std::abs(when - t)));
             char clock[24];
-            std::snprintf(clock, sizeof clock, "%d:%02d:%02d", k / 3600, k / 60 % 60, k % 60);
-            d.text(clock, 24, 142, 70, left < 30 ? kWarm : kInk);
-        } else d.text(number(std::max(0.0, b.wanted - b.done), 1), 24, 142, 70, b.over ? kDim : kInk);
-        if (b.burning) d.text("m/s to go", 420, 176, 30, kDim, 1, false);
-        d.bar({24, 224, 396, 26}, b.wanted > 0 ? b.done / b.wanted : 0, b.over ? kGood : kCyan);
-        d.text("WANTED", 24, 262, 28, kDim, 0, false); d.text(number(b.wanted, 1) + " m/s", 420, 256, 38, kInk, 1);
-        d.text("DONE", 24, 304, 28, kDim, 0, false); d.text(number(b.done, 1) + " m/s", 420, 298, 38, kInk, 1);
-        if (home && length(b.direction) > 0.5) {
-            const double off = angleBetween(home->rot.rotate({0, 1, 0}), b.direction) / kDeg;
-            d.text("NOSE OFF BY", 24, 346, 28, kDim, 0, false);
-            if (b.engines) d.text(print("%.1f deg", off), 420, 340, 38, off < 3 ? kGood : kWarm, 1); else d.text("ANY SIDE", 420, 340, 38, kDim, 1);
+            std::snprintf(clock, sizeof clock, "%c%d:%02d:%02d", when > t ? '-' : '+', k / 3600, k / 60 % 60, k % 60);
+            d.text(clock, 424, 62, 42, when - t < 30 ? kWarm : kInk, 1);
         }
+        if (!current && !b.name.empty() && !b.over) d.text("Control reads the numbers up ten minutes before.", 24, 106, 24, kDim, 0, false);
     }
-    // Every go that was asked for, the last ones
-    d.text("GO FROM CONTROL", 24, 398, 28, kCyan);
-    static const char* const gates[] = {"LEAVE ORBIT", "APPROACH", "KEEP OUT ZONE", "DOCKING", "OPEN HATCH", "UNDOCK", "DEORBIT"};
-    const std::vector<Poll>& polls = d.pilot.polls();
-    if (polls.empty()) d.text("NOTHING ASKED YET", 24, 440, 30, kDim, 0, false);
-    float py = 434;
-    for (size_t i = polls.size() > 5 ? polls.size() - 5 : 0; i < polls.size(); ++i, py += 39) {
-        const Poll& q = polls[i];
-        d.text(gates[size_t(q.gate) % std::size(gates)], 24, py, 32, kInk, 0, false);
-        d.text(q.answered < 0 ? "WAITING" : q.go ? "GO" : "NO GO", 420, py, 34, q.answered < 0 ? kWarm : q.go ? kGood : kBad, 1);
+    if (current) d.text("CONTROL", 268, 108, 24, kDim, 1, false);
+    if (current) d.text("ENTERED", 424, 108, 24, kDim, 1, false);
+    // What was typed, or what the crew has loaded
+    const bool mine = !nav.loaded || entry_.typing();
+    const bool full = entry_.complete();
+    if (full && mine && clock_ - workedAt_ > 1) { workedAt_ = clock_; worked_ = d.sim.workOut(entry_.start(d.sim), entry_.speed()); }
+    const BurnNumbers* in = nav.loaded && !entry_.typing() ? &nav : full ? &worked_ : nullptr;
+    struct Line { const char* label; std::string read; std::string entered; int field; };
+    auto lineOf = [&](Entry::Field f, const char* label, const std::string& read, const std::string& loaded) { return Line{label, read, nav.loaded && !entry_.typing() ? loaded : entry_.shown(f), int(f)}; };
+    const Line lines[] = {lineOf(Entry::Start, "START", on(pad.time), on(nav.time)),
+        lineOf(Entry::Ahead, "AHEAD m/s", number(pad.speed.x, 2), number(nav.speed.x, 2)), lineOf(Entry::Up, "UP m/s", number(pad.speed.y, 2), number(nav.speed.y, 2)),
+        lineOf(Entry::Right, "RIGHT m/s", number(pad.speed.z, 2), number(nav.speed.z, 2)),
+        {"TOTAL m/s", number(pad.total, 2), in ? number(in->total, 2) : "", -1}, {"LASTS s", number(pad.lasts, 0), in ? number(in->lasts, 0) : "", -1},
+        {"HIGH POINT km", number(pad.high, 0), in ? number(in->high, 0) : "", -1}, {"LOW POINT km", number(pad.low, 0), in ? number(in->low, 0) : "", -1}};
+    float py = 134;
+    for (const Line& l : lines) {
+        d.text(l.label, 24, py + 5, 26, kDim, 0, false);
+        d.text(current ? l.read : "- -", 268, py + 2, 32, current ? kInk : kDim, 1);
+        const Rectangle box{280, py, 148, 38};
+        if (l.field >= 0) {
+            const bool here = entry_.field() == Entry::Field(l.field);
+            d.fill(box, kKey);
+            d.frame(box, here ? kCyan : d.hovered(box) ? kInk : kLine, here ? 5.0f : 3.0f);
+            d.touch(box, [this, f = l.field](Sim&) { entry_.begin(Entry::Field(f)); }, "Type this line in", kNoteTag);
+        }
+        d.text(l.entered, 420, py + 3, 32, kInk, 1);
+        py += l.field == 3 ? 46 : 41;
+    }
+    d.line(24, 302, 428, 302, kLine, 2);
+    const Rectangle keys[] = {{24, 474, 96, 62}, {126, 474, 96, 62}, {228, 474, 110, 62}, {344, 474, 84, 62}};
+    d.button(keys[0], "LOAD", [this](Sim& sm) { if (entry_.complete()) { sm.load(entry_.start(sm), entry_.speed(), Who::You); entry_.leave(); } }, full ? kInk : kDim, kKey, 32, full ? "Give these numbers to the flight computer" : "Type in all four lines first", kLoadTag);
+    d.button(keys[1], "TURN", [](Sim& sm) { sm.turnToBurn(Who::You); }, nav.loaded && !nav.turning && nav.engines ? kInk : kDim, kKey, 32, "The computer turns the nose to the burn and holds it there", kTurnTag);
+    const bool may = nav.loaded && !nav.over && !nav.enabled && t > nav.time - kEnableAhead;
+    d.button(keys[2], "ENABLE", [](Sim& sm) { sm.enable(Who::You); }, may ? kNight : kDim, may ? kGood : kKey, 32, "Let the burn start by itself. Only in the last 15 seconds", kEnableTag);
+    d.button(keys[3], "STOP", [this](Sim& sm) { sm.stopBurn(Who::You); }, nav.loaded && !nav.over ? kWarm : kDim, nav.burning ? Color{92, 22, 16, 255} : kKey, 32, nav.burning ? "Engines off, now" : "Take the numbers out again", kStopTag);
+    d.text(nav.stopped ? "STOPPED" : nav.over ? "DONE" : nav.burning ? "BURNING" : nav.enabled ? "ENABLED" : nav.turning ? "TURNING" : nav.loaded ? "LOADED" : "NOT LOADED", 24, 546, 30, nav.burning ? kWarm : nav.over ? kGood : nav.loaded ? kCyan : kDim);
+    if (nav.loaded) {
+        d.text(number(length(nav.left), 2) + " m/s to go", 428, 546, 30, kInk, 1);
+        d.bar({24, 584, 404, 14}, nav.total > 0 ? 1 - length(nav.left) / nav.total : 0, nav.over ? kGood : kCyan);
+        if (home && nav.engines) d.text(print("Nose off %.1f deg", angleBetween(home->rot.rotate({0, 1, 0}), nav.direction) / kDeg), 24, 604, 26, kDim, 0, false);
+        else d.text("Thrusters, no turn", 24, 604, 26, kDim, 0, false);
+        d.text(print("%.2f g", d.p.reading(Read::GForce).value), 428, 604, 26, kDim, 1, false);
     }
 
     const Rectangle box{440, 64, 572, 568};
+    if (entry_.typing() && entry_.field() != Entry::Reading) {
+        static const char* const what[] = {"START OF THE BURN, hours minutes seconds", "AHEAD ALONG THE ORBIT, minus is back", "UP, minus is down", "RIGHT, minus is left"};
+        d.keypad(box, what[size_t(entry_.field())], entry_.shown(entry_.field()), entry_.field() == Entry::Start ? "after liftoff" : "m/s");
+        return;
+    }
     d.fill(box, kNight); d.frame(box, kLine);
     const Station* s = d.sim.station();
     if (!s || !home) { d.text("NO STATION", box.x + box.width / 2, 320, 40, kDim, 0.5f); return; }
@@ -833,7 +905,7 @@ void Cockpit::alarms(Drawing& d) {
         d.text(clockText(a.since - std::max(0.0, liftoff_)), 36, r.y + 9, 32, kDim, 0, false);
         d.text(a.text, 232, r.y + 4, 42, a.active ? col : kDim);
         d.text(!a.active ? "OVER" : a.acknowledged ? "SEEN" : "NEW", 1000, r.y + 9, 32, a.active && !a.acknowledged ? kInk : kDim, 1);
-        d.touch(r, [this, id = a.id, k = d.display, h = d.half](Sim& sm) { sm.acknowledge(id, Who::You); read(id); open(k, 1 - h, Sheet::Checklist); }, "Seen, and open its checklist");
+        d.touch(r, [this, id = a.id, k = d.display, h = d.half](Sim& sm) { sm.acknowledge(id, Who::You); read(id); beside(k, h, Sheet::Checklist); }, "Seen, and open its checklist");
     }
     if (int(all.size()) > kRows) d.text("+" + std::to_string(all.size() - kRows) + " older", 512, 532, 28, kDim, 0.5f, false);
     d.button({12, 562, 322, 70}, "SEEN, ALL", [](Sim& sm) { sm.acknowledge(Who::You); });
@@ -841,66 +913,200 @@ void Cockpit::alarms(Drawing& d) {
     d.test({690, 562, 322, 70}, Check::Sensors);
 }
 
+// A page of the book: every step with its number, what to look at and the limits. The marker shows where
+// one is. Nothing here says which way is right, and no switch can be thrown from here.
 void Cockpit::book(Drawing& d) {
-    // One tab for every alarm that is still on
     float tab = 12;
     int shown = 0;
-    for (const Alert& a : d.p.alarms()) {
-        if (!a.active || shown >= 4) continue;
-        const bool here = book_ >= 0 && books_[size_t(book_)].id == a.id;
-        const Rectangle r{tab, 64, 244, 46};
-        d.fill(r, here ? levelColor(a.level) : kKey);
+    auto tabFor = [&](const std::string& word, Color ink, bool here, std::function<void(Sim&)> open) {
+        const Rectangle r{tab, 64, 244, 40};
+        d.fill(r, here ? ink : kKey);
         d.frame(r, d.hovered(r) ? kInk : kLine);
-        const float size = std::min(28.0f, 28.0f * 228 / std::max(1.0f, d.wideOf(a.text, 28)));
-        d.text(a.text, tab + 122, 87 - size * 0.6f, size, here ? kNight : levelColor(a.level), 0.5f);
-        d.touch(r, [this, id = a.id](Sim&) { read(id); }, a.text);
+        const float size = std::min(26.0f, 26.0f * 228 / std::max(1.0f, d.wideOf(word, 26)));
+        d.text(word, tab + 122, 84 - size * 0.6f, size, here ? kNight : ink, 0.5f);
+        d.touch(r, std::move(open), word);
         tab += 252; ++shown;
-    }
-    if (book_ < 0) {
-        d.text(shown ? "PICK AN ALARM" : "NOTHING TO DO", 512, 280, 56, kDim, 0.5f);
-        return;
-    }
-    const Running& b = books_[size_t(book_)];
-    const Checklist& list = checklist(b.id);
-    d.text(list.title, 24, 118, 48, kInk);
-    // What has been done, the last three
-    float py = 178;
-    for (size_t i = b.done.size() > 3 ? b.done.size() - 3 : 0; i < b.done.size(); ++i) {
-        std::string s = b.done[i].first;
-        bool cut = false;
-        while (d.wideOf(s, 28) > 760) { s.pop_back(); cut = true; }
-        d.text(cut ? s + "..." : s, 24, py, 30, kDim, 0, false);
-        d.text(b.done[i].second, 1000, py, 30, kGood, 1);
-        py += 38;
-    }
-    const Step& s = list.steps[size_t(b.step)];
-    const Rectangle box{12, 300, 1000, 330};
-    d.fill(box, kNight);
-    d.frame(box, s.kind == Step::End ? kLine : kCyan, 4);
-    const float tall = d.hud.paragraph(s.text, d.x + 36, d.y + 316, 46, 950, kInk, true);
-    (void)tall;
-    const Rectangle left{36, 530, 300, 84}, right{356, 530, 300, 84}, wide{36, 530, 620, 84}, page{756, 530, 232, 84};
-    auto next = [this](const char* word, int to) { return [this, word, to](Sim& sm) { go(sm, to, word); }; };
-    switch (s.kind) {
-        case Step::Question:
-            if (const double left_ = b.since + s.wait - d.sim.time(); left_ > 0) {        // some things only show after a while
-                d.fill({36, 446, 950, 50}, kKey);
-                d.fill({36, 446, 950 * float(clamp(1 - left_ / s.wait, 0, 1)), 50}, {24, 74, 96, 255});
-                d.text(print("Watch the numbers for %.0f s first", std::ceil(left_)), 511, 451, 36, kInk, 0.5f);
+    };
+    const Running* now = book_ >= 0 ? &books_[size_t(book_)] : nullptr;
+    for (const Alert& a : d.p.alarms()) if (a.active && shown < 4) tabFor(a.text, levelColor(a.level), now && !now->duty && now->id == a.id, [this, id = a.id](Sim&) { read(id); });
+    for (const Duty& q : d.sim.duties()) if (q.open() && shown < 4) tabFor(q.title, d.sim.time() > q.due ? kWarm : kInk, now && now->duty == q.id, [this, id = q.id](Sim&) { work(id); });
+    if (!now) { d.text(shown ? "PICK A PROCEDURE" : "NOTHING DUE", 512, 280, 56, kDim, 0.5f); return; }
+
+    Running& b = books_[size_t(book_)];
+    const Checklist& list = listOf(d.sim, b);
+    const Duty* duty = b.duty ? &d.sim.duties()[size_t(b.duty - 1)] : nullptr;
+    const int n = int(list.steps.size());
+    if (duty) for (b.step = 0; b.step < n - 1 && duty->ticks[size_t(b.step)] >= 0;) ++b.step;
+    std::string title = duty ? duty->title : list.title;
+    for (char& c : title) c = char(std::toupper((unsigned char)c));
+    d.text(title, 24, 110, 38, kInk);
+    if (duty) d.text(duty->done >= 0 ? "DONE" : duty->dropped ? "CANCELLED" : d.sim.time() > duty->due ? "OVERDUE" : "DUE IN " + wait(duty->due - d.sim.time()), 1000, 114, 30, duty->done >= 0 ? kGood : d.sim.time() > duty->due ? kWarm : kDim, 1);
+    else d.button({856, 108, 156, 42}, "FROM THE TOP", [this](Sim& sm) { if (book_ >= 0) { Running& r = books_[size_t(book_)]; r.step = 0; r.done.assign(r.done.size(), 0); r.since = r.opened = sm.time(); } }, kDim, kKey, 24);
+
+    constexpr float kTop = 158, kEnd = 636, kText = 30, kWideText = 760;
+    const bool typing = entry_.field() == Entry::Reading;
+    // One step, drawn or only measured
+    auto step = [&](int i, float y, bool draw) {
+        const Step& s = list.steps[size_t(i)];
+        const bool here = i == b.step, done = duty ? duty->ticks[size_t(i)] >= 0 : i < int(b.done.size()) && b.done[size_t(i)];
+        const Color ink = here ? kInk : done ? kDim : ColorLerp(kDim, kInk, 0.35f);
+        float py = y + 8 + d.hud.paragraph(s.text, d.x + 74, d.y + y + 6, kText, kWideText, draw ? ink : BLANK, true) + 6;
+        auto outcome = [&](const std::string& words, int to, char mark) {
+            const std::string where = to == i + 1 ? "next" : (to < i ? "back to " : "go to ") + std::to_string(to + 1);
+            const float tall = d.hud.paragraph(words, 0, 0, 27, 560, BLANK, true) + 10;
+            if (draw) {
+                const Rectangle r{88, py, 746, tall};
+                const bool taken = !duty && i < int(b.done.size()) && b.done[size_t(i)] == mark;
+                if (here) { d.fill(r, kKey); d.frame(r, d.hovered(r) ? kInk : ColorLerp(kKey, kInk, 0.3f), 3); }
+                d.hud.paragraph(words, d.x + 102, d.y + py + 4, 27, 560, here ? kInk : taken ? kGood : kDim, true);
+                d.text(where, 822, py + 5, 26, here ? kCyan : kDim, 1);
+                if (here) d.touch(r, [this, to, mark](Sim& sm) { if (book_ >= 0) { books_[size_t(book_)].done[size_t(books_[size_t(book_)].step)] = mark; go(sm, to); } }, "That is what the gauges show");
             }
-            d.button(left, "YES", next("YES", s.yes), kNight, kGood, 50);
-            d.button(right, "NO", next("NO", s.no), kNight, kWarm, 50);
-            break;
-        case Step::Flip: d.flip(wide, s.flip); break;
-        case Step::Test:
-            if (d.p.check(s.test).done) d.button(wide, "NEXT", next("DONE", s.yes), kInk, kKey, 46);
-            else d.test(wide, s.test);
-            break;
-        case Step::Wait: d.button(wide, "NEXT", next("DONE", s.yes), kInk, kKey, 46); break;
-        case Step::End: d.button(wide, "START AGAIN", [this](Sim&) { if (book_ >= 0) { Running& r = books_[size_t(book_)]; r.step = 0; r.done.clear(); } }, kDim); break;
+            py += tall + 5;
+        };
+        switch (s.kind) {
+            case Step::Decide:
+                if (const double left = b.since + s.wait - d.sim.time(); here && s.wait > 0 && left > 0) {
+                    if (draw) { d.bar({88, py + 4, 746, 20}, 1 - left / s.wait, {24, 74, 96, 255}); d.text(print("%.0f s", std::ceil(left)), 461, py + 1, 22, kInk, 0.5f); }
+                    py += 30;
+                }
+                outcome(s.ifYes, s.yes, 1);
+                outcome(s.ifNo, s.no, 2);
+                break;
+            case Step::Flip:
+                if (here || done) { if (draw) d.text(std::string("Now ") + (d.p.isOn(s.flip) ? info(s.flip).on : info(s.flip).off), 88, py - 4, 26, d.p.isOn(s.flip) == s.on ? kGood : kWarm); py += 28; }
+                break;
+            case Step::Test: {
+                const CheckState& k = d.p.check(s.test);
+                const bool fresh = k.done && k.ends >= b.opened;
+                if (k.running) { if (draw) { d.bar({88, py + 2, 746, 20}, (d.sim.time() - k.started) / std::max(1.0, k.ends - k.started), {24, 74, 96, 255}); d.text(print("Running, %.0f s left", std::max(0.0, k.ends - d.sim.time())), 461, py - 1, 22, kInk, 0.5f); } py += 28; }
+                else if (fresh && !k.result.empty()) py += d.hud.paragraph(k.result, d.x + 88, d.y + py - 2, 27, 740, draw ? kCyan : BLANK, true) + 4;
+                if (!duty && here && fresh && !k.running) outcome("Done", s.yes, 1);
+                break;
+            }
+            case Step::Log: {
+                const ReadInfo& q = info(s.read);
+                const Note* last = nullptr;
+                for (const Note& m : d.sim.notes()) if (m.read == s.read) last = &m;
+                const bool today = duty && last && last->time >= duty->opens, active = typing && entry_.reading() == s.read;
+                if (draw) {
+                    const Rectangle r{88, py, 190, 44};
+                    d.fill(r, kKey);
+                    d.frame(r, active ? kCyan : d.hovered(r) ? kInk : kLine, active ? 5.0f : 3.0f);
+                    d.text(active ? entry_.typed(Entry::Reading) + "_" : today ? number(last->value, q.digits) : "", 268, py + 4, 34, today && last->odd ? kWarm : kInk, 1);
+                    if (duty && duty->open()) d.touch(r, [this, rd = s.read](Sim&) { entry_.begin(Entry::Reading, rd); }, "Type in what the gauge says", kNoteTag);
+                    d.text(q.unit, 290, py + 9, 26, kDim, 0, false);
+                    d.text(number(s.low, q.digits > 1 ? 1 : q.digits) + " to " + number(s.high, q.digits > 1 ? 1 : q.digits), 400, py + 9, 26, kDim, 0, false);
+                    if (today && last->odd) d.text("Control reads something else", 834, py + 9, 26, kWarm, 1);
+                    else {      // the round before
+                        const Note* old = nullptr;
+                        for (const Note& m : d.sim.notes()) if (m.read == s.read && !m.odd && (!duty || m.time < duty->opens)) old = &m;
+                        if (old) d.text("Last " + number(old->value, q.digits) + " at " + clockText(d.sim.clock(old->time)).substr(1, 5), 834, py + 9, 26, kDim, 1, false);
+                    }
+                }
+                py += 50;
+                break;
+            }
+            default: break;
+        }
+        if (draw) {
+            const Rectangle box{12, y + 4, 48, 40};
+            d.fill(box, here ? kCyan : kKey);
+            d.frame(box, d.hovered(box) ? kInk : kLine, 3);
+            if (done && !here) { d.line(22, y + 24, 32, y + 35, kGood, 5); d.line(31, y + 35, 50, y + 12, kGood, 5); }
+            else d.text(std::to_string(i + 1), 36, y + 7, 30, here ? kNight : kDim, 0.5f);
+            if (!duty) d.touch(box, [this, i](Sim& sm) { if (book_ >= 0) go(sm, i); }, "Go to this step");
+            const Sheet where = s.kind == Step::Load || s.kind == Step::Turn || s.kind == Step::Enable ? Sheet::Burn : Sheet(int(s.page));
+            if (s.kind != Step::End || s.page != Page::Alarms)
+                d.button({856, y + 4, 156, 40}, salvus::name(where), [this, k = d.display, h = d.half, where](Sim& sm) { beside(k, h, where); if (int(where) < int(Page::Count)) sm.look(Page(int(where)), Who::You); }, here ? kInk : kDim, kKey, 24, std::string("Show ") + salvus::name(where) + " next to this");
+        }
+        return py + 8 - y;
+    };
+    std::vector<float> tall;
+    float before = 0, all = 0;
+    for (int i = 0; i < n; ++i) { tall.push_back(step(i, 0, false)); if (i < b.step) before += tall.back(); all += tall.back(); }
+    const float back = b.step > 0 ? std::min(tall[size_t(b.step - 1)], 130.0f) : 0;
+    const float from = clamp(before - back, 0, std::max(0.0f, all - (kEnd - kTop)));
+    BeginScissorMode(int(d.x), int(d.y + kTop), int(kWide), int(kEnd - kTop));
+    float y = kTop - from;
+    const size_t hits = screens_[size_t(d.display)].hits.size();
+    for (int i = 0; i < n; ++i) { if (y + tall[size_t(i)] > kTop && y < kEnd) step(i, y, true); y += tall[size_t(i)]; }
+    // What has scrolled away cannot be touched
+    std::vector<Hit>& h = screens_[size_t(d.display)].hits;
+    for (size_t i = h.size(); i-- > hits;) if (h[i].area.y < d.y + kTop - 20 || h[i].area.y + h[i].area.height > d.y + kEnd + 20) h.erase(h.begin() + long(i));
+    BeginScissorMode(int(d.x), int(d.y), int(kWide), int(kHalf));
+    if (typing) d.keypad({560, 236, 452, 396}, info(entry_.reading()).label, entry_.typed(Entry::Reading), info(entry_.reading()).unit);
+}
+
+// What is due and when, what comes later, and every go that was asked for
+void Cockpit::timeline(Drawing& d) {
+    const double t = d.sim.time();
+    if (!d.sim.station()) { d.text("NO TIMELINE FOR THIS FLIGHT", 512, 300, 44, kDim, 0.5f); return; }
+    const std::vector<Duty>& all = d.sim.duties();
+    std::vector<const Duty*> done, open;
+    for (const Duty& q : all) if (q.open()) open.push_back(&q); else if (q.mark(t) != Duty::Mark::None) done.push_back(&q);
+    std::sort(open.begin(), open.end(), [](const Duty* a, const Duty* b) { return a->due < b->due; });
+    std::sort(done.begin(), done.end(), [](const Duty* a, const Duty* b) { return a->ended < b->ended; });
+    auto at = [&](double when) { return clockText(d.sim.clock(when)).substr(2, 5); };
+    d.text("DONE", 24, 64, 24, kDim, 0, false);
+    float py = 90;
+    for (size_t i = done.size() > 4 ? done.size() - 4 : 0; i < done.size(); ++i, py += 32) {
+        const Duty& q = *done[i];
+        const Duty::Mark m = q.mark(t);
+        d.text(at(q.ended), 24, py, 27, kDim, 0, false);
+        d.text(q.title, 112, py, 27, kDim, 0, false);
+        d.text(m == Duty::Mark::OnTime ? "ON TIME" : m == Duty::Mark::Late ? "LATE" : "MISSED", 632, py, 27, m == Duty::Mark::OnTime ? kGood : m == Duty::Mark::Late ? kWarm : kBad, 1);
     }
-    if (s.kind == Step::Test && d.p.check(s.test).done) d.hud.paragraph(d.p.check(s.test).result, d.x + 36, d.y + 440, 32, 950, kCyan);
-    d.button(page, "SHOW", [this, k = d.display, h = d.half, pg = s.page](Sim& sm) { open(k, 1 - h, Sheet(int(pg))); sm.look(pg, Who::You); }, kInk, kKey, 44, std::string("Open ") + salvus::name(Sheet(int(s.page))));
+    py = 226;
+    d.line(12, py - 4, 640, py - 4, kCyan, 4);
+    d.text("DUE NOW", 24, py + 2, 24, kCyan);
+    d.text(at(t), 632, py + 2, 24, kCyan, 1);
+    py += 30;
+    if (open.empty()) { d.text("Nothing. Look out of the window.", 24, py + 8, 30, kDim, 0, false); py += 52; }
+    for (size_t i = 0; i < std::min<size_t>(open.size(), 4); ++i, py += 54) {
+        const Duty& q = *open[i];
+        const Rectangle r{12, py, 628, 48};
+        const bool late = t > q.due;
+        d.fill(r, kKey);
+        d.frame(r, d.hovered(r) ? kInk : late ? kWarm : kLine, 3);
+        d.text(q.title, 24, py + 7, 32, kInk);
+        d.text(late ? "OVERDUE" : "IN " + wait(q.due - t), 632, py + 8, 30, late ? kWarm : q.due - t < 300 ? kInk : kDim, 1);
+        d.touch(r, [this, id = q.id, k = d.display, h = d.half](Sim&) { work(id); beside(k, h, Sheet::Checklist); }, "Open its procedure");
+    }
+    d.line(12, py + 4, 640, py + 4, kLine, 2);
+    d.text("LATER", 24, py + 10, 24, kDim, 0, false);
+    py += 38;
+    for (const Autopilot::Later& l : d.pilot.outlook(d.sim)) {
+        if (py > 604) break;
+        d.text(at(l.time), 24, py, 27, kDim, 0, false);
+        d.text(l.title, 112, py, 27, ColorLerp(kDim, kInk, 0.4f), 0, false);
+        d.text(l.time - t < 5400 ? print("in %.0f min", std::ceil((l.time - t) / 60)) : print("in %.1f h", (l.time - t) / 3600), 632, py, 27, kDim, 1, false);
+        py += 33;
+    }
+    // Every go that was asked for, the last ones
+    d.line(656, 64, 656, 632, kLine, 2);
+    d.text("GO FROM CONTROL", 672, 64, 26, kCyan);
+    static const char* const gates[] = {"LEAVE ORBIT", "APPROACH", "INSIDE 200 M", "DOCKING", "OPEN HATCH", "UNDOCK", "DEORBIT"};
+    const std::vector<Poll>& polls = d.pilot.polls();
+    if (polls.empty()) d.text("Nothing asked yet", 672, 98, 27, kDim, 0, false);
+    py = 98;
+    for (size_t i = polls.size() > 6 ? polls.size() - 6 : 0; i < polls.size(); ++i, py += 34) {
+        const Poll& q = polls[i];
+        d.text(gates[size_t(q.gate) % std::size(gates)], 672, py, 28, kInk, 0, false);
+        d.text(q.answered < 0 ? "WAITING" : q.go ? "GO" : "NO GO", 1008, py, 30, q.answered < 0 ? kWarm : q.go ? kGood : kBad, 1);
+    }
+    if (!polls.empty() && polls.back().answered >= 0 && !polls.back().go) d.hud.paragraph(polls.back().reason, d.x + 672, d.y + py + 2, 25, 336, kWarm);
+    d.text("WRITTEN DOWN", 672, 372, 26, kCyan);
+    const std::vector<Note>& notes = d.sim.notes();
+    py = 406;
+    for (size_t i = notes.size() > 7 ? notes.size() - 7 : 0; i < notes.size(); ++i, py += 32) {
+        const Note& m = notes[i];
+        d.text(at(m.time), 672, py, 25, kDim, 0, false);
+        const std::string value = number(m.value, info(m.read).digits) + " " + info(m.read).unit;
+        d.text(value, 1008, py, 27, m.odd ? kWarm : kInk, 1);
+        const float room = 1008 - d.wideOf(value, 27) - 12 - 744, wide = d.wideOf(info(m.read).label, 24);
+        d.text(info(m.read).label, 744, py + 1, std::min(24.0f, 24 * room / wide), kDim, 0, false);
+    }
 }
 
 // The list of pages, over the page that was there
@@ -908,7 +1114,7 @@ void Cockpit::pages(Drawing& d) {
     d.fill({0, 0, kWide, kHalf}, kBack);
     for (int i = 0; i < kSheets; ++i) {
         const Sheet s = kPageKeyOrder[size_t(i)];
-        const Rectangle r{12 + float(i % 4) * 252, 66 + float(i / 4) * 144, 244, 134};
+        const Rectangle r{12 + float(i % 4) * 252, 66 + float(i / 4) * 114, 244, 106};
         const bool here = screens_[size_t(d.display)].sheet[d.half] == s;
         Color ink = kInk;
         for (const Alert& a : d.p.alarms()) if (a.active && int(a.page) == int(s)) { ink = levelColor(a.level); break; }
@@ -933,7 +1139,7 @@ void Cockpit::load() {
 }
 
 void Cockpit::reset() {
-    const Sheet first[kDisplays][2] = {{Sheet::Cabin, Sheet::Radio}, {Sheet::Flight, Sheet::Alarms}, {Sheet::Engines, Sheet::Checklist}, {Sheet::Orbit, Sheet::Tanks}, {Sheet::Power, Sheet::Cooling}};
+    const Sheet first[kDisplays][2] = {{Sheet::Cabin, Sheet::Radio}, {Sheet::Flight, Sheet::Timeline}, {Sheet::Engines, Sheet::Checklist}, {Sheet::Orbit, Sheet::Tanks}, {Sheet::Power, Sheet::Cooling}};
     for (int i = 0; i < kDisplays; ++i) { screens_[size_t(i)] = {}; for (int k = 0; k < 2; ++k) screens_[size_t(i)].sheet[k] = first[i][k]; }
     over_ = {};
     clock_ = 0; drawn_ = -1; liftoff_ = -1;
@@ -941,6 +1147,7 @@ void Cockpit::reset() {
     cover_.assign(kKnobs.size(), 0); pressed_.assign(kKnobs.size(), 100);
     touched_.fill(-100); held_.fill(-100);
     books_.clear(); book_ = -1;
+    entry_.reset(); workedAt_ = -10;
     seen_ = 0; alertsSeen_ = 0;
     past_.clear(); track_.clear();
     stepAsked = escapeAsked = false;
@@ -951,6 +1158,11 @@ bool Cockpit::lit(const Panel& p, int display) const {
     return p.powered(display < 3 ? 0 : 1) || (display == 2 && battery) || !p.ship();
 }
 
+void Cockpit::beside(int display, int half, Sheet s) {
+    for (int i : {1, 2}) for (int h = 0; h < 2; ++h) if (display <= 2 && screens_[size_t(i)].sheet[h] == s && screens_[size_t(i)].lit) { screens_[size_t(i)].pointed[h] = clock_; return; }
+    open(display, 1 - half, s);
+}
+
 void Cockpit::open(int display, int half, Sheet s) {
     Display& d = screens_[size_t(display)];
     d.sheet[half] = s;
@@ -959,26 +1171,50 @@ void Cockpit::open(int display, int half, Sheet s) {
 }
 
 Cockpit::Running* Cockpit::running(AlarmId id) {
-    for (Running& r : books_) if (r.id == id) return &r;
+    for (Running& r : books_) if (!r.duty && r.id == id) return &r;
     return nullptr;
 }
 
+const Checklist& Cockpit::listOf(const Sim& sim, const Running& r) { return r.duty ? routine(sim.duties()[size_t(r.duty - 1)].work) : checklist(r.id); }
+
 void Cockpit::read(AlarmId id) {
-    if (!running(id)) books_.push_back({id, 0, {}, 0});
+    if (!running(id)) { Running r; r.id = id; r.done.assign(checklist(id).steps.size(), 0); r.since = r.opened = now_; books_.push_back(r); }
     book_ = int(running(id) - books_.data());
 }
+void Cockpit::work(int duty) {
+    if (entry_.field() == Entry::Reading) entry_.leave();
+    for (size_t i = 0; i < books_.size(); ++i) if (books_[i].duty == duty) { book_ = int(i); return; }
+    Running r;
+    r.duty = duty;
+    r.since = r.opened = now_;
+    books_.push_back(r);
+    book_ = int(books_.size()) - 1;
+}
 
-void Cockpit::go(const Sim& sim, int next, const std::string& answer) {
-    if (book_ < 0) return;
+void Cockpit::go(const Sim& sim, int next) {
+    if (book_ < 0 || books_[size_t(book_)].duty) return;
     Running& r = books_[size_t(book_)];
-    const Checklist& list = checklist(r.id);
-    r.done.push_back({list.steps[size_t(r.step)].text, answer});
-    r.step = next >= 0 && next < int(list.steps.size()) ? next : int(list.steps.size()) - 1;
+    const int n = int(checklist(r.id).steps.size());
+    if (!r.done[size_t(r.step)] && next > r.step) r.done[size_t(r.step)] = 1;
+    r.step = std::clamp(next, 0, n - 1);
+    r.done[size_t(r.step)] = 0;
     r.since = sim.time();
-    // A guided checklist opens the page that its next question is about, next to itself
-    const Step& s = list.steps[size_t(r.step)];
-    for (int i = 0; i < kDisplays; ++i) for (int h = 0; h < 2; ++h)
-        if (screens_[size_t(i)].sheet[h] == Sheet::Checklist && s.page != Page::Alarms) { screens_[size_t(i)].sheet[1 - h] = Sheet(int(s.page)); return; }
+}
+
+void Cockpit::key(Sim& sim, char k) {
+    if (!entry_.typing()) return;
+    if (k == 'E') { entry_.leave(); return; }
+    if (k != '\n') { entry_.key(k); workedAt_ = -10; return; }
+    if (entry_.field() == Entry::Reading) {
+        if (entry_.filled(Entry::Reading)) sim.note(entry_.reading(), entry_.value(Entry::Reading), Who::You);
+        const Read done = entry_.reading();
+        entry_.leave();
+        // On to the next line, if that is a number too
+        if (book_ >= 0 && books_[size_t(book_)].duty) {
+            const std::vector<Step>& steps = listOf(sim, books_[size_t(book_)]).steps;
+            for (size_t i = 0; i + 1 < steps.size(); ++i) if (steps[i].kind == Step::Log && steps[i].read == done && steps[i + 1].kind == Step::Log) entry_.begin(Entry::Reading, steps[i + 1].read);
+        }
+    } else entry_.next();
 }
 
 // Somebody did something: mark the switch, open the page they opened, tick off the step
@@ -988,33 +1224,37 @@ void Cockpit::follow(const Sim& sim, const Action& a) {
         toucher_[size_t(a.flip)] = a.who;
         for (size_t i = 0; i < kKnobs.size(); ++i) if (kKnobs[i].does == KnobInfo::Flips && kKnobs[i].flips == a.flip) { pressed_[i] = 0; if (kKnobs[i].guarded) cover_[i] = std::max(cover_[i], 0.02f); }
     }
-    if (a.who != Who::You) {
-        if (a.what == Action::Looked) {
-            const Sheet s = Sheet(int(a.page));
-            for (int i : {2, 1, 3, 0, 4}) for (int h = 0; h < 2; ++h) if (screens_[size_t(i)].sheet[h] == s) { screens_[size_t(i)].since[h] = clock_; return; }
-            screens_[2].sheet[0] = s;
-            screens_[2].since[0] = clock_;
-        }
-        // Did this belong to a checklist? Then it has moved on to there.
-        if (a.what == Action::Flipped || a.what == Action::Tested) for (const Alert& al : sim.panel().alarms()) {
-            const Checklist& list = checklist(al.id);
-            const Running* r = running(al.id);
-            for (size_t k = r ? size_t(r->step) : 0; k < list.steps.size(); ++k) {
-                const Step& s = list.steps[k];
-                const bool match = a.what == Action::Flipped ? s.kind == Step::Flip && s.flip == a.flip && s.on == a.on : s.kind == Step::Test && s.test == a.test;
-                if (!match) continue;
-                read(al.id);
-                books_[size_t(book_)].step = int(k);
-                go(sim, s.yes, name(a.who));
-                return;
-            }
-        }
-        return;
+    if (a.who == Who::You) return;
+    if (a.what == Action::Looked) {
+        const Sheet s = Sheet(int(a.page));
+        for (int i : {2, 1, 3, 0, 4}) for (int h = 0; h < 2; ++h) if (screens_[size_t(i)].sheet[h] == s) { screens_[size_t(i)].since[h] = clock_; return; }
+        screens_[2].sheet[0] = s;
+        screens_[2].since[0] = clock_;
     }
-    if (book_ < 0) return;
-    const Running& r = books_[size_t(book_)];
-    const Step& s = checklist(r.id).steps[size_t(r.step)];
-    if (a.what == Action::Flipped && s.kind == Step::Flip && s.flip == a.flip && s.on == a.on) go(sim, s.yes, "DONE");
+    // Did this belong to a checklist? Then it has moved on to there.
+    if (a.what == Action::Flipped || a.what == Action::Tested) for (const Alert& al : sim.panel().alarms()) {
+        const Checklist& list = checklist(al.id);
+        const Running* r = running(al.id);
+        for (size_t k = r ? size_t(r->step) : 0; k < list.steps.size(); ++k) {
+            const Step& s = list.steps[k];
+            const bool match = a.what == Action::Flipped ? s.kind == Step::Flip && s.flip == a.flip && s.on == a.on : s.kind == Step::Test && s.test == a.test;
+            if (!match) continue;
+            read(al.id);
+            Running& b = books_[size_t(book_)];
+            b.step = int(k);
+            if (a.what == Action::Flipped) go(sim, s.yes);
+            return;
+        }
+    }
+    // Or to the timeline?
+    if (a.what != Action::Looked) for (const Duty& q : sim.duties()) {
+        if (!q.open() && sim.time() - q.ended > 1) continue;
+        for (const Step& s : routine(q.work).steps) {
+            const bool match = (a.what == Action::Flipped && s.kind == Step::Flip && s.flip == a.flip) || (a.what == Action::Tested && s.kind == Step::Test && s.test == a.test) ||
+                               (a.what == Action::Noted && s.kind == Step::Log && !sim.notes().empty() && s.read == sim.notes().back().read) || (a.what >= Action::Loaded && q.work == Work::Burn);
+            if (match) { work(q.id); return; }
+        }
+    }
 }
 
 Cockpit::Place Cockpit::show(int display, int half, Sheet s) {
@@ -1033,6 +1273,12 @@ Cockpit::Place Cockpit::placeOf(const Action& a) const {
         if (a.what == Action::Flipped && k.does == KnobInfo::Flips && k.flips == a.flip) return onKnob(k);
         if (a.what == Action::Acknowledged && k.does == KnobInfo::Acknowledges) return onKnob(k);
         if (a.what == Action::Silenced && k.does == KnobInfo::Silences) return onKnob(k);
+    }
+    if (a.what >= Action::Noted) {
+        const int tag = a.what == Action::Noted ? kNoteTag : a.what == Action::Loaded ? kLoadTag : a.what == Action::Turned ? kTurnTag : a.what == Action::Enabled ? kEnableTag : kStopTag;
+        for (int i : {2, 1, 3, 0, 4}) for (const Hit& h : screens_[size_t(i)].hits) if (h.tag == tag) return onGlass(i, h.area.x + h.area.width / 2, h.area.y + h.area.height / 2);
+        if (a.what != Action::Noted) for (int i : {2, 1, 3, 0, 4}) for (int h = 0; h < 2; ++h) if (screens_[size_t(i)].sheet[h] == Sheet::Burn) return onGlass(i, 200, (h + 0.8) * kHalf);
+        return onGlass(1, kDisplayPxW * 0.7, 1.6 * kHalf);
     }
     // No lever for it: a button on a display
     const Sheet page = Sheet(int(a.what == Action::Tested ? info(a.test).page : a.what == Action::Flipped ? info(a.flip).page : a.page));
@@ -1055,6 +1301,7 @@ void Cockpit::hold(Switch s, double seconds) {
 
 void Cockpit::update(const Sim& sim, double dt, bool watching) {
     clock_ += dt;
+    now_ = sim.time();
     const Panel& p = sim.panel();
     if (liftoff_ < 0) for (const Event& e : sim.events()) if (e.type == EventType::Liftoff && !e.secret) { liftoff_ = e.time; break; }
     for (; seen_ < p.log().size(); ++seen_) follow(sim, p.log()[seen_]);
@@ -1064,6 +1311,14 @@ void Cockpit::update(const Sim& sim, double dt, bool watching) {
         for (const Alert& a : p.alarms()) if (a.active && (!worst || a.level < worst->level)) worst = &a;
         if (worst) read(worst->id);
     }
+    if (book_ < 0) for (const Duty& q : sim.duties()) if (q.open()) { work(q.id); break; }         // nothing else on the page: what is due
+    // A switch that a step asks for ticks the step off, wherever it was thrown
+    if (book_ >= 0 && !books_[size_t(book_)].duty) {
+        const Running& r = books_[size_t(book_)];
+        const Step& s = listOf(sim, r).steps[size_t(r.step)];
+        if (!watching && s.kind == Step::Flip && p.isOn(s.flip) == s.on && sim.time() - r.since > 0.8) go(sim, s.yes);
+    }
+    if (book_ >= 0 && books_[size_t(book_)].duty && !sim.duties()[size_t(books_[size_t(book_)].duty - 1)].open() && watching) book_ = -1;
     alertsSeen_ = p.alarms().size();
     for (int i = 0; i < kDisplays; ++i) {
         Display& d = screens_[size_t(i)];
@@ -1286,13 +1541,14 @@ void Cockpit::draw(Hud& hud, const Sim& sim, const Autopilot& pilot, const Playe
                 case Sheet::Docking: docking(d); break;
                 case Sheet::Burn: burn(d); break;
                 case Sheet::Radio: radio(d); break;
+                case Sheet::Timeline: timeline(d); break;
                 case Sheet::Count: break;
             }
             BeginScissorMode(int(x), int(float(h) * kHalf), int(kWide), int(kHalf));     // the pages may have changed it
             // Title: the page, the newest alarm, the time. Touch it for the list of pages.
             const Rectangle title{0, 0, kWide, kTitle};
             const bool fresh = clock_ - s.since[h] < 3;
-            d.fill(title, fresh ? Color{20, 78, 104, 255} : s.active == h ? Color{26, 40, 54, 255} : Color{15, 23, 32, 255});
+            d.fill(title, fresh || clock_ - s.pointed[h] < 1.5 ? Color{20, 78, 104, 255} : s.active == h ? Color{26, 40, 54, 255} : Color{15, 23, 32, 255});
             d.line(0, kTitle, kWide, kTitle, d.hovered(title) ? kInk : kLine, 3);
             for (int k = 0; k < 3; ++k) d.fill({20, 18 + float(k) * 9, 28, 4}, d.hovered(title) ? kInk : kDim);
             d.text(s.menu == h ? "PAGES" : name(s.sheet[h]), 64, 6, 42, kInk);

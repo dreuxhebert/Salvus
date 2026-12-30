@@ -137,8 +137,7 @@ struct Systems {
     double airShip = 20, airCapsule = 8, airLeak = 0;     // kg to refill the cabin with, kg/s lost from the ship's bottle
     double airFlow = 0;                                   // kg/s going into the cabin now
     double cabinHole = 0;                                 // m^2 through the cabin wall
-    bool holeFound = false;
-    std::string holePlace;
+    int holeAt = -1;                                      // the Spot next to it
     double suitOxygen = 150 * 60;                         // s of breathing once the ship has nothing left to give
     double sealedAt = -1;                                 // when the suits are tight, < 0 open
     // Engines and thrusters
@@ -181,13 +180,35 @@ public:
     // The flight deck: what is known on board, and every switch. Works whoever flies.
     const Panel& panel() const { return panel_; }
     void press(Switch s, bool on, Who who);
-    void run(Check c, Who who);                        // start a test. It takes its time
+    void run(Check c, Who who, int place = -1);        // start a test. It takes its time. For the leak: which Spot, else the next one
     void acknowledge(Who who);                         // every alarm: stops the tone and the flashing
     void acknowledge(AlarmId id, Who who);
     void silence(Who who);                             // the tone only
     void look(Page p, Who who);                        // for the log: which page is being read
     void shelter(Who who);                             // docked, hatch open: everybody over to the station, and shut the door
     void choose(Read r, int channel) { panel_.setSource(r, channel); }
+
+    // Burns, in timeline.cpp. Control reads the numbers up, somebody types them in, the computer shows what they
+    // would do, and only an enabled burn starts.
+    void readUp(Pad pad);
+    const Pad& pad() const { return pad_; }
+    BurnNumbers workOut(double time, const Vec3& speed) const;     // what a burn with these numbers would do
+    void load(double time, const Vec3& speed, Who who);
+    void turnToBurn(Who who);
+    bool enable(Who who);                              // false: too early, or nothing loaded
+    void stopBurn(Who who);                            // the burn, or the loaded numbers
+    const Nav& nav() const { return nav_; }
+    bool matches() const;                              // the loaded numbers are the ones that were read up
+    bool flyLoaded(Command& c);                        // whoever steers calls this once a step: true while the computer turns or burns
+    double clock(double t) const { return liftoff_ < 0 ? t : t - liftoff_; }       // the clock on the wall, which starts at liftoff
+
+    // The timeline: what is due, and what has been written down
+    int post(Work w, const std::string& title, double due);
+    void drop(int id);
+    void finish(int id, Who who);
+    const std::vector<Duty>& duties() const { return duties_; }
+    const std::vector<Note>& notes() const { return notes_; }
+    void note(Read r, double value, Who who);
 
     double time() const { return time_; }
     const Scenario& scenario() const { return scenario_; }
@@ -261,6 +282,8 @@ private:
     bool pressed(Switch s) const { return panel_.isOn(s); }
     void flipped(Switch s);                     // the flight computer did it: show it on the panel
     void finishCheck(Check c);
+    void updateNav();                           // timeline.cpp
+    void updateDuties();
     void updatePanel();                         // sensors.cpp: truth into readings, readings into alarms
     void updateAlarms();
     void resetPanel();
@@ -292,6 +315,11 @@ private:
     Gauges gauges_;
     Panel panel_;
     Systems systems_;
+    Pad pad_;
+    Nav nav_;
+    std::vector<Duty> duties_;
+    std::vector<Note> notes_;
+    double liftoff_ = -1;
     Station station_;
     Hazard grain_;                     // the strike of this flight, and where it comes from
     Vec3 grainFrom_;

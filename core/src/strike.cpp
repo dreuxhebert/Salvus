@@ -268,7 +268,7 @@ void Sim::harm(Body& b, const Harm& h) {
         case Harm::Cabin: {
             y.cabinHole += kPi / 4 * h.size * h.size;
             const bool front = h.at.z < 0, left = h.at.x > 0;
-            y.holePlace = std::string(h.at.y > 2.8 ? "above" : h.at.y > 1.6 ? "beside" : "behind") + (front ? (left ? " the pilot's seat" : " the commander's seat") : (left ? " the engineer's seat" : " the specialist's seat"));
+            y.holeAt = int(h.at.y > 3.2 ? Spot::Hatch : front ? (left ? Spot::Pilot : Spot::Commander) : left ? Spot::Engineer : Spot::Specialist);
             say = format("%.0f mm hole in the cabin wall", h.size * 1000);
             break;
         }

@@ -55,6 +55,13 @@ inline void addFlapLoads(const Module& m, double base, const Vec3& v, const Vec3
     for (const Flap& f : m.flaps) addFlapLoad(f, f.deflection, base, v, spin, rho, F, T);
 }
 
+// ---- Burns -------------------------------------------------------------------------------------
+
+constexpr double kJetsOnly = 4;                                  // m/s: smaller burns are left to the thrusters
+void coast(Vec3& r, Vec3& v, double time, double mass);          // fly on without engines, for `time` seconds
+double burnPush(double mass, double rest, bool big, bool mains);
+bool pushBurn(const Body& b, double t, const BurnNumbers& n, const Vec3& direction, const Vec3& left, double& cutAt, Command& c);
+
 // ---- The way home --------------------------------------------------------------------------
 
 constexpr double kMostAside = 110000;       // m the glide home can reach to the side

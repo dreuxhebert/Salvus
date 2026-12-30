@@ -64,7 +64,8 @@ private:
     void ascent(const Sim& sim, const Autopilot& pilot);
     void trouble(const Sim& sim, const Autopilot& pilot);
     void polls(const Autopilot& pilot);
-    void burns(const Autopilot& pilot);
+    void burns(const Sim& sim, const Autopilot& pilot, bool byHand);
+    void timeline(const Sim& sim);
     void station(const Sim& sim, const Autopilot& pilot);
     void homeward(const Sim& sim, const Autopilot& pilot);
     void link(const Sim& sim, double dt);
@@ -81,9 +82,11 @@ private:
     struct Known {
         size_t events = 0, stops = 0;             // of the sim's list: what the cabin and what the radio has dealt with
         bool emergency = false, leak = false, fire = false, thin = false, booster = true, weak = false, thinking = false;
-        bool tight = false, holding = false;
+        bool holding = false;
         int lost = 0, unanswered = 0, called = -1;
-        std::string burn, burned;
+        std::string burned;
+        int pad = 0, loaded = 0;                  // number of the burn that was read up, and of the one that was seen in the computer
+        size_t notes = 0;
         double decision = -1, jolt = -1, liftoff = -1;
         Phase phase = Phase::Countdown;
         CapsulePhase capsule = CapsulePhase::Attached;

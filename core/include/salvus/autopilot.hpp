@@ -111,6 +111,9 @@ public:
     void show(const Sticks& hands) { sticks_ = hands; }         // while a person flies: what their hands do
     const Goal& goal() const { return goal_; }
     const Vec3& burnLeft() const { return trip_.left; }         // m/s of burn() still to come, inertial
+    // What comes after the work that is due now, as far as anybody can tell, soonest first
+    struct Later { double time = 0; std::string title; };
+    std::vector<Later> outlook(const Sim& sim) const;
     double undockAt() const { return trip_.undockAt; }          // mission seconds, huge until that is planned
     bool fitForHome(const Sim& sim, const Body& b, std::string& why) const;     // would the ship bring everybody home and land?
     Verdict explain(const Sim& sim) const;      // once the flight is over
@@ -160,18 +163,20 @@ private:
     static Near nearStation(const Station& s, const Vec3& pos, const Vec3& vel);
     void flyStation(Sim& sim, const Body& b, Command& c);
     void go(const Sim& sim, Leg leg, Phase phase);
-    void planBurn(const Body& b, const std::string& name, double when, const Vec3& speed);
-    bool flyBurn(const Sim& sim, const Body& b, Command& c);
+    void planBurn(Sim& sim, const Body& b, const std::string& name, double when, const Vec3& speed, bool firm = true);     // `firm`: control reads it up
+    bool flyBurn(Sim& sim, const Body& b, Command& c);
+    void enterBurn(Sim& sim);                                  // the crew types it in, checks it and lets it start
+    void planHome(Sim& sim, const Body& b);                    // the deorbit burn that ends at the base
     Vec3 aimAt(const Sim& sim, Vec3 pos, Vec3 vel, double t, double arrive, const Vec3& target, Vec3* speedThere = nullptr) const;
-    void planBoost(const Sim& sim, const Body& b);
+    void planBoost(Sim& sim, const Body& b);
     void slide(const Sim& sim, const Body& b, Command& c, const Vec3& wanted, bool byHand);
     // Is it still wise? In choices.cpp
     void judgeStation(Sim& sim, const Body& b, Command& c);
     void judgeVisit(Sim& sim);
     int lastOnes(const Sim& sim, std::string& what) const;     // how many things have no spare left
     double dockAt(const Sim& sim) const;                       // mission seconds of the first touch, if all goes well
-    void depart(const Sim& sim, const Body& b);
-    void burnMissed(const Sim& sim, const Trip& before, Phase phase);
+    void depart(Sim& sim, const Body& b);
+    void burnMissed(Sim& sim, const Trip& before, Phase phase);
     void turnBack(Sim& sim, const Body& b, const std::string& why);
     bool travelling() const { return phase_ >= Phase::Phasing && phase_ <= Phase::Departing; }
     bool circling() const { return travelling() || phase_ == Phase::Orbit; }
@@ -186,8 +191,14 @@ private:
 
     // Trouble in orbit, in procedures.cpp. The crew reads the panel, works through the book step by
     // step like people do, and works out how long everything lasts. It never sees a cause.
-    struct Job { AlarmId id; int step = 0; double ready = 0; bool asked = false; };
+    struct Job { AlarmId id; int step = 0; double ready = 0; bool asked = false; int listened = 0; };
     void workThePanel(Sim& sim);
+    static int loudest(const Panel& p);
+    // The timeline, in timeline.cpp
+    void keepTime(Sim& sim);               // control: what is due when
+    void workDuties(Sim& sim);             // the crew: do it
+    const Duty* duty(const Sim& sim, Work w) const;            // the last one of its kind
+    bool undone(const Sim& sim, Work w) const;
     void judgeOrbit(Sim& sim, const Body& b, Command& c);
     bool answer(const Sim& sim, Ask a) const;
     // Mission seconds by which the crew must be on the way down, or safe on the station
@@ -223,6 +234,12 @@ private:
     bool divert_ = false;
     double homeAt_ = 1e18;             // mission seconds of the next chance to head for the base
     bool hands_ = true;                // may press switches. False while a person flies
+    bool flying_ = true;               // has the sticks and the flight computer. False while a person flies
+    std::array<int, size_t(Work::Count)> posted_{};    // the last duty of each kind, 0 none yet
+    Leg wasLeg_ = Leg::WaitBoost;
+    double nextRound_ = 1e18;
+    int round_ = 0;
+    double typeAt_ = 0;                // when the crew gets round to entering the burn
     std::vector<Job> jobs_;
     std::array<double, size_t(AlarmId::Count)> workedAt_{};
     double busyUntil_ = 0;             // reading and pressing takes time

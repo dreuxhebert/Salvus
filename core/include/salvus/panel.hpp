@@ -86,23 +86,34 @@ enum class Check;
 // What a question asks, for a crew or an AI that works through the book by itself.
 enum class Ask {
     None, BothBaysHot, BayHot, BayCooling, BoosterAttached,
-    BothCabinFalling, AirFlowHigh, CabinHolds, AirSupplyFalling, MuchAirGoingIn,
+    BothCabinFalling, AirFlowHigh, TimeToSearch, PlaceStandsOut, CabinHolds, AirSupplyFalling, MuchAirGoingIn,
     BothOxygenFalling, BothMethaneFalling, TanksFallAlike, EnginesOff, OxygenGasOpen, MethaneGasOpen, OxygenFalling, MethaneFalling,
     TwoMainsWork, Engine1Failed, Engine2Failed, Engine3Failed, Engine4Failed, Engine5Failed, Engine6Failed, Engine7Failed,   // three mains, four backups
     BusAShort, BusBShort, CellAIdle, CellBIdle, AnyBusAlive, BusALow, BusBLow, Above60, PumpsFine, StillHeating,
     BothGyrosTurn, ThrusterFuelFalling, ThrustersBusy, PushStopped, FuelStopped,
     SeveralLost, InTheAir, TwoMainChutes, FreeOfBooster,
-    PortSensorsAgree, NoseCoverOpen, RingOut
+    PortSensorsAgree, NoseCoverOpen, RingOut, SealHolds
 };
+// One line of a procedure, the way real ones are written: what to do or to look at, with the limits in
+// the text. Whoever works through it reads the gauges and judges. Nothing on board gives the answer.
+
 struct Step {
-    enum Kind { Question, Flip, Test, Wait, End } kind = End;
+    enum Kind {
+        Decide,                                    // read, compare with the limits, go on where they say
+        Flip, Test,                                // move a switch, run a test, each on its own page
+        Log,                                       // write a reading down
+        Load, Turn, Enable,                        // a burn: enter the numbers, turn to it, let it start
+        End                                        // nothing more to do here, or where to go on
+    } kind = End;
     std::string text;
     Page page = Page::Alarms;                      // the page that shows what the step is about
     Switch flip{}; bool on = false;                // Flip: what to set
     Check test{};                                  // Test: what to start
-    int yes = -1, no = -1;                         // the next step. Flip, Test and Wait go on to `yes`
-    Ask ask = Ask::None;                           // Question: what is asked
-    double wait = 0;                               // Question: s to watch the gauges before answering
+    int yes = -1, no = -1;                         // the next step. All but Decide go on to `yes`
+    std::string ifYes, ifNo;                       // Decide: the two findings in words, with their limits
+    Ask ask = Ask::None;                           // Decide: the same for a crew or an AI
+    double wait = 0;                               // Decide: s to watch the gauges first
+    Read read{}; double low = 0, high = 0;         // Log: which reading, and where it should be
 };
 struct Checklist { std::string title; std::vector<Step> steps; };
 const Checklist& checklist(AlarmId id);            // may have a single step that says to keep watching
@@ -140,22 +151,74 @@ const SwitchInfo& info(Switch s);
 
 // ---- Tests: finding out costs time -----------------------------------------------------------
 
+// Places to listen for escaping air, and to put a patch on
+enum class Spot { Hatch, Commander, Pilot, Engineer, Specialist, Count };
+constexpr int kSpots = int(Spot::Count);
+const char* name(Spot s);                          // "the forward hatch", "the pilot's side"
+
 enum class Check { Engines, Thrusters, Shield, FindHole, PatchHole, Chutes, Sensors, Seal, Count };
 struct CheckInfo { const char* id; const char* label; const char* about; Page page; double seconds; };
 const CheckInfo& info(Check c);
 struct CheckState {
     bool running = false, done = false;
     double started = 0, ends = 0;
-    std::string result;                            // what was seen, in words
+    std::string result;                            // what was seen, in words. Never what it means
+    int place = -1;                                // FindHole and PatchHole: where
 };
+
+enum class Who { Computer, Crew, You, Salvus };
+
+// ---- Burns -------------------------------------------------------------------------------------
+
+// The numbers of a burn: when, and how much faster along the orbit, up and to the right. What the
+// computer works out from them is there to check them by.
+struct BurnNumbers {
+    double time = 0;                               // mission seconds of the start
+    Vec3 speed;                                    // m/s ahead, up, right
+    double total = 0, lasts = 0;                   // m/s and s
+    double low = 0, high = 0;                      // km, the orbit afterwards
+    bool engines = false;                          // else the thrusters, which push any way without turning the ship
+};
+// What mission control reads up, to be copied by hand
+struct Pad : BurnNumbers { std::string name; int number = 0; double read = 0; };       // number 0: none yet. `read`: when
+// What is entered in the flight computer. It flies exactly that, right or wrong.
+struct Nav : BurnNumbers {
+    bool loaded = false, turning = false, enabled = false, burning = false, over = false, stopped = false;
+    Vec3 direction, left;                          // inertial; m/s still to come, as the accelerometers count it
+    double cutAt = 0;
+};
+constexpr double kEnableAhead = 15;                // s before the start from when a burn may be enabled
+
+// ---- What is due when ----------------------------------------------------------------------------
+
+enum class Work {
+    Orbit, Thrusters, Engines, Power, Cabin, Fuel, Burn, PortSensors, PortSetup, PullIn, Hatch,
+    BeforeUndocking, Undock, Stow, WayHome, Count
+};
+const Checklist& routine(Work w);                  // the same kind of procedure as for an alarm
+struct Duty {
+    int id = 0;
+    Work work{};
+    std::string title;
+    double opens = 0, due = 0, done = -1;          // mission seconds
+    double ended = -1;                             // done or dropped
+    bool dropped = false;                          // not needed any more
+    Who by = Who::Crew;
+    std::vector<double> ticks;                     // when each step was done, < 0 not yet
+    bool open() const { return done < 0 && !dropped; }
+    // For the count at the end: on time, late, or never done. What was dropped before it was due does not count
+    enum class Mark { None, OnTime, Late, Missed };
+    Mark mark(double now) const { return done >= 0 ? (done <= due ? Mark::OnTime : Mark::Late) : (open() ? now : ended) > due ? Mark::Missed : Mark::None; }
+};
+struct Note { double time = 0; Read read{}; double value = 0; Who who = Who::Crew; bool odd = false; };   // odd: not what the gauge says
+
 
 // ---- Who did what, so that hands and voices can follow -----------------------------------------
 
-enum class Who { Computer, Crew, You, Salvus };
 struct Action {
     double time = 0;
     Who who = Who::Crew;
-    enum What { Flipped, Tested, Acknowledged, Looked, Silenced } what = Flipped;
+    enum What { Flipped, Tested, Acknowledged, Looked, Silenced, Noted, Loaded, Turned, Enabled, Stopped } what = Flipped;
     Switch flip{}; bool on = false;
     Check test{};
     Page page = Page::Flight;                      // where it happened. Looked: the page that was opened
@@ -187,7 +250,13 @@ public:
     double joltSize() const { return joltSize_; }                          // 0..1
     double shieldSeen() const { return shieldSeen_; }                      // share of the heat shield that looked good on camera, < 0 not looked yet
 
-    int suspect(Read r) const { return suspect_[size_t(r)]; }             // the sensor that looked wrong in the last comparison, -1 neither
+    // After a comparison of the sensors: what the flight computer's model of the ship expects a reading to be.
+    // It is only a model. False when that pair agreed
+    bool compared(Read r) const { return suspect_[size_t(r)] >= 0; }
+    double expected(Read r) const { return channels_[size_t(r)][size_t(1 - suspect_[size_t(r)])].value + drift_[size_t(r)]; }
+    int closer(Read r) const;                                              // the sensor nearer to that
+    double heard(Spot s) const { return heard_[size_t(s)]; }              // dB of hiss at that place, < 0 nobody has listened there yet
+    double sealLoss() const { return sealLoss_; }                          // kPa an hour lost between the hatches in the last check, < 0 none
     bool isOn(Switch s) const { return switches_[size_t(s)]; }
     const CheckState& check(Check c) const { return checks_[size_t(c)]; }
     const std::vector<Action>& log() const { return log_; }
@@ -210,7 +279,9 @@ private:
     std::array<bool, size_t(Switch::Count)> switches_{};
     std::array<CheckState, size_t(Check::Count)> checks_{};
     std::vector<Action> log_;
-    double jolt_ = -1, joltSize_ = 0, shieldSeen_ = -1;
+    std::array<double, size_t(Read::Count)> drift_{};
+    std::array<double, size_t(kSpots)> heard_{-1, -1, -1, -1, -1};
+    double jolt_ = -1, joltSize_ = 0, shieldSeen_ = -1, sealLoss_ = -1;
 };
 
 }  // namespace salvus

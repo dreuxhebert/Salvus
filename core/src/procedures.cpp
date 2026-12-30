@@ -47,8 +47,11 @@ bool Autopilot::answer(const Sim& sim, Ask a) const {
         case Ask::BoosterAttached: return p.reading(Read::BoosterOxygen).health != Health::Dead;
         case Ask::BothCabinFalling: return !p.disagree(Read::CabinPressure) && (sim.falling(Read::CabinPressure) > 0.15 || now(Read::CabinPressure) < 95);
         case Ask::AirFlowHigh: return now(Read::CabinAirFlow) > 0.7;
+        case Ask::TimeToSearch: return sim.falling(Read::AirSupply) <= 0 || now(Read::AirSupply) / sim.falling(Read::AirSupply) > 10;
+        case Ask::PlaceStandsOut: return loudest(p) >= 0;
+        case Ask::SealHolds: return p.sealLoss() >= 0 && p.sealLoss() < 2;
         case Ask::CabinHolds: return now(Read::CabinAirFlow) < 0.7 && now(Read::CabinPressure) > 90;
-        case Ask::AirSupplyFalling: return sim.falling(Read::AirSupply) > 0.02;
+        case Ask::AirSupplyFalling: return p.isOn(Switch::Hatch) || sim.falling(Read::AirSupply) > 0.02;
         case Ask::MuchAirGoingIn: return now(Read::CabinAirFlow) > 3;
         case Ask::BothOxygenFalling: return !p.disagree(Read::ShipOxygen) && sim.falling(Read::ShipOxygen) > 0.006;
         case Ask::BothMethaneFalling: return !p.disagree(Read::ShipMethane) && sim.falling(Read::ShipMethane) > 0.006;
@@ -95,6 +98,19 @@ bool Autopilot::answer(const Sim& sim, Ask a) const {
     return false;
 }
 
+// The place that hisses 6 dB more than every other one that has been listened to. -1: none does
+int Autopilot::loudest(const Panel& p) {
+    int best = -1, places = 0;
+    double most = -1, next = -1;
+    for (int i = 0; i < kSpots; ++i) {
+        const double h = p.heard(Spot(i));
+        if (h < 0) continue;
+        ++places;
+        if (h > most) { next = most; most = h; best = i; } else next = std::max(next, h);
+    }
+    return places > 1 && most - next >= 6 ? best : -1;
+}
+
 // ---- Working through the book -------------------------------------------------------------------
 
 void Autopilot::workThePanel(Sim& sim) {
@@ -132,7 +148,8 @@ void Autopilot::workThePanel(Sim& sim) {
             if (k == AlarmId::CabinLow || k == AlarmId::AirFlowHigh) return AlarmId::CabinFalling;
             return k == AlarmId::SpinCreeping ? AlarmId::SpinHigh : k;
         };
-        const bool open = std::any_of(jobs_.begin(), jobs_.end(), [&](const Job& j) { return family(j.id) == family(id); });
+        bool open = false;
+        for (Job& j : jobs_) if (family(j.id) == family(id)) { open = true; if (int(id) < int(j.id)) j = {id}; }       // the worse one has the better book
         const double before = workedAt_[size_t(id)];
         if (!open && (before <= 0 || t - before > 600)) jobs_.push_back({id});
         sim.acknowledge(id, Who::Crew);
@@ -146,7 +163,7 @@ void Autopilot::workThePanel(Sim& sim) {
     if (compared.done && sorted_ < compared.ends) {
         sorted_ = compared.ends;
         pickedAt_ = t;
-        for (int r = 0; r < int(Read::Count); ++r) if (p.suspect(Read(r)) >= 0) sim.choose(Read(r), 1 - p.suspect(Read(r)));
+        for (int r = 0; r < int(Read::Count); ++r) if (p.compared(Read(r))) sim.choose(Read(r), p.closer(Read(r)));
     }
     // Picked the wrong gyro? The stars show how the ship really turns
     if (const Body* b = sim.seen(kStack); b && phase_ != Phase::Docked && circling()) {
@@ -190,7 +207,7 @@ void Autopilot::workThePanel(Sim& sim) {
         busyUntil_ = t + pace;
         if (!job->asked) sim.look(s.page, Who::Crew);
         switch (s.kind) {
-            case Step::Question:
+            case Step::Decide:
                 if (s.wait > 0 && !job->asked) { job->asked = true; job->ready = t + s.wait; return; }
                 job->step = answer(sim, s.ask) ? s.yes : s.no;
                 break;
@@ -203,14 +220,22 @@ void Autopilot::workThePanel(Sim& sim) {
                 break;
             case Step::Test: {
                 const CheckState& c = p.check(s.test);
-                const bool fresh = c.done && t - c.ends < 900 && !(s.test == Check::PatchHole || s.test == Check::FindHole);
-                if (!job->asked && !fresh) { sim.run(s.test, Who::Crew); job->asked = true; job->ready = p.check(s.test).ends + 1; return; }
+                if (s.test == Check::FindHole) {
+                    // Place by place, all the way round: next to the hole it is loud as well. Twice at most
+                    if (c.running) { job->ready = c.ends + 1; return; }
+                    if (!job->asked) { job->asked = true; job->listened = 0; }
+                    if (job->listened == 2 * kSpots || (job->listened == kSpots && loudest(p) >= 0)) { job->step = s.yes; break; }
+                    static const Spot round[] = {Spot::Commander, Spot::Pilot, Spot::Specialist, Spot::Engineer, Spot::Hatch};
+                    sim.run(s.test, Who::Crew, int(round[(job->listened++ + int(5 * whim(uneasy_, 5))) % kSpots]));
+                    job->ready = p.check(s.test).ends + 1;
+                    return;
+                }
+                const bool fresh = c.done && t - c.ends < 900 && c.ends > uneasy_ && s.test != Check::PatchHole;
+                if (!job->asked && !fresh) { sim.run(s.test, Who::Crew, s.test == Check::PatchHole ? loudest(p) : -1); job->asked = true; job->ready = p.check(s.test).ends + 1; return; }
                 job->step = s.yes;
-                // Nobody found the hole: look again, a patch needs a place
-                if (s.test == Check::FindHole && c.result == "Nothing found." && whim(t, 5) < 0.75) job->step = int(&s - list.steps.data());
                 break;
             }
-            case Step::Wait: job->step = s.yes; break;
+            case Step::Log: case Step::Load: case Step::Turn: case Step::Enable: job->step = s.yes; break;      // only on the timeline
             case Step::End:
                 trial_ = Switch::Count;
                 workedAt_[size_t(job->id)] = t;
@@ -228,7 +253,7 @@ void Autopilot::workThePanel(Sim& sim) {
             const Check c = rounds[nextCheck_];
             const CheckState& k = p.check(c);
             if (k.running) { busyUntil_ = t + 3; return; }
-            if (!k.done) { sim.look(info(c).page, Who::Crew); sim.run(c, Who::Crew); busyUntil_ = p.check(c).ends + 2; return; }
+            if (!k.done || k.ends < uneasy_) { sim.look(info(c).page, Who::Crew); sim.run(c, Who::Crew); busyUntil_ = p.check(c).ends + 2; return; }
             ++nextCheck_;
         }
     }

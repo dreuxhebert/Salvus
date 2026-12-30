@@ -110,6 +110,7 @@ std::string aloud(std::string s) {
 
 // What a test found, read out with a stop after each item
 std::string readOut(Check c, std::string s) {
+    for (size_t at; c == Check::Seal && (at = s.find(" kPa")) != std::string::npos;) s.replace(at, 4, " kilopascals");
     if (c == Check::Sensors || c == Check::Thrusters)
         for (const auto& [from, to] : {std::pair{": ", ". "}, {", or", " or"}, {" one,", " one"}, {", ", ". "}, {" and more", ". And more"}}) for (size_t at; (at = s.find(from)) != std::string::npos;) s.replace(at, std::strlen(from), to);
     return s;
@@ -117,6 +118,29 @@ std::string readOut(Check c, std::string s) {
 
 // Every point where control has to say go: what the crew asks, and what the answer is about
 struct PollWords { const char* ask; const char* what; };
+// The work on the timeline, as the crew reports it and as control asks for it
+struct WorkWords { const char* done; const char* late; };
+const WorkWords kWork[] = {
+    {"Orbit check is done.", "We're still waiting for your orbit check."}, {"", "We're still waiting for the thruster test."}, {"", "We're still waiting for the engine test."},
+    {"Power and cooling check is done.", "We're still waiting for the power and cooling check."}, {"Cabin air check is done.", "We're still waiting for the cabin air check."}, {"Tank and fuel check is done.", "We're still waiting for the tank and fuel check."},
+    {"", ""}, {"", "We're still waiting for you to compare the docking sensors."}, {"Docking gear is ready.", "The docking gear should be ready by now."},
+    {"", "The leak check should be done by now."}, {"", "The station is waiting for you to open the hatch."}, {"", "We're still waiting for the tests before undocking."},
+    {"", "You should have undocked by now."}, {"Docking gear is stowed.", "Your docking gear is still out. Stow it."}, {"We're ready for the way home.", "You should be ready for the way home by now."}};
+static_assert(std::size(kWork) == size_t(Work::Count));
+
+// Numbers for a burn, the way they are read up: start, three speeds, how long
+std::string numbers(const Sim& sim, const Pad& pad) {
+    const int at = int(std::lround(std::max(0.0, sim.clock(pad.time))));
+    const int lasts = int(std::lround(std::max(1.0, pad.lasts)));
+    auto many = [](int n) { return n == 1 ? "" : "s"; };
+    char b[240];
+    std::snprintf(b, sizeof b, "Start at %d hour%s, %d minute%s, %d second%s. Ahead %.2f. Up %.2f. Right %.2f. It lasts %d second%s.", at / 3600, many(at / 3600), at / 60 % 60, many(at / 60 % 60), at % 60, many(at % 60),
+                  pad.speed.x, pad.speed.y, pad.speed.z, lasts, many(lasts));
+    std::string s = b;
+    for (size_t p; (p = s.find("-0.00")) != std::string::npos;) s.erase(p, 1);
+    return s;
+}
+
 const PollWords kPolls[] = {
     {"Control, Salvus. Ready to leave the parking orbit.", "to climb to the station"}, {"Control, Salvus. Ready for the approach.", "for the approach"},
     {"Control, Salvus. Holding. Ready to come inside two hundred meters.", "to enter the keep out zone"}, {"Control, Salvus. Holding at twenty meters. Ready to dock.", "for docking"},
@@ -193,13 +217,32 @@ std::vector<std::pair<Voice, std::string>> Talk::rehearsal() {
     for (const char* s : {"Contact. No capture. Backing off.", "Stopped. Off the line! A little off, correcting. On the line.", "Bruised, but still here.", "All good here.", "The booster is still attached!",
                           "Small parachutes are out.", "Main parachutes open. Hang on.", "Thrusters on. Engines on."}) all.push_back({Voice::Pilot, s});
     all.push_back({Voice::Engineer, "A parachute just tore!"});
-    for (int i = 0; i < int(Read::Count); ++i) for (const char* side : {" A.", " B."}) all.push_back({Voice::Engineer, info(Read(i)).label + std::string(side)});
-    all.push_back({Voice::Engineer, readOut(Check::Sensors, "Does not fit the rest: Range B and more.")});
+    for (int i = 0; i < int(Read::Count); ++i) all.push_back({Voice::Engineer, info(Read(i)).label + std::string(".")});
+    all.push_back({Voice::Engineer, readOut(Check::Sensors, "These pairs differ: Range and more.")});
+    all.push_back({Voice::Engineer, readOut(Check::Sensors, "Every pair agrees.")});
+    for (const WorkWords& w : kWork) {
+        if (*w.done) all.push_back({Voice::Commander, std::string("Control, Salvus. ") + w.done});
+        if (*w.late) all.push_back({Voice::Control, std::string("Salvus, Control. ") + w.late});
+    }
+    for (const char* name : {"Boost", "Midcourse", "Climb", "Close", "Coelliptic", "Transfer", "Approach", "Departure", "Deorbit"}) {
+        for (const char* s : {"Start at 1 hour, 1 minute, 1 second. Ahead -1.0. Up 1.0. Right 1.0. It lasts 1 second.", "Start at 2 hours, 2 minutes, 2 seconds. Ahead -1.0. Up 1.0. Right 1.0. It lasts 2 seconds."}) {
+            const std::string said = std::string("Numbers for the ") + name + " burn. " + s;
+            all.push_back({Voice::Control, "Salvus, Control. " + said});
+            all.push_back({Voice::Pilot, "Copy. " + said});
+        }
+        for (const char* on : {"Engines on.", "Thrusters on."}) all.push_back({Voice::Pilot, std::string(name) + " burn. " + on});
+    }
+    for (const char* s : {"Salvus, Control. We see your numbers in the computer. They match ours.", "Salvus, Control. Stop. Your numbers do not match ours. Check every line before you enable.", "Salvus, Control. One minute to the burn, and we see nothing in your computer.",
+                          "Salvus, Control. That number is not what we see. Read the gauge again.", "Salvus, Control. Copy, thank you.", "Salvus, Control. Copy. That took a while. Keep an eye on the timeline.",
+                          "Salvus, Control. That is too much. Leave the hatch shut and run the check again.", "Salvus, Control. Copy, burn stopped. Tell us what you see.", "Salvus, Control. We saw no burn. We'll work out new numbers."}) all.push_back({Voice::Control, s});
+    for (const char* s : {"Control, Salvus. Leak check is done. 5.0 kilopascals an hour lost between the hatches.", "The hooks are not closed, so there is nothing to seal."}) all.push_back({Voice::Engineer, s});
     for (const char* group : {"A", "B", "C", "D"}) all.push_back({Voice::Engineer, readOut(Check::Thrusters, std::string("No push, or a weak one, from group ") + group + ", A, B, C, D.")});
     for (const char* s : {"No good answer from main 1, main 2, backup 3.", "No good answer from backup 3.", "A crater and a few chipped tiles.", "The patch sits, but it still whistles a little.", "Nothing to patch. Find the hole first.", "No picture. The hull camera hangs on bus B.",
                           "No answer from any engine: the ship has no power.", "4 of 2 small and 3 of 3 large ones answer."}) all.push_back({Voice::Engineer, s});
-    for (const char* where : {"above", "beside", "behind"}) for (const char* seat : {"pilot", "commander", "engineer", "specialist"})
-        all.push_back({Voice::Engineer, std::string("Found it: a hole ") + where + " the " + seat + "'s seat, about 5 mm across."});
+    for (int i = 0; i < kSpots; ++i) {
+        all.push_back({Voice::Engineer, std::string("50 decibels at ") + name(Spot(i)) + "."});
+        all.push_back({Voice::Engineer, std::string("Control, Salvus. The patch is on at ") + name(Spot(i)) + "."});
+    }
     // Rare decisions, and the reasons for a no go, which both the commander and control may read out
     for (const char* what : {"oxygen", "methane", "air", "cooling", "thruster fuel"}) {
         const std::string it = std::string("The ") + what;
@@ -214,7 +257,8 @@ std::vector<std::pair<Voice, std::string>> Talk::rehearsal() {
     for (const char* why : {"The heat shield is missing too many tiles.", "Too few engines are left to land on.", "Fewer than three thruster groups answer.", "No computer in the ship is running.", "There is too little left in the tanks to land.",
                             "There is too little thruster fuel for the way down.", "The engine bay is hot.", "Fewer than three thruster groups answer, so the ship could not stop or turn for certain.", "No engine answers.",
                             "There is too little thruster fuel to stop and back away.", "A tank is losing too much. The jet from the leak would push the ship about next to the station.", "Neither docking sensor sees the port.",
-                            "The two docking sensors tell different stories.", "The seal leaks."})
+                            "The two docking sensors tell different stories.", "The seal leaks.",
+                            "The engine and thruster tests are not done yet.", "The docking sensors have not been compared yet.", "The docking gear is not ready."})
         for (Voice who : {Voice::Commander, Voice::Control}) all.push_back({who, why});
     for (const char* s : {"The ship swings, so that was the wrong gyro. Taking the other one.", "It can still reach the station, and the crew is safe there.", "The ship goes back to the port.", "The ship stays away from the station and turns back.", "Nobody goes home in this ship. The crew stays on the station and waits for another one.",
                           "The ship's engine bay is burning. Everyone to the station, hatch shut, and let go of the ship before it hurts the station.", "The leak in the cabin will not close, and the station loses its air through it. The crew stays on the station and shuts the hatch.",
@@ -314,7 +358,7 @@ void Talk::listenIn(const Sim& sim, const Autopilot& pilot, Flier inCharge) {
     if (sim.scenario().strike) {            // the finished mission. The older ones have no radio
         ascent(sim, pilot);
         trouble(sim, pilot);
-        if (sim.station()) { polls(pilot); burns(pilot); station(sim, pilot); }
+        if (sim.station()) { polls(pilot); burns(sim, pilot, inCharge == Flier::You); timeline(sim); station(sim, pilot); }
         homeward(sim, pilot);
     }
     known_.phase = pilot.phase();
@@ -459,14 +503,20 @@ void Talk::trouble(const Sim& sim, const Autopilot& pilot) {
         break;
     }
     // What a search or a test found goes down to the ground, in the words of the display
-    static const char* const tests[] = {"Engine test. ", "Thruster test. ", "Heat shield camera. ", "Leak search. ", "About the patch. ", "Parachute test. ", "Sensor check. ", "Seal check. "};
+    static const char* const tests[] = {"Engine test. ", "Thruster test. ", "Heat shield camera. ", "", "", "Parachute test. ", "Sensor check. ", "Seal check. "};
     static_assert(std::size(tests) == size_t(Check::Count));
     for (int i = 0; i < int(Check::Count); ++i) {
         const CheckState& c = p.check(Check(i));
         if (!c.done || c.ends == known_.checks[size_t(i)]) continue;
         known_.checks[size_t(i)] = c.ends;
         if (now_ - c.ends > 10 || c.result.empty() || !p.ship()) continue;
-        if (Check(i) == Check::Seal) continue;                 // told when the hooks and the hatch are talked about
+        if (Check(i) == Check::FindHole) { say(V::Engineer, c.result); continue; }          // one of five places. That is for the cabin
+        if (Check(i) == Check::Seal) {
+            const bool much = p.sealLoss() >= 2;
+            talk({{V::Engineer, true, "Control, Salvus. Leak check is done. " + readOut(Check::Seal, c.result)},
+                  {V::Control, true, much ? "Salvus, Control. That is too much. Leave the hatch shut and run the check again." : "Salvus, Control. Copy, thank you."}}, 1, 90);
+            continue;
+        }
         talk({{V::Engineer, true, std::string("Control, Salvus. ") + tests[i] + readOut(Check(i), c.result)}, {V::Control, true, pick({"Salvus, Control. Copy that.", "Salvus, Control. Understood.", "Salvus, Control. Copy, we have it."})}}, 1, 40);
     }
     if (pilot.diverted() && once("divert")) call(V::Control, "Salvus, Control. Copy, you're coming down early. Recovery teams are moving to where you will land.");
@@ -486,23 +536,56 @@ void Talk::polls(const Autopilot& pilot) {
     }
 }
 
-// The ground reads up the numbers, the pilot reads them back
-void Talk::burns(const Autopilot& pilot) {
+// The ground reads up the numbers, the pilot reads them back, somebody types them in, and the ground looks at that too
+void Talk::burns(const Sim& sim, const Autopilot& pilot, bool byHand) {
     const Burn& b = pilot.burn();
+    const Pad& pad = sim.pad();
+    const Nav& nav = sim.nav();
+    if (pad.number > 0 && known_.pad != pad.number) {
+        known_.pad = pad.number;
+        const std::string said = "Numbers for the " + pad.name + " burn. " + numbers(sim, pad);
+        if (now_ - pad.read < 30 && pad.time - now_ > 60) talk({{V::Control, true, "Salvus, Control. " + said}, {V::Pilot, true, "Copy. " + said, 0.7}}, 1, 200);
+    }
+    if (pad.number > 0 && !b.over && b.name == pad.name) {
+        const std::string id = "pad " + std::to_string(pad.number);
+        if (nav.loaded && !nav.burning && !nav.over) {
+            if (sim.matches()) { if (known_.loaded != pad.number) { known_.loaded = pad.number; call(V::Control, "Salvus, Control. We see your numbers in the computer. They match ours."); } }
+            else {                                             // told when they go in, and once more just before it counts
+                char in[80];
+                std::snprintf(in, sizeof in, " %.0f %.2f %.2f %.2f", nav.time, nav.speed.x, nav.speed.y, nav.speed.z);
+                known_.loaded = 0;
+                if (once(id + in) || (pad.time - now_ < 90 && once(id + in + " last"))) call(V::Control, "Salvus, Control. Stop. Your numbers do not match ours. Check every line before you enable.", 2);
+            }
+        } else if (byHand && !nav.loaded && pad.time - now_ < 62 && pad.time - now_ > 40 && !b.burning && once(id + " none")) call(V::Control, "Salvus, Control. One minute to the burn, and we see nothing in your computer.");
+    }
+    if (nav.stopped && once("stopped " + std::to_string(int(nav.time)))) call(V::Control, "Salvus, Control. Copy, burn stopped. Tell us what you see.");
     if (b.name.empty()) return;
     const std::string id = "burn " + b.name + " " + std::to_string(int(b.time / 60));
-    const std::string size = b.wanted < 10 ? print("%.1f meters per second.", b.wanted) : print("%.0f meters per second.", b.wanted);
-    if (!b.burning && !b.over && b.time - now_ < 600 && b.time - now_ > 40 && known_.burn != b.name) {
-        known_.burn = b.name;
-        talk({{V::Control, true, "Salvus, Control. Your next burn: " + b.name + ". " + size}, {V::Pilot, true, "Copy. " + b.name + ". " + size, 0.7}}, 1, 90);
-    }
     if (b.burning && b.wanted > 1 && once(id + " on")) say(V::Pilot, b.name + " burn. " + (b.engines ? "Engines on." : "Thrusters on."));
+    if (b.over && b.done < 0.05 * b.wanted && b.wanted > 1 && known_.burned != b.name) { known_.burned = b.name; call(V::Control, "Salvus, Control. We saw no burn. We'll work out new numbers."); }
     if (b.over && b.wanted > 1 && known_.burned != b.name) {
         known_.burned = b.name;
         const double off = b.done - b.wanted;
         const bool good = std::abs(off) < 0.3 + 0.01 * b.wanted;
         talk({{V::Pilot, true, "Control, Salvus. Burn complete. " + print(b.wanted < 10 ? "%.1f of %.1f." : "%.0f of %.0f.", b.done, b.wanted)},
               {V::Control, true, good ? pick({"Salvus, Control. Good burn.", "Salvus, Control. Copy. Right on the numbers.", "Salvus, Control. Copy, good burn."}) : off < 0 ? "Salvus, Control. Copy, a little short. We'll make up for it in the next one." : "Salvus, Control. Copy, a little long. We'll take it out in the next one."}}, 1, 90);
+    }
+}
+
+// The ground has the same timeline and asks when something on it is late
+void Talk::timeline(const Sim& sim) {
+    for (const Duty& d : sim.duties()) {
+        const WorkWords& w = kWork[size_t(d.work)];
+        const std::string id = "duty " + std::to_string(d.id);
+        if (d.open() && now_ > d.due + 20 && *w.late && once(id + " late")) call(V::Control, std::string("Salvus, Control. ") + w.late);
+        if (d.done >= 0 && now_ - d.done < 20 && *w.done && once(id + " done")) {
+            const bool late = d.done > d.due + 20;
+            talk({{V::Commander, true, std::string("Control, Salvus. ") + w.done}, {V::Control, true, late ? "Salvus, Control. Copy. That took a while. Keep an eye on the timeline." : "Salvus, Control. Copy, thank you."}}, late ? 1 : 0, 60);
+        }
+    }
+    for (; known_.notes < sim.notes().size(); ++known_.notes) {
+        const Note& n = sim.notes()[known_.notes];
+        if (n.odd && now_ - n.time < 20) call(V::Control, "Salvus, Control. That number is not what we see. Read the gauge again.");
     }
 }
 
@@ -547,8 +630,6 @@ void Talk::station(const Sim& sim, const Autopilot& pilot) {
             default: break;
         }
     }
-    if (sim.station()->tight && !known_.tight) call(V::Engineer, "Control, Salvus. The leak check is good. The seal holds.");
-    known_.tight = sim.station()->tight;
     // A change of plan goes down to the ground
     const std::string& plan = pilot.decision();
     if (now_ - pilot.decisionTime() < 60) {
@@ -569,12 +650,11 @@ void Talk::homeward(const Sim& sim, const Autopilot& pilot) {
     const bool onShip = home == sim.stack();
     if (onShip && f == Phase::Deorbit && known_.phase != f && once("deorbit")) {
         const bool asked = std::any_of(pilot.polls().begin(), pilot.polls().end(), [](const Poll& q) { return q.gate == Gate::Deorbit; });
-        if (asked) say(V::Pilot, "Deorbit burn. Engines on.");
-        else talk({{V::Control, true, "Salvus, Control. You are go for the deorbit burn."}, {V::Commander, true, "Go for the deorbit burn. Engines on.", 0.7}});
+        if (!asked) talk({{V::Control, true, "Salvus, Control. You are go for the deorbit burn."}, {V::Commander, true, "Copy. Go for the deorbit burn.", 0.7}});
     }
     if (onShip && f == Phase::Entry && known_.phase == Phase::Deorbit && once("burned"))
-        talk({{V::Pilot, true, "Control, Salvus. Burn complete. We are on our way down."},
-              {V::Control, true, "Salvus, Control. Good burn. We will lose you in the heat for some minutes. Talk to you on the other side."}}, 1, 120);
+        talk({{V::Commander, true, "Control, Salvus. We are on our way down."},
+              {V::Control, true, "Salvus, Control. Copy. We will lose you in the heat for some minutes. Talk to you on the other side."}}, 1, 120);
     // Glowing air round the ship: no radio
     if (!linked_ && home->heatFlux > 60000 && once("blackout")) say(V::Commander, "We've lost the radio. That's normal in here.", 0);
     if (linked_ && lostAt_ > 0 && home->heatFlux < 60000 && !home->atRest() && once("back"))

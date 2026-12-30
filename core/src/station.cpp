@@ -126,7 +126,7 @@ void Sim::meetStation(Body& b) {
         if (speed < 0.25) return;
         station_.hull = std::max(0.0, station_.hull - 0.10 * std::pow(speed, 1.5));
         m.hull -= 0.07 * std::pow(speed, 1.5);
-        if (m.kind == ModuleKind::Capsule && speed > 1.5) { systems_.cabinHole += 2e-6 * speed * speed; systems_.holePlace = "around the forward hatch"; }
+        if (m.kind == ModuleKind::Capsule && speed > 1.5) { systems_.cabinHole += 2e-6 * speed * speed; systems_.holeAt = int(Spot::Hatch); }
         emit(EventType::Damage, b, format("The ship ran into the station at %.1f m/s", speed));
         if (speed > 6) m.hull = 0;
     };

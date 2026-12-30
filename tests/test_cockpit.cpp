@@ -94,7 +94,7 @@ TEST_CASE("no checklist leads nowhere") {
             CHECK_FALSE(s.text.empty());
             if (s.kind == Step::End) { ends = true; continue; }
             open.push_back(s.yes);
-            if (s.kind == Step::Question) open.push_back(s.no);
+            if (s.kind == Step::Decide) open.push_back(s.no);
         }
         CHECK(ends);
     }

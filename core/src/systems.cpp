@@ -13,6 +13,11 @@ constexpr double kBreathing = 0.0002;      // kg/s four people use
 constexpr double kSuitFlow = 0.0012;       // kg/s four sealed suits draw from the ship
 constexpr double kSealTime = 45;           // s to shut four visors and check them
 constexpr double kOneLoop = 3.6e-4;        // share of the heat above freezing one loop carries off per second
+bool nextTo(Spot a, Spot b) {
+    if (a > b) std::swap(a, b);
+    if (a == Spot::Hatch) return b == Spot::Commander || b == Spot::Pilot;
+    return (a == Spot::Commander && (b == Spot::Pilot || b == Spot::Specialist)) || (a == Spot::Pilot && b == Spot::Engineer);
+}
 constexpr double kBatteryLife = 4 * 3600;  // s, the backup computer and the fans on the capsule battery
 }  // namespace
 
@@ -155,14 +160,22 @@ void Sim::press(Switch s, bool on, Who who) {
     if (s == Switch::BackupSplit) stagingJammed_ = false;
 }
 
-void Sim::run(Check c, Who who) {
+void Sim::run(Check c, Who who, int place) {
     CheckState& k = panel_.checks_[size_t(c)];
     if (k.running) return;
     double lasts = info(c).seconds;
-    if (c == Check::FindHole) lasts = luck_.range(120, 420);
+    if (c == Check::FindHole || c == Check::PatchHole) {
+        // One pair of hands
+        if (panel_.check(c == Check::FindHole ? Check::PatchHole : Check::FindHole).running) return;
+        for (int i = 0; place < 0 && i < kSpots; ++i) if (panel_.heard_[size_t(i)] < 0) place = i;
+        if (place < 0 || place >= kSpots) place = 0;
+        if (c == Check::FindHole) lasts *= luck_.range(0.8, 1.4);
+    }
     if (c == Check::Shield && pressed(Switch::PowerSaver)) lasts *= 1.5;
+    if (c == Check::Seal && station_.link != Link::Hooked) lasts = 2;                // the test finds out at once that the hooks are still open
     k = {};
     k.running = true;
+    k.place = place;
     k.started = time_;
     k.ends = time_ + lasts;
     Action a;
@@ -216,18 +229,29 @@ void Sim::finishCheck(Check c) {
             say = panel_.shieldSeen_ > 0.97 ? "Every tile is where it belongs." : panel_.shieldSeen_ > 0.8 ? "A crater and a few chipped tiles."
                 : panel_.shieldSeen_ > 0.55 ? "A hole through the tiles, about as wide as a hand." : "A large patch of tiles is gone. Bare metal shows.";
             break;
-        case Check::FindHole:
-            if (y.cabinHole > 0 && luck_.chance(0.85)) {
-                y.holeFound = true;
-                say = "Found it: a hole " + y.holePlace + format(", about %.0f mm across.", std::max(1.0, std::sqrt(y.cabinHole * 4 / kPi) * 1000 * luck_.range(0.8, 1.25)));
-            } else say = "Nothing found.";
+        case Check::FindHole: {
+            // Fans and pumps hum everywhere. A hole hisses, the louder the bigger, and a little of it carries to the places next to it
+            const int place = panel_.checks_[size_t(c)].place;
+            double loud = luck_.range(35, 40);
+            if (y.cabinHole > 0) {
+                const double hiss = 52 + 16 * std::log10(std::max(0.6, std::sqrt(y.cabinHole * 4 / kPi) * 1000));
+                if (place == y.holeAt) loud = luck_.chance(0.88) ? hiss + luck_.range(-2, 2) : loud + 3;      // now and then a locker is in the way
+                else if (nextTo(Spot(place), Spot(y.holeAt))) loud = std::max(loud, hiss - luck_.range(11, 15));
+            }
+            panel_.heard_[size_t(place)] = loud;
+            say = format("%.0f decibels at ", loud) + name(Spot(place)) + ".";
             break;
-        case Check::PatchHole:
-            if (!y.holeFound) { say = "Nothing to patch. Find the hole first."; return; }
-            if (luck_.chance(0.85)) { y.cabinHole = 0; say = "The patch holds."; }
-            else { y.cabinHole *= 0.15; say = "The patch sits, but it still whistles a little."; }
-            y.holeFound = y.cabinHole > 0;
+        }
+        case Check::PatchHole: {
+            // Whether it holds shows on the pressure and the flow
+            const int place = panel_.checks_[size_t(c)].place;
+            say = std::string("The patch is on at ") + name(Spot(place)) + ".";
+            panel_.heard_.fill(-1);
+            if (y.cabinHole <= 0 || place != y.holeAt) break;
+            y.cabinHole = luck_.chance(0.85) ? 0 : y.cabinHole * 0.15;
+            if (y.cabinHole <= 0) y.holeAt = -1;
             break;
+        }
         case Check::Chutes: {
             int small = 0, large = 0;
             for (size_t i = 0; i < 5; ++i) {
@@ -246,14 +270,19 @@ void Sim::finishCheck(Check c) {
                 // Which of the two is wrong takes judgement, and judgement can be wrong
                 const int liar = y.sensors[r][0].kind != Systems::Fine ? 0 : 1;
                 panel_.suspect_[r] = luck_.chance(0.88) ? liar : 1 - liar;
-                if (found++ < 3) names += (found > 1 ? ", " : "") + std::string(info(Read(r)).label) + (panel_.suspect_[r] ? " B" : " A");
+                const double apart = panel_.channels_[r][0].value - panel_.channels_[r][1].value;
+                panel_.drift_[r] = 0.12 * apart * (panel_.suspect_[r] ? 1 : -1) * std::sin(time_);
+                if (found++ < 3) names += (found > 1 ? ", " : "") + std::string(info(Read(r)).label);
             }
-            say = found ? "Does not fit the rest: " + names + (found > 3 ? " and more." : ".") : "Every pair agrees.";
+            say = found ? "These pairs differ: " + names + (found > 3 ? " and more." : ".") : "Every pair agrees.";
             break;
         }
         case Check::Seal:
-            station_.tight = station_.link == Link::Hooked;
-            say = station_.tight ? "The seal is tight." : "The hooks are not closed, so there is nothing to seal.";
+            if (station_.link != Link::Hooked) { station_.tight = false; panel_.sealLoss_ = -1; say = "The hooks are not closed, so there is nothing to seal."; break; }
+            // A cold seal sometimes takes a second try
+            panel_.sealLoss_ = luck_.chance(panel_.sealLoss_ < 0 ? 0.92 : 0.99) ? luck_.range(0.1, 0.7) : luck_.range(3, 9);
+            station_.tight = panel_.sealLoss_ < 2;
+            say = format("%.1f kPa an hour lost between the hatches.", panel_.sealLoss_);
             break;
         case Check::Count: break;
     }

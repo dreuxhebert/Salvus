@@ -40,8 +40,9 @@ TEST_CASE("control clears the launch, and every call from the ground is answered
 
 TEST_CASE("the station and control talk the ship in, and the way home is asked for") {
     const std::vector<Said> all = listen(5, 1e9, "station", true);
+    if (std::getenv("SALVUS_SHOW")) for (const Said& s : all) std::cout << int(s.time) << "  " << name(s.who) << (s.radio ? " (radio): " : ": ") << s.text << "\n";
     size_t at = 0;                                   // in this order
-    for (const char* part : {"We are in orbit", "go to climb to the station", "Salvus, Station. We hear you", "go for the approach", "the sticks are yours", "go for docking", "1 meter.", "We see capture", "The seal holds", "go to open the hatch", "the last box", "go for undocking", "We're free"}) {
+    for (const char* part : {"We are in orbit", "go to climb to the station", "Numbers for the Boost burn", "They match ours", "Salvus, Station. We hear you", "go for the approach", "the sticks are yours", "go for docking", "1 meter.", "We see capture", "Leak check is done", "go to open the hatch", "the last box", "go for undocking", "We're free"}) {
         while (at < all.size() && all[at].text.find(part) == std::string::npos) ++at;
         CHECK_MESSAGE(at < all.size(), part);
     }

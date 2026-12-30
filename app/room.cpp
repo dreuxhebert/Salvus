@@ -66,8 +66,8 @@ std::vector<KnobInfo> listKnobs() {
 
 const std::array<Mount, kDisplays> kDisplayAt{sideOf(-1), on(kConsole, -0.430, 0), kConsole, on(kConsole, 0.430, 0), sideOf(1)};
 const std::array<Sheet, kSheets> kPageKeyOrder{Sheet::Flight, Sheet::Orbit, Sheet::Burn, Sheet::Docking, Sheet::Engines, Sheet::Tanks, Sheet::Thrusters, Sheet::Power, Sheet::Cooling,
-                                               Sheet::Cabin, Sheet::Shield, Sheet::Chutes, Sheet::Cameras, Sheet::Radio, Sheet::Checklist, Sheet::Alarms};
-const std::array<const char*, kSheets> kPageKeyNames{"FLY", "ORB", "BURN", "DOCK", "ENG", "TNK", "THR", "PWR", "COOL", "AIR", "SHLD", "CHUT", "CAM", "COM", "CHK", "ALRM"};
+                                               Sheet::Cabin, Sheet::Shield, Sheet::Chutes, Sheet::Cameras, Sheet::Radio, Sheet::Timeline, Sheet::Checklist, Sheet::Alarms};
+const std::array<const char*, kSheets> kPageKeyNames{"FLY", "ORB", "BURN", "DOCK", "ENG", "TNK", "THR", "PWR", "COOL", "AIR", "SHLD", "CHUT", "CAM", "COM", "TIME", "CHK", "ALRM"};
 const std::vector<KnobInfo> kKnobs = listKnobs();
 
 const char* KnobInfo::about() const {
