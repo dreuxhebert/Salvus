@@ -21,13 +21,13 @@ double Module::flapHealth() const {
 double Module::jetHealth() const {
     if (jets.empty()) return 1;
     int good = 0;
-    for (size_t i = 0; i < jets.size(); ++i) good += jets[i].health >= 0.5 && !podClosed[i / 3];
+    for (size_t i = 0; i < jets.size(); ++i) good += jets[i].health >= 0.5 && !podClosed[podOf(i)];
     return double(good) / double(jets.size());
 }
 
 bool Module::jetStuck() const {
     for (size_t i = 0; i < jets.size(); ++i)
-        if (jets[i].stuck && jets[i].health >= 0.5 && !podClosed[i / 3] && rcsProp > 0) return true;
+        if (jets[i].stuck && jets[i].health >= 0.5 && !podClosed[podOf(i)] && rcsProp > 0) return true;
     return false;
 }
 
@@ -159,6 +159,9 @@ Module makeShip() {
         const Vec3 pod{s * (y > 9 ? 2.9 : 3.1), y, 0};
         for (const Vec3& push : {Vec3{0, 0, 1}, Vec3{0, 0, -1}, Vec3{-s, 0, 0}}) m.jets.push_back({pod, push, 2000});
     }
+    // One jet ahead and one back in each pod, a little outwards of the others, to dock with.
+    for (double y : {18.9, 0.4}) for (double s : {1.0, -1.0}) for (double way : {1.0, -1.0})
+        m.jets.push_back({{s * (y > 9 ? 2.9 : 3.1), y + way * -0.2, 0}, {0, way, 0}, 2000});
     m.rcsProp = 1200;
     m.hasShield = m.hasLegs = true;
     return m;

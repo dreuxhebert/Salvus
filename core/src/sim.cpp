@@ -7,6 +7,11 @@
 namespace salvus {
 
 double Outcome::score() const {
+    if (delivery) {
+        // People first, those on the station included. Then the supplies, then the ship.
+        const double home = ship == ShipFate::Recovered ? 20 : ship == ShipFate::Damaged || ship == ShipFate::Docked ? 13 : 0;
+        return std::max(0.0, 60 * crewHealth + 20 * delivered + home - 60 * std::min(1.0, 2 * (1 - stationHull)));
+    }
     double s = 60.0 * crewHealth;
     if (ship == ShipFate::Recovered) s += 40;
     if (ship == ShipFate::Damaged) s += 25;
@@ -28,7 +33,9 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
     luck_ = Rng(seed ^ 0x57A1CEull);
     gauges_ = {};
     pending_ = scenario.hazards;
+    spared_ = false;
     outcome_ = {};
+    outcome_.delivery = scenario.station;
     command[0] = command[1] = {};
     controls = {};
 
@@ -36,6 +43,7 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
     b.id = nextId_++;
     if (scenario.start == StartPoint::Pad) {
         b.modules = {makeBooster(), makeShip(), makeCapsule()};
+        if (scenario.station) b.modules[1].dryMass += kSupplies;
         b.status = BodyStatus::Clamped;
         b.updateMassProperties();
         b.groundPos = {0, b.cg + 6.0, 0};  // sits on the launch mount
@@ -62,6 +70,7 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
     b.prevPos = b.pos;
     b.prevRot = b.rot;
     bodies_.push_back(b);
+    if (scenario.station) placeStation(seed);
     readGauges();
     resetPanel();
 }
@@ -103,7 +112,7 @@ void Sim::step() {
     updateSystems();
     if (scenario_.strike) {
         const Body* s = stack();
-        if (strikeAt_ > 1e17 && grain_.size <= 0 && s && orbitOf(s->pos, s->vel).perigee > 150000) drawStrike();
+        if (!spared_ && strikeAt_ > 1e17 && grain_.size <= 0 && s && orbitOf(s->pos, s->vel).perigee > 150000) drawStrike();
         if (time_ >= strikeAt_ - 3) launchStrike();
     }
 
@@ -142,7 +151,8 @@ void Sim::step() {
             bodies_[i].rot = planet::groundRotation(time_ + kStep) * bodies_[i].groundRot;
             continue;
         }
-        stepBody(bodies_[i], seat);
+        if (bodies_[i].status == BodyStatus::Docked) { holdDocked(bodies_[i], time_ + kStep); updateLink(bodies_[i]); }
+        else stepBody(bodies_[i], seat);
         if (bodies_[i].has(ModuleKind::Capsule)) {
             updateCabin(bodies_[i].modules.back(), planet::atmosphere(planet::altitude(bodies_[i].pos)).pressure, bodies_[i].has(ModuleKind::Ship));
             updateCrew(bodies_[i]);
@@ -150,6 +160,12 @@ void Sim::step() {
         updateHeat(bodies_[i]);
         updateDamage(bodies_[i]);
         if (bodies_[i].status == BodyStatus::Flying) checkGround(bodies_[i]);
+    }
+    if (scenario_.station) {
+        moveStation(time_ + kStep);
+        // The ring needs an open nose cover to reach out
+        if (station_.link == Link::Free) station_.ring = clamp(station_.ring + (pressed(Switch::DockingRing) && pressed(Switch::NoseCover) ? 1 : -1) * kStep / 30, 0, 1);
+        for (size_t i = 0; i < bodies_.size(); ++i) if (bodies_[i].status == BodyStatus::Flying) meetStation(bodies_[i]);
     }
     checkSplits();
     time_ += kStep;
@@ -366,6 +382,7 @@ void Sim::handleSwitches() {
     const bool booster = whole && whole->has(ModuleKind::Booster), aboard = whole && whole->has(ModuleKind::Capsule);
     if ((pressed(Switch::SplitStage) || pressed(Switch::BackupSplit)) && booster && !(stagingJammed_ && stagingTried_)) controls.separateStage = true;
     if (pressed(Switch::Escape) && aboard) controls.separateCapsule = true;
+    if (whole && whole->status == BodyStatus::Docked) controls.separateCapsule = false;      // held at both ends
     if (controls.separateStage && booster) flipped(Switch::SplitStage);
     if (controls.separateCapsule && aboard) flipped(Switch::Escape);
     if (controls.separateCapsule) {
@@ -497,6 +514,21 @@ void Sim::checkGround(Body& b) {
 
 void Sim::updateOutcome() {
     if (outcome_.finished) return;
+    if (scenario_.station) {
+        outcome_.delivered = station_.unloaded;
+        outcome_.stationHull = station_.hull;
+        // Safe behind the station's hatch, and the ship stays where it is
+        if (station_.crewInside && outcome_.crewHealth > 0) {
+            const Body* ship = stack();
+            if (ship && ship->status == BodyStatus::Docked && !pressed(Switch::DockingHooks)) return;     // letting go of it
+            if (station_.link == Link::Free && ship && time_ - station_.linkedAt < 300) return;
+            outcome_.ship = ship && ship->status == BodyStatus::Docked ? ShipFate::Docked : ShipFate::Lost;
+            outcome_.crew = outcome_.crewHealth > 0.75 ? CrewFate::Safe : CrewFate::Injured;
+            outcome_.finished = true;
+            return;
+        }
+    }
+    const double provisions = scenario_.station ? 200000 : 30000;     // s
     const Body *s = stack(), *c = crewBody();
     if (!s) outcome_.ship = ShipFate::Lost;
     else if (s->status == BodyStatus::Floating) outcome_.ship = ShipFate::Lost;  // salt water ruins it
@@ -519,7 +551,7 @@ void Sim::updateOutcome() {
     if (s && crewDown && outcome_.ship == ShipFate::Flying && planet::altitude(s->pos) > 120000 &&
         orbitOf(s->pos, s->vel).perigee > 110000 && (!s->modules[0].fed() || time_ > 9000 || scenario_.strike)) outcome_.ship = ShipFate::Lost;
     // Nobody can stay up there for ever.
-    if (scenario_.strike && time_ > 30000 && !crewDown) {
+    if (scenario_.strike && time_ > provisions && !crewDown) {
         outcome_.crewHealth = 0;
         outcome_.crew = CrewFate::Lost;
         if (s && !s->atRest()) outcome_.ship = ShipFate::Lost;

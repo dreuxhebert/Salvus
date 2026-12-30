@@ -48,7 +48,7 @@ struct Flap {
     double fold() const { return kNeutral - kTravel * deflection; }  // away from the belly, rad
 };
 
-// A small thruster, on or off. Three share a pod and its fuel valve.
+// A small thruster, on or off. Those of a pod share its fuel valve.
 struct Jet {
     Vec3 pos, push;            // module frame; push is the way it shoves the vehicle
     double thrust = 0;         // N
@@ -56,6 +56,8 @@ struct Jet {
     bool stuck = false;        // jammed open: fires until its pod is shut
     bool firing = false;
 };
+
+constexpr size_t podOf(size_t jet) { return jet < 12 ? jet / 3 : (jet - 12) / 2; }
 
 struct Parachute {
     bool main = false;
@@ -94,7 +96,7 @@ struct Module {
     std::vector<Engine> engines;
     std::vector<Parachute> chutes;
     std::vector<Flap> flaps;                 // order as in Controls::flaps
-    std::vector<Jet> jets;                   // pods of three, order as in Controls
+    std::vector<Jet> jets;                   // four pods of three, then on the ship one ahead and one back for each pod
     std::array<bool, 4> podClosed{};
 
     // Aerodynamic surfaces
@@ -151,7 +153,7 @@ struct Body {
     Vec3 thrustAxis{0, 1, 0};      // which way the engines really push, body frame
     Vec3 disturbance;              // external torque last step, felt by the gyros
 
-    bool active() const { return status == BodyStatus::Flying || status == BodyStatus::Clamped; }
+    bool active() const { return status == BodyStatus::Flying || status == BodyStatus::Clamped || status == BodyStatus::Docked; }
     bool atRest() const { return status == BodyStatus::Landed || status == BodyStatus::Floating; }
     int find(ModuleKind k) const {
         for (size_t i = 0; i < modules.size(); ++i) if (modules[i].kind == k) return int(i);

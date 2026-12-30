@@ -135,7 +135,8 @@ const CheckInfo& info(Check c) {
         {"find-hole", "Search for a leak in the cabin", "One of the crew floats along the walls with a leak detector.", Page::Cabin, 240},
         {"patch", "Patch the hole", "Sealant and a patch, pressed on by hand. Find the hole first.", Page::Cabin, 150},
         {"chutes", "Test the parachute circuits", "Sends a tiny current through each release. Nothing opens.", Page::Chutes, 25},
-        {"sensors", "Compare the sensors", "Every pair of sensors against each other and against what makes sense.", Page::Alarms, 30}};
+        {"sensors", "Compare the sensors", "Every pair of sensors against each other and against what makes sense.", Page::Alarms, 30},
+        {"seal", "Check the docking seal", "Lets a little air between the two hatches and watches whether it stays.", Page::Docking, 900}};
     static_assert(std::size(table) == size_t(Check::Count));
     return table[size_t(c)];
 }
@@ -347,6 +348,14 @@ bool Panel::disagree(Read r) const {
     const auto& c = channels_[size_t(r)];
     if (c[0].health != Health::Good || c[1].health != Health::Good) return false;
     const double span = info(r).high - info(r).low;
+    if (r >= Read::Range && r <= Read::AngleRoll) {      // both docking sensors see the port from 8 km in, the closer the better
+        const double far = std::min(reading(Read::Range, 0).value, reading(Read::Range, 1).value);
+        if (far > 8000) return false;
+        if (r <= Read::OffsetUp) {
+            const double size = std::max(std::abs(c[0].value), std::abs(c[1].value));
+            return std::abs(c[0].value - c[1].value) > (r == Read::RangeRate ? 0.04 + 1.5e-4 * far : 0.25 + 1e-3 * far) + 0.03 * size;
+        }
+    }
     return std::abs(c[0].value - c[1].value) > (r == Read::ShipOxygen || r == Read::ShipMethane ? 0.012 : 0.03) * span;
 }
 

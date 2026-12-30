@@ -34,7 +34,7 @@ void puncture(Tank& t, double across, Vec3 at) {
 }  // namespace
 
 void Sim::updateDamage(Body& b) {
-    if (b.status != BodyStatus::Flying) return;
+    if (b.status != BodyStatus::Flying && b.status != BodyStatus::Docked) return;
 
     double weakest = 1;
     for (Module& m : b.modules) {
@@ -301,9 +301,9 @@ void Sim::hit(Body& b, const Incoming& in) {
         }
     }
     if (m.hasLegs && local.y < 4) m.legs = std::max(0.0, m.legs - harm(local.y));
-    for (size_t pod = 0; pod * 3 < m.jets.size(); ++pod) {
+    for (size_t pod = 0; pod < 4 && !m.jets.empty(); ++pod) {
         if (harm(std::max(0.0, length(m.jets[pod * 3].pos - local) - 0.5)) < 0.5) continue;
-        for (size_t i = pod * 3; i < pod * 3 + 3; ++i) m.jets[i].health = 0;
+        for (size_t i = 0; i < m.jets.size(); ++i) if (podOf(i) == pod) m.jets[i].health = 0;
         say("Steering jets lost");
     }
     if (rng_.chance(0.08 * reach)) { m.avionics *= 0.4; say("Flight computer damaged"); }
@@ -392,7 +392,7 @@ void Sim::apply(const Hazard& h) {
             break;
         case HazardType::StuckThruster:
             if (m.jets.empty()) break;
-            m.jets[size_t(rng_.index(int(m.jets.size())))].stuck = true;
+            m.jets[size_t(rng_.index(12))].stuck = true;
             say(who + ": attitude thruster stuck open");
             break;
         case HazardType::ShieldDamage:
@@ -440,11 +440,18 @@ void Sim::explode(Body& b, const std::string& why) {
     double prop = 0;
     for (const Module& m : b.modules) prop += m.prop;
     emit(EventType::Explosion, b, why, 1e6 + prop * 4e5);
+    const bool docked = b.status == BodyStatus::Docked, empty = station_.crewInside;
     b.status = BodyStatus::Destroyed;
     const Vec3 pos = b.pos;
     const int id = b.id;
     const int cap = b.find(ModuleKind::Capsule);
-    if (cap > 0) {
+    if (scenario_.station) {
+        const double away = std::max(1.0, length(pos - station_.pos));
+        station_.hull = std::max(0.0, station_.hull - (docked ? 0.7 : std::min(0.7, 1500 / (away * away))));
+        if (docked) station_.link = Link::Free;
+    }
+    if (docked && !empty) outcome_.crewHealth = 0;      // nothing throws the capsule clear of a station
+    else if (cap > 0 && !empty) {
         // The capsule is the strongest part. Challenger's cabin and the 2015 cargo
         // capsule both came out of the breakup whole.
         if (rng_.chance(kThrownClear)) {
@@ -467,7 +474,7 @@ void Sim::explode(Body& b, const std::string& why) {
             return;
         }
         outcome_.crewHealth = 0;
-    } else if (cap == 0) {
+    } else if (cap == 0 && !empty) {
         outcome_.crewHealth = 0;
     }
     blast(pos, prop, id);

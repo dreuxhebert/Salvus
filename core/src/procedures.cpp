@@ -9,6 +9,8 @@ namespace salvus {
 namespace {
 constexpr double kLandWith = 6.5;           // % in both tanks that deorbit and landing take, with something to spare
 constexpr double kDownWith = 1.2;           // % that at least slows the ship out of orbit
+constexpr double kClimbWith = 2.5;          // % for the burns up to the station
+constexpr double kTripWith = 32, kDockWith = 15;       // % of the thruster fuel for the whole trip up, and from the last kilometres on
 constexpr double kWayDown = 45 * 60;        // s from the deorbit burn to the ground, with a margin
 constexpr double kDescent = 2350;           // s from the deorbit burn to the landing
 
@@ -24,7 +26,7 @@ std::string sentence(std::string s) {       // OXYGEN LEVEL FALLING -> oxygen le
         if (const size_t at = s.find(bus); at != std::string::npos) { const size_t end = at + std::string(bus).size() - 1; s[end] = char(std::toupper((unsigned char)s[end])); }
     return s;
 }
-std::string minutes(double s) { return std::to_string(std::max(1, int(std::lround(s / 60)))) + " min"; }
+std::string minutes(double s) { return s > 3 * 3600 ? format("%.0f hours", s / 3600) : std::to_string(std::max(1, int(std::lround(s / 60)))) + " min"; }
 }  // namespace
 
 Vec3 Autopilot::siteUp() const { return divert_ ? normalize(site_ + Vec3{0, planet::kRadius, 0}) : Vec3{0, 1, 0}; }
@@ -146,7 +148,7 @@ void Autopilot::workThePanel(Sim& sim) {
         if (p.source(Read(r)) >= 0 && p.reading(Read(r)).health == Health::Dead) sim.choose(Read(r), -1);
 
     // Nobody shuts thrusters on the way down
-    if (phase_ != Phase::Orbit) {
+    if (!circling() || atPort()) {
         if (trial_ != Switch::Count) { sim.press(trial_, true, Who::Crew); trial_ = Switch::Count; }
         std::erase_if(jobs_, [](const Job& j) { return j.id == AlarmId::SpinHigh || j.id == AlarmId::SpinCreeping || j.id == AlarmId::ThrusterFuelFalling; });
     }
@@ -194,7 +196,7 @@ void Autopilot::workThePanel(Sim& sim) {
     }
 
     // Nothing left to chase, but something did happen: check what no alarm would tell
-    if (uneasy_ > 0 && phase_ == Phase::Orbit && jobs_.empty() && t - uneasy_ > 25 && sim.stack()) {
+    if (uneasy_ > 0 && circling() && jobs_.empty() && t - uneasy_ > 25 && sim.stack()) {
         static const Check rounds[] = {Check::Sensors, Check::Thrusters, Check::Engines, Check::Chutes, Check::Shield};
         if (nextCheck_ < int(std::size(rounds))) {
             const Check c = rounds[nextCheck_];
@@ -206,12 +208,12 @@ void Autopilot::workThePanel(Sim& sim) {
     }
     // Sealed for nothing: the suits' own oxygen is for later
     if (p.isOn(Switch::SuitsSealed) && jobs_.empty() && p.reading(Read::CabinPressure).value > 95 && sim.falling(Read::CabinPressure) < 0.05 &&
-        p.reading(Read::CabinAirFlow).value < 0.7 && t - uneasy_ > 1200 && phase_ == Phase::Orbit) sim.press(Switch::SuitsSealed, false, Who::Crew);
+        p.reading(Read::CabinAirFlow).value < 0.7 && t - uneasy_ > 1200 && circling()) sim.press(Switch::SuitsSealed, false, Who::Crew);
 }
 
 // ---- How long does it last? -----------------------------------------------------------------------
 
-double Autopilot::lastsUntil(const Sim& sim, std::string& what) const {
+double Autopilot::lastsUntil(const Sim& sim, std::string& what, bool toStation) const {
     const Panel& p = sim.panel();
     const double t = sim.time();
     auto now = [&](Read r) { return p.reading(r).value; };
@@ -220,23 +222,26 @@ double Autopilot::lastsUntil(const Sim& sim, std::string& what) const {
     for (Read r : {Read::ShipOxygen, Read::ShipMethane}) {
         const double rate = sim.falling(r) / 60, level = now(r);
         if (rate < 1e-4 || p.disagree(r)) continue;
+        if (toStation) { until((level - (trip_.leg < Leg::Approach ? kClimbWith : 0.2)) / rate, r == Read::ShipOxygen ? "oxygen" : "methane"); continue; }
         // It keeps leaking all the way down. If a landing is out of reach anyway, the ship only has to get out of orbit
         const double landing = (level - kLandWith) / rate - kDescent;
         until(landing > 0 ? landing : (level - kDownWith) / rate - 120, r == Read::ShipOxygen ? "oxygen" : "methane");
     }
     const double air = sim.falling(Read::AirSupply) / 60;
     // Once the visors are shut and the cabin is given up, four suits draw 1.2 g a second
-    if (air > 3e-4) until(std::min(now(Read::AirSupply), 8.0) / 0.0012 + now(Read::SuitOxygen) * 60 - kWayDown, "air");
+    if (air > 3e-4) until(std::min(now(Read::AirSupply), 8.0) / 0.0012 + now(Read::SuitOxygen) * 60 - (toStation ? 300 : kWayDown), "air");
     const double heating = -sim.falling(Read::BayElectronics) / 60;
-    if (heating > 1e-3 && now(Read::BayElectronics) > 30) until((66 - now(Read::BayElectronics)) / heating - kWayDown * 0.3, "cooling");
+    if (heating > 1e-3 && now(Read::BayElectronics) > 30) until((66 - now(Read::BayElectronics)) / heating - (toStation ? 0 : kWayDown * 0.3), "cooling");
     const double jets = sim.falling(Read::ThrusterFuel) / 60;
-    if (now(Read::ThrusterFuel) < 15) until(0, "thruster fuel");
-    else if (jets > 2e-3) until((now(Read::ThrusterFuel) - 15) / jets, "thruster fuel");
+    const double enough = !toStation ? 15 : trip_.leg < Leg::Approach ? kTripWith : kDockWith;
+    if (now(Read::ThrusterFuel) < enough) until(0, "thruster fuel");
+    else if (jets > 2e-3) until((now(Read::ThrusterFuel) - enough) / jets, "thruster fuel");
     return least;
 }
 
 // Stay for the base, come down on the nearest land, or leave the ship?
 void Autopilot::judgeOrbit(Sim& sim, const Body& b, Command& c) {
+    if (travelling()) { judgeStation(sim, b, c); return; }
     const Panel& p = sim.panel();
     const double t = sim.time();
     if (phase_ != Phase::Orbit) {
@@ -254,7 +259,7 @@ void Autopilot::judgeOrbit(Sim& sim, const Body& b, Command& c) {
         if (hands_) for (Switch s : {Switch::OxygenGas, Switch::MethaneGas}) sim.press(s, true, Who::Crew);
         enter(sim, Phase::Deorbit);
     };
-    auto burnHere = [&] { return predictImpact(b.pos, b.vel - along * 68, t, b.mass, 205, 0.28); };
+    auto burnHere = [&] { return predictImpact(b.pos, b.vel - along * burnDown(b), t, b.mass, 205, 0.28); };
     if (p.isOn(Switch::ComeHomeNow)) urgent_ = true;
     if (urgent_ && dot(b.rot.rotate({0, 1, 0}), -along) > 0.97) {
         const Impact here = burnHere();
@@ -281,7 +286,7 @@ void Autopilot::judgeOrbit(Sim& sim, const Body& b, Command& c) {
     if (plan == Plan::HoldThenSplit || since < 60) return;
     std::string what;
     const double until = lastsUntil(sim, what);
-    if (until > homeAt_ + 60 || urgent_ || divert_) return;
+    if (until > 1e17 || until > homeAt_ + 60 || urgent_ || divert_) return;
     if (until - t < 90) {
         urgent_ = true;
         if (hands_) sim.press(Switch::ComeHomeNow, true, Who::Crew);
@@ -308,11 +313,16 @@ Verdict Autopilot::explainStrike(const Sim& sim) const {
     Verdict v;
     const bool crewLost = o.crew == CrewFate::Lost, shipHome = o.ship == ShipFate::Recovered || o.ship == ShipFate::Damaged;
     v.title = crewLost ? (shipHome ? "Crew lost" : "Crew and ship lost") : shipHome ? "Everyone home, ship and all" : "Crew saved, ship lost";
+    if (o.delivery && !crewLost) {
+        const std::string goods = o.delivered >= 0.995 ? "supplies delivered" : o.delivered > 0.01 ? format("%.0f%% of the supplies delivered", o.delivered * 100) : "nothing delivered";
+        v.title = (o.ship == ShipFate::Docked || sim.station()->crewInside ? "Crew safe on the station, " : shipHome ? "Everyone home, " : "Crew saved, ship lost, ") + goods;
+    }
     double hit = -1;
     for (const Event& e : sim.events()) {
         if (e.type == EventType::Impact && e.secret) { hit = e.time; v.reason = e.text + "."; }
         const bool turn = e.type == EventType::Impact || e.type == EventType::Explosion || e.type == EventType::Breakup || e.type == EventType::Crash ||
-                          e.type == EventType::Splashdown || e.type == EventType::Touchdown || e.type == EventType::ChuteTorn;
+                          e.type == EventType::Splashdown || e.type == EventType::Touchdown || e.type == EventType::ChuteTorn ||
+                          e.type == EventType::Captured || e.type == EventType::Contact || e.type == EventType::Unloaded || e.type == EventType::Undocked;
         if (turn && (v.moments.empty() || e.time - v.moments.back().time > 0.2)) v.moments.push_back({e.time, e.text});
     }
     if (hit < 0) v.reason = "The flight ended before anything hit it.";

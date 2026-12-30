@@ -60,7 +60,9 @@ struct Command {
     Vec3 nose{0, 1, 0};         // where to point, inertial
     Vec3 belly{0, 0, 1};        // roll reference, inertial
     double maxRate = 0.35;      // rad/s
+    Vec3 follow;                // rad/s the place to point at moves by itself, inertial. Only used with `fine`
     Vec3 shove;                 // m/s^2 wanted from the steering jets, inertial. Zero: they only turn the ship
+    bool fine = false;          // save thruster fuel: let small pointing errors be, and never drift from turning
     // One-shot switches. Holding them true is harmless.
     bool separateStage = false, separateCapsule = false;
     bool drogues = false, mains = false, legs = false;
@@ -84,7 +86,7 @@ struct Event {
     bool secret = false;        // for the viewer and the end screen only. Nobody on board knows
 };
 
-enum class ShipFate { Flying, Recovered, Damaged, Lost };
+enum class ShipFate { Flying, Recovered, Damaged, Lost, Docked };    // Docked: left at the station, in one piece
 enum class CrewFate { Flying, Safe, Injured, Lost };
 const char* name(ShipFate f);
 const char* name(CrewFate f);
@@ -94,6 +96,9 @@ struct Outcome {
     ShipFate ship = ShipFate::Flying;
     CrewFate crew = CrewFate::Flying;
     double crewHealth = 1;
+    bool delivery = false;      // there was something to deliver
+    double delivered = 0;       // share of the supplies that reached the station
+    double stationHull = 1;     // what the visit left of the station, 1 = unharmed
     double score() const;       // 0..100, crew first
 };
 
@@ -164,6 +169,7 @@ public:
 
     explicit Sim(const Scenario& scenario = {}, uint64_t seed = 1) { reset(scenario, seed); }
     void reset(const Scenario& scenario, uint64_t seed);
+    void spare() { spared_ = true; }   // nothing hits this flight, to see it go as planned
     void step();                       // advance kStep seconds
     void inject(Hazard hazard);        // make something go wrong right now
 
@@ -180,6 +186,7 @@ public:
     void acknowledge(AlarmId id, Who who);
     void silence(Who who);                             // the tone only
     void look(Page p, Who who);                        // for the log: which page is being read
+    void shelter(Who who);                             // docked, hatch open: everybody over to the station, and shut the door
     void choose(Read r, int channel) { panel_.setSource(r, channel); }
 
     double time() const { return time_; }
@@ -204,6 +211,9 @@ public:
     // The same vehicle as the flight computer believes it to be: condition and tanks from the
     // flight deck instead of the truth. This is what a pilot flies by. Null when it is gone.
     const Body* seen(Seat seat) const;
+    // The nose against the station's port, from the sensors the crew has picked, with whatever is wrong with them.
+    const Relative& seenPort() const { return seenPort_; }
+    bool portInSight() const { return portInSight_; }  // at least one of the two sensors sees the port
     // How fast a reading has been going down over the last two minutes, in its unit per minute.
     double falling(Read r) const;
     // Share of the last 20 seconds a thruster group of the ship was firing, as its lamp shows.
@@ -214,6 +224,7 @@ public:
     void observe(float out[kObservationSize]) const;
 
 private:
+    enum class Stage { Coming, Visiting, Leaving };
     struct Load { Vec3 force, torque; };   // force inertial, torque body
     void stepBody(Body& b, int seat);
     void runEngines(Body& b, int seat, Vec3& force, Vec3& torque);
@@ -229,6 +240,16 @@ private:
     void handleSwitches();
     int split(int body, int firstModule, double pushSpeed);
 
+    void placeStation(uint64_t seed);           // station.cpp
+    void moveStation(double t);
+    void meetStation(Body& b);                  // touching it, at the port or anywhere else
+    void updateLink(Body& b);                   // latches, hooks, hatch and supplies while docked
+    void holdDocked(Body& b, double t);
+    void letGo(Body& b);
+    double stationPhase_ = 0;
+    Vec3 stationAhead_, stationUp_;
+
+    void strikeDuring(Stage s);                 // that part of the flight begins now
     void drawStrike();                          // strike.cpp: what will hit, where and how fast
     void launchStrike();
     std::vector<Harm> trace(const Body& b, const Hazard& grain, const Vec3& from, Rng& rng) const;   // what lies in its way
@@ -281,6 +302,11 @@ private:
     std::array<Body, 2> seen_;
     std::array<bool, 2> hasSeen_{};
     bool starved_ = false;
+    Relative seenPort_;
+    bool portInSight_ = false;
+    double bumped_ = -1e9;                       // last touch that did not catch
+    bool spared_ = false;
+    Stage strikeStage_ = Stage::Coming;          // the part of a station flight the strike belongs to
     int panelTick_ = 0;
     // Readings smoothed, and the last two minutes of them, to see what is falling
     static constexpr int kSlots = 13;
@@ -288,6 +314,7 @@ private:
     std::array<std::array<double, kSlots>, size_t(Read::Count)> past_{};
     double nextSlot_ = 0, lastBurn_ = -1e9, turned_ = -1e9;
     std::array<double, size_t(Read::Count)> parted_{};   // when the two sensors last told different stories
+    double jetsUsed_ = 0;                      // % of the thruster fuel that asked-for pushes took
     std::array<double, 4> podDuty_{};
     Rng dialRng_{1};                   // flicker on the panel
     Rng sensorRng_{1};                 // gauge flicker, kept apart so reading gauges never changes a flight

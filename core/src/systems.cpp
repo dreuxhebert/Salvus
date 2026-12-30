@@ -99,9 +99,11 @@ void Sim::updateCabin(Module& capsule, double outside, bool attached) {
     double& p = capsule.cabinPressure;
     const double out = outside / planet::kSeaLevelPressure, full = kCabinVolume * kAirDensity;
     const double lost = y.cabinHole > 0 ? 143 * y.cabinHole * std::max(0.0, p - out) : 0;    // kg/s, choked flow
+    const bool shared = attached && station_.hatchOpen;      // one room with the station, and its air
     double& bottle = attached && y.airShip > 0 ? y.airShip : y.airCapsule;
     double feed = 0;
-    if (pressed(Switch::CabinAir) && bottle > 0) feed = clamp(kBreathing + lost + (1 - p) * full / 30, 0, kMostAir);
+    if (shared) feed = lost + clamp((1 - p) * full / 30, 0, kMostAir);
+    else if (pressed(Switch::CabinAir) && bottle > 0) feed = clamp(kBreathing + lost + (1 - p) * full / 30, 0, kMostAir);
     // Suits hang on the ship's air as long as there is some
     const bool tight = sealed();
     double suits = 0;
@@ -109,9 +111,9 @@ void Sim::updateCabin(Module& capsule, double outside, bool attached) {
         if (bottle > 0) suits = kSuitFlow;
         else y.suitOxygen = std::max(0.0, y.suitOxygen - kStep);
     }
-    bottle = std::max(0.0, bottle - (feed + suits) * kStep);
+    bottle = std::max(0.0, bottle - ((shared ? 0 : feed) + suits) * kStep);
     y.airFlow = feed;
-    p += (feed - lost - (tight ? 0 : kBreathing)) / full * kStep;
+    p += (feed - lost - (tight || shared ? 0 : kBreathing)) / full * kStep;
     p = clamp(p, 0, 1.02);
     if (out > p) p = std::min(out, p + kStep * 0.05);      // on the way down the relief valve lets air back in
 }
@@ -202,6 +204,7 @@ void Sim::finishCheck(Check c) {
             for (size_t p = 0; p < 4; ++p) {
                 bool fine = !ship->podClosed[p] && y.power();
                 for (size_t i = p * 3; i < p * 3 + 3; ++i) fine = fine && ship->jets[i].health >= 0.5;
+                panel_.podFailed_[p] = !fine;
                 if (!fine) dead += (dead.empty() ? "" : ", ") + std::string(pods[p]);
             }
             say = dead.empty() ? "All four groups push." : "No push, or a weak one, from group " + dead + ".";
@@ -248,6 +251,10 @@ void Sim::finishCheck(Check c) {
             say = found ? "Does not fit the rest: " + names + (found > 3 ? " and more." : ".") : "Every pair agrees.";
             break;
         }
+        case Check::Seal:
+            station_.tight = station_.link == Link::Hooked;
+            say = station_.tight ? "The seal is tight." : "The hooks are not closed, so there is nothing to seal.";
+            break;
         case Check::Count: break;
     }
 }

@@ -25,6 +25,10 @@ double flicker(Read r) {
         case Read::CabinAirFlow: return 0.03;
         case Read::CoolantA: case Read::CoolantB: return 0.05;
         case Read::ThrusterFuel: case Read::CapsuleThrusterFuel: return 0.02;
+        case Read::Range: return 0.03;
+        case Read::RangeRate: return 0.003;
+        case Read::OffsetRight: case Read::OffsetUp: return 0.01;
+        case Read::AnglePitch: case Read::AngleYaw: case Read::AngleRoll: return 0.05;
         default: return 0;
     }
 }
@@ -151,6 +155,20 @@ double Sim::truth(Read r) const {
             return !m ? 0 : 15 + std::max(0.0, m->skinTemp - 288) * (0.06 + 0.7 * (1 - m->shield));
         }
         case Read::HullTemp: return (s ? s->skinTemp : capsule ? capsule->skinTemp : 288) - 273;
+        case Read::Range: case Read::RangeRate: case Read::OffsetRight: case Read::OffsetUp:
+        case Read::AnglePitch: case Read::AngleYaw: case Read::AngleRoll: {
+            if (!scenario_.station) return 0;
+            const Relative at = station::look(station_, *crew);
+            switch (r) {
+                case Read::Range: return at.range;
+                case Read::RangeRate: return at.rate;
+                case Read::OffsetRight: return at.right;
+                case Read::OffsetUp: return at.up;
+                case Read::AnglePitch: return at.pitch / kDeg;
+                case Read::AngleYaw: return at.yaw / kDeg;
+                default: return at.roll / kDeg;
+            }
+        }
         case Read::Count: break;
     }
     return 0;
@@ -177,7 +195,9 @@ void Sim::updatePanel() {
             const bool wired = onCapsule(r) || (p.ship_ && (!onBooster(r) || booster) && (about.channels < 2 || y.volts[c] > 20));
             if (f.kind == Systems::Dead || !wired) { out.health = Health::Dead; continue; }
             if (f.kind == Systems::Stuck && time_ > 0) { out.health = Health::Good; continue; }
-            double v = real + dialRng_.range(-1, 1) * flicker(r);
+            // The further away the port, the rougher the measurement
+            const double rough = r < Read::Range || r > Read::OffsetUp ? 1 : 0.3 + p.channels_[size_t(Read::Range)][c].value / 100;
+            double v = real + dialRng_.range(-1, 1) * flicker(r) * rough;
             if (f.kind == Systems::Biased) v += f.by;
             if (f.kind == Systems::Noisy) v += dialRng_.range(-1, 1) * f.by;
             out.health = v < about.low - 1e-6 || v > about.high + 1e-6 ? Health::OffScale : Health::Good;
@@ -207,9 +227,9 @@ void Sim::updatePanel() {
         p.chutes_[i] = !c ? State::Unknown : c->deployed && c->working ? State::On : y.chuteTested[i] ? (c->working ? State::Off : State::Failed) : State::NotTested;
         if (c && !c->working && (c->deployed || pressed(c->main ? Switch::Mains : Switch::Drogues))) p.chutes_[i] = State::Failed;
     }
-    for (size_t i = 0; i < 12; ++i) p.jets_[i] = p.ship_ && s && s->jets[i].firing;
+    for (size_t i = 0; i < p.jets_.size(); ++i) p.jets_[i] = p.ship_ && s && i < s->jets.size() && s->jets[i].firing;
     for (size_t g = 0; g < 4; ++g) {
-        const bool on = p.jets_[g * 3] || p.jets_[g * 3 + 1] || p.jets_[g * 3 + 2];
+        const bool on = p.jets_[g * 3] || p.jets_[g * 3 + 1] || p.jets_[g * 3 + 2] || p.jets_[12 + g * 2] || p.jets_[13 + g * 2];
         podDuty_[g] += ((on ? 1.0 : 0.0) - podDuty_[g]) * (kEvery * kStep / 20);
     }
 
@@ -219,13 +239,15 @@ void Sim::updatePanel() {
     const double share = kEvery * kStep / kSmooth;
     for (size_t r = 0; r < size_t(Read::Count); ++r) {
         const Reading now = p.reading(Read(r));
-        if (now.health != Health::Dead) smooth_[r] += (now.value - smooth_[r]) * share;
+        // The computer knows how long each thruster burned. What it used that way is no loss
+        const double value = now.value + (Read(r) == Read::ThrusterFuel && scenario_.station ? jetsUsed_ : 0);
+        if (now.health != Health::Dead) smooth_[r] += (value - smooth_[r]) * share;
         // A burn empties tanks by itself, and the readings need a moment to settle afterwards
         const bool tank = Read(r) >= Read::BoosterOxygen && Read(r) <= Read::ShipMethanePressure;
         // So does steering with the thrusters
-        const bool jets = Read(r) == Read::ThrusterFuel && *std::max_element(podDuty_.begin(), podDuty_.end()) > 0.12;
-        if ((tank && time_ - lastBurn_ < 40) || jets || now.health == Health::Dead || std::abs(now.value - smooth_[r]) > 0.05 * (info(Read(r)).high - info(Read(r)).low)) {
-            if (now.health != Health::Dead) smooth_[r] = now.value;
+        const bool jets = Read(r) == Read::ThrusterFuel && !scenario_.station && *std::max_element(podDuty_.begin(), podDuty_.end()) > 0.12;
+        if ((tank && time_ - lastBurn_ < 40) || jets || now.health == Health::Dead || std::abs(value - smooth_[r]) > 0.05 * (info(Read(r)).high - info(Read(r)).low)) {
+            if (now.health != Health::Dead) smooth_[r] = value;
             past_[r].fill(smooth_[r]);
         }
     }
@@ -251,14 +273,15 @@ void Sim::updateAlarms() {
     auto now = [&](Read r) { return p.reading(r).value; };
     auto good = [&](Read r) { return p.reading(r).health != Health::Dead; };
     const Body* crew = crewBody();
-    const bool flying = crew && crew->status == BodyStatus::Flying;
+    const bool flying = crew && (crew->status == BodyStatus::Flying || crew->status == BodyStatus::Docked);
     const bool booster = p.ship_ && good(Read::BoosterOxygen);
+    const bool docked = crew && crew->status == BodyStatus::Docked;
     const bool coasting = p.ship_ && !booster && now(Read::AirPressure) < 0.02 && time_ - lastBurn_ > 20;
     // A turn that somebody asked for is no riddle
     const Body* whole = stack();
     const Vec3 nose = whole ? whole->rot.rotate({0, 1, 0}) : Vec3{0, 1, 0};
-    if (!whole || angleBetween(nose, command[kStack].nose) > 4 * kDeg) turned_ = time_;
-    const bool steady = time_ - turned_ > 25 && now(Read::OrbitLow) > 100;
+    if (!whole || angleBetween(nose, command[kStack].nose) > 4 * kDeg || length(command[kStack].shove) > 0) turned_ = time_;
+    const bool steady = !docked && time_ - turned_ > 25 && now(Read::OrbitLow) > 100;
     const bool suits = p.isOn(Switch::SuitsSealed);
     auto failed = [&](int from, int to) { for (int i = from; i < to; ++i) if (p.engine(i) == State::Failed) return true; return false; };
 
@@ -290,7 +313,7 @@ void Sim::updateAlarms() {
             case AlarmId::ElectronicsHot: return p.ship_ && good(Read::BayElectronics) && now(Read::BayElectronics) > 42;
             case AlarmId::SpinHigh: return coasting && steady && std::max({std::abs(now(Read::SpinX)), std::abs(now(Read::SpinY)), std::abs(now(Read::SpinZ))}) > 9;
             case AlarmId::SpinCreeping: return coasting && steady && *std::max_element(podDuty_.begin(), podDuty_.end()) > 0.55;
-            case AlarmId::ThrusterFuelFalling: return coasting && steady && falling(Read::ThrusterFuel) > 0.08;
+            case AlarmId::ThrusterFuelFalling: return coasting && (steady || scenario_.station) && falling(Read::ThrusterFuel) > 0.08;
             case AlarmId::SensorsDisagree: {
                 for (int r = 0; r < int(Read::Count); ++r) if (p.source(Read(r)) < 0 && (p.disagree(Read(r)) || (time_ - parted_[size_t(r)] < 90 && p.alarm(AlarmId::SensorsDisagree)))) return true;
                 return false;
@@ -304,6 +327,10 @@ void Sim::updateAlarms() {
             case AlarmId::ShieldHot: return good(Read::ShieldTemp) && now(Read::ShieldTemp) > 230;
             case AlarmId::ChuteCircuit: for (int i = 0; i < 5; ++i) if (p.chute(i) == State::Failed) return true; return false;
             case AlarmId::StageStuck: return booster && p.isOn(Switch::SplitStage);
+            case AlarmId::ClosingFast: return p.isOn(Switch::NoseCover) && good(Read::Range) && now(Read::Range) < 1000 && -now(Read::RangeRate) > 0.17 + 0.006 * now(Read::Range);
+            case AlarmId::OffCorridor: return p.isOn(Switch::DockingRing) && good(Read::OffsetRight) && now(Read::Range) < 190 && now(Read::RangeRate) < 0.05 &&
+                                              std::hypot(now(Read::OffsetRight), now(Read::OffsetUp)) > 1.0 + 0.10 * now(Read::Range);
+            case AlarmId::NotCaught: return time_ - bumped_ < 60 && station_.link == Link::Free;
             case AlarmId::Count: break;
         }
         return false;
@@ -376,6 +403,21 @@ void Sim::updateSeen() {
     if (!scenario_.strike) return;
     const Panel& p = panel_;
     const Systems& y = systems_;
+    if (const Body* b = scenario_.station ? crewBody() : nullptr) {
+        seenPort_ = station::look(station_, *b);
+        portInSight_ = p.reading(Read::Range).health == Health::Good;
+        double* const real[4] = {&seenPort_.range, &seenPort_.rate, &seenPort_.right, &seenPort_.up};
+        for (int i = 0; i < 4; ++i) {
+            const Read r = Read(int(Read::Range) + i);
+            const int chosen = p.source(r) >= 0 ? p.source(r) : p.reading(r, 0).health == Health::Good ? 0 : 1;
+            const Systems::SensorFault& f = y.sensors[size_t(r)][size_t(chosen)];
+            const double true_ = *real[i];
+            if (f.kind == Systems::Biased) *real[i] += f.by;
+            if (f.kind == Systems::Stuck || f.kind == Systems::Dead) *real[i] = p.reading(r).value;
+            if (i == 0) seenPort_.ahead += *real[i] - true_;
+            if (i == 1) seenPort_.speed.z += *real[i] - true_;
+        }
+    }
     for (int seat : {int(kStack), int(kCapsule)}) {
         const Body* real = seat == kCapsule ? capsule() : stack();
         hasSeen_[size_t(seat)] = real != nullptr;
