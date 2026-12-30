@@ -74,7 +74,7 @@ bool Player::waiting(const Sim& sim) const {
 Stick Player::demo() const {
     const Guide& g = guide_;
     Stick s;
-    const double slack = trip_ && thrusters_ ? 0.008 : 0.03;
+    const double slack = trip_ ? 0.008 : 0.03;
     auto key = [&](double d) { return d > slack ? 1.0 : d < -slack ? -1.0 : 0.0; };
     if (g.steer) {
         s.yaw = key(g.aim.x - g.nose.x);
@@ -102,7 +102,9 @@ Vec3 Player::toDial(const Vec3& d, const Vec3& nose) const {
     return {dot(d, side), dot(d, over), dot(d, nose)};
 }
 
-void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
+void Player::fly(Sim& sim, Autopilot& crew, const Stick& hands) {
+    Stick stick = hands;
+    if (!sim.awake()) { stick = {}; stick.pace = hands.pace; }           // passed out
     crew.advise(sim);
     const Command advice = crew.advice(kStack);
     const double t = sim.time(), h = Sim::kStep / std::max(1.0, stick.pace);
@@ -130,7 +132,9 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
             right_ = b->rot.rotate({-1, 0, 0});
             const Burn& burn = crew.burn();
             const bool far = length(b->pos - sim.station()->pos) > 2000;
-            thrusters_ = !(far && burn.engines && !burn.name.empty() && !burn.over);
+            // Once the engines have done theirs, the same keys work the thrusters for the rest
+            const bool rest = burn.burning && throttle_ <= 0 && dot(crew.burnLeft(), burn.direction) < 1;
+            thrusters_ = !(far && burn.engines && !burn.name.empty() && !burn.over && !rest);
         } else thrusters_ = false;
 
         // Steering: the stick moves the aim, and the flight computer holds the nose there,
@@ -179,6 +183,8 @@ void Player::fly(Sim& sim, Autopilot& crew, const Stick& stick) {
             // On or off, like the real ones: how long the key is down is what counts
             const Vec3 push{stick.right, stick.up, small ? stick.throttle : 0};
             c.shove = b->rot.rotate({-push.x, push.z, -push.y});
+            // Pushing the floating propellant to the bottom of its tanks is the computer's job on real ships too
+            if (!thrusters_ && throttle_ <= 0 && length(c.shove) == 0) c.shove = advice.shove;
             crew.show({push, {stick.pitch, stick.yaw, stick.roll}, true});
         }
         c.thrust = throttle_ * mostPush(*b, c);
@@ -320,7 +326,7 @@ void Player::explainTrip(const Sim& sim, const Autopilot& crew, const Body& b, G
         const Panel& p = sim.panel();
         if (s.link == Link::Captured) g.text = s.ring > 0 ? "The latches hold. The timeline says what comes next: pull the ring in, hooks, leak check." : s.hooks < 1 ? "Now close the hooks." : "";
         else if (s.crewInside) g.text = "Everybody is on the station and the hatch is shut.";
-        else if (!s.tight) g.text = p.check(Check::Seal).running ? "The seal is being checked. That takes a quarter of an hour. Fast forward with F." : "Twelve hooks hold. Check the seal before anybody opens a hatch, and read what it says: 2 kPa an hour is the limit.";
+        else if (!s.tight) g.text = p.check(Check::Seal).running ? "The seal is being checked. That takes an hour and a quarter. Fast forward with F." : "Twelve hooks hold. Check the seal before anybody opens a hatch, and read what it says: 2 kPa an hour is the limit.";
         else if (!s.hatchOpen) g.text = s.unloaded < 1 ? "The seal is tight. Open the hatch." : "Hatch shut. Nose cover open, lights on, then open the hooks to leave.";
         else if (s.unloaded < 1) g.text = "The supplies go over. Fast forward with F.";
         else g.text = t < crew.undockAt() ? "All delivered. The base comes under the orbit in " + spoken((crew.undockAt() - t) / 60) + " hours. Fast forward with F, then test thrusters, engines and shield."
@@ -350,6 +356,7 @@ void Player::explainTrip(const Sim& sim, const Autopilot& crew, const Body& b, G
         else if (!burn.burning && t < burn.time)
             g.text = burn.engines ? "In " + spoken(burn.time - t) + ". Nose on the ring first. " + print("Then %.1f m/s with the engines: Shift opens the throttle, X cuts.", burn.wanted)
                                   : "In " + spoken(burn.time - t) + print(". Only %.2f m/s, so use the thrusters.", burn.wanted);
+        else if (burn.engines && g.left.z > 2 && throttle_ <= 0 && b.modules[0].settled < 0.8) g.text = "The propellant floats in its tanks. The thrusters push it to the bottom first, that takes 20 seconds. Keep the nose on the ring.";
         else if (burn.engines && g.left.z > 2) g.text = print("%.1f m/s to go. ", g.left.z) + (g.left.z < 6 * most / b.mass ? "Throttle down now and be ready to cut." : "Keep the nose on the ring.");
         else g.text = "Engines off. Bring what is left to zero with the thrusters: Shift and Ctrl ahead and back, arrow keys sideways.";
         return;
@@ -455,7 +462,7 @@ void Player::explain(const Sim& sim, const Autopilot& crew, Guide& g) const {
             else { g.title = "Leaning over"; g.text = "Follow the ring as it moves. Orbit is mostly sideways speed, not height."; }
             break;
         case Phase::ShipBurn: {
-            const double left = std::sqrt(planet::kMu / length(b->pos)) - length(reject(b->vel, up));
+            const double left = std::sqrt(planet::pull(length(b->pos)) / length(b->pos)) - length(reject(b->vel, up));
             g.title = "Building up speed for orbit";
             g.text = left > 0 ? print("%.0f km/h to go. ", left * 3.6) + (left < 300 ? "Ease off the throttle and get ready to cut." : "Stay on the ring at full power.") : "Fast enough. Cut the engines.";
             break;

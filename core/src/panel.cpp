@@ -62,8 +62,9 @@ const ReadInfo& info(Read r) {
 
         {"cabin-pressure", "Cabin pressure", "kPa", Page::Cabin, 2, 0, 140, 1},
         {"cabin-temp", "Cabin temperature", "C", Page::Cabin, 1, -40, 80, 1},
-        {"air-flow", "Air going in", "g/s", Page::Cabin, 1, 0, 60, 1},
+        {"air-flow", "Air going in", "g/s", Page::Cabin, 1, 0, 60, 2},
         {"air-supply", "Air supply", "kg", Page::Cabin, 1, 0, 40, 1},
+        {"carbon-dioxide", "Carbon dioxide", "kPa", Page::Cabin, 1, 0, 12, 2},
         {"suit-pressure", "Suit pressure", "kPa", Page::Cabin, 1, 0, 140, 0},
         {"suit-oxygen", "Suit oxygen", "min", Page::Cabin, 1, 0, 240, 0},
 
@@ -141,7 +142,7 @@ const CheckInfo& info(Check c) {
         {"patch", "Put a patch on", "Clean, sealant, press by hand, let it set. Only good at the right place.", Page::Cabin, 150},
         {"chutes", "Test the parachute circuits", "Sends a tiny current through each release. Nothing opens.", Page::Chutes, 25},
         {"sensors", "Compare the sensors", "Every pair of sensors against each other, and against what the computer's model of the ship expects.", Page::Alarms, 30},
-        {"seal", "Check the docking seal", "Lets a little air between the two hatches and watches whether it stays.", Page::Docking, 900}};
+        {"seal", "Check the docking seal", "Lets a little air between the two hatches and watches whether it stays.", Page::Docking, 4500}};
     static_assert(std::size(table) == size_t(Check::Count));
     return table[size_t(c)];
 }
@@ -175,7 +176,7 @@ std::vector<Checklist> writeBook() {
     const std::vector<Step> cabin = {
         flip("Visors and suits SEALED. They take 45 seconds to get tight", Switch::SuitsSealed, true, 1),
         look(Ask::BothCabinFalling, "Watch both cabin pressure sensors", C, "Both fall 0.15 kPa a minute or more, or both are under 95", 2, "One falls and the other stays", 8),
-        look(Ask::AirFlowHigh, "Read the air going in. Normal is 0.2 g/s", C, "Over 0.7 g/s: air is getting out", 3, "0.7 g/s or less", 8),
+        look(Ask::AirFlowHigh, "Read the air going in. Normal is under 0.1 g/s", C, "Over 0.7 g/s: air is getting out", 3, "0.7 g/s or less", 8),
         look(Ask::TimeToSearch, "Work out the time left: air supply, divided by what it loses in a minute", C, "Over 10 minutes: search", 4, "10 minutes or less: do not search", 10),
         test("Listen at all five places with the leak detector. Go round twice if nothing stands out", Check::FindHole, 5),
         look(Ask::PlaceStandsOut, "Compare the five places", C, "One is louder than all others by 6 dB or more", 6, "Nothing stands out", 10),
@@ -195,6 +196,12 @@ std::vector<Checklist> writeBook() {
         look(Ask::CabinHolds, "Watch the cabin for 60 seconds", C, "Air going in under 0.7 g/s and pressure over 90", 6, "Still over 0.7 g/s: wrong place, or not tight", 1, 60),
         end("The cabin holds. Write the pressure down every few minutes.", C),
         end("Work out how long the air lasts: supply, divided by the loss. Be in the station or on the ground before that.", C)});
+    put(AlarmId::AirStale, "Carbon dioxide high", {
+        look(Ask::AnyBusAlive, "The filter needs its fans. Read both bus voltages", P, "One or both over 20 V: the fans turn", 2, "Both dead: no fans", 1),
+        flip("Capsule battery ON. It runs the fans too", Switch::CapsuleBattery, true, 2),
+        look(Ask::VeryStale, "Read the carbon dioxide. Normal is 0.3 kPa", C, "Over 2 kPa: heads ache, thinking gets slow", 3, "2 kPa or less", 4),
+        flip("Visors and suits SEALED", Switch::SuitsSealed, true, 4),
+        end("It takes hours to climb and most of an hour to clear. Over 4 kPa nobody stays awake for long.", C)});
     put(AlarmId::AirSupplyFalling, "Air supply low", {
         flip("Visors and suits SEALED. They take 45 seconds to get tight", Switch::SuitsSealed, true, 1),
         look(Ask::MuchAirGoingIn, "Read the air going into the cabin", C, "Over 3 g/s: it feeds a leak", 2, "3 g/s or less", 3),

@@ -6,10 +6,13 @@
 #include <string>
 #include <vector>
 #include "salvus/controls.hpp"
+#include "salvus/design.hpp"
+#include "salvus/guesses.hpp"
 #include "salvus/panel.hpp"
 #include "salvus/planet.hpp"
 #include "salvus/station.hpp"
 #include "salvus/vehicle.hpp"
+#include "salvus/weather.hpp"
 
 namespace salvus {
 
@@ -112,6 +115,10 @@ struct Scenario {
     // flight, and nobody on board is told: they only have the flight deck.
     bool strike = false;
     bool station = false;       // there is a space station up there, and supplies for it on board
+    double hitChance = 1;       // of being hit at all. Really about 1 in 10,000 for a day up there: AI training needs flights without
+    bool vary = false;          // draw every number nobody can look up from its range, a new set for each seed
+    Guesses guesses = {};       // those numbers, when `vary` is off
+    Design design = salvusDesign();     // the rocket
 };
 
 // What hides behind the readings. Only strike.cpp breaks these and only sensors.cpp turns
@@ -138,6 +145,7 @@ struct Systems {
     double airFlow = 0;                                   // kg/s going into the cabin now
     double cabinHole = 0;                                 // m^2 through the cabin wall
     int holeAt = -1;                                      // the Spot next to it
+    double carbonDioxide = 300;                           // Pa in the cabin. The filter keeps it there as long as its fans turn
     double suitOxygen = 150 * 60;                         // s of breathing once the ship has nothing left to give
     double sealedAt = -1;                                 // when the suits are tight, < 0 open
     // Engines and thrusters
@@ -198,6 +206,7 @@ public:
     bool enable(Who who);                              // false: too early, or nothing loaded
     void stopBurn(Who who);                            // the burn, or the loaded numbers
     const Nav& nav() const { return nav_; }
+    bool silent() const { return silent_; }            // no radio and no satellites: the ship is wrapped in glowing gas
     bool matches() const;                              // the loaded numbers are the ones that were read up
     bool flyLoaded(Command& c);                        // whoever steers calls this once a step: true while the computer turns or burns
     double clock(double t) const { return liftoff_ < 0 ? t : t - liftoff_; }       // the clock on the wall, which starts at liftoff
@@ -219,10 +228,15 @@ public:
     const Gauges& gauges() const { return gauges_; }
     // For the viewer's camera, the end screen and tests. Never for a pilot.
     const Systems& hidden() const { return systems_; }
+    bool awake() const { return faint_ < 1; }          // is anybody on board able to move a hand?
     bool sealed() const { return systems_.sealedAt >= 0 && time_ >= systems_.sealedAt; }
     double nextStrike() const { return strikeAt_; }    // mission seconds, huge when none is coming
     const std::vector<std::string>& damageDone() const { return damageDone_; }   // in words, for the end screen
     bool stagingJammed() const { return stagingJammed_; }
+
+    // The weather. A pilot may ask it for the forecast() only.
+    const Weather& weather() const { return weather_; }
+    const Guesses& guesses() const { return guesses_; }    // the values this flight really has
 
     const Station* station() const { return scenario_.station ? &station_ : nullptr; }
     const Body* stack() const;         // whatever the ship is part of, or null
@@ -241,7 +255,7 @@ public:
     double working(int pod) const { return podDuty_[size_t(pod)]; }
 
     // Fixed-size, roughly unit-scaled numbers for a learning agent: the flight deck and nothing else.
-    static constexpr int kObservationSize = 192;    // two for each dial, 24 states, one for each alarm, 9 for the place
+    static constexpr int kObservationSize = 192;    // two for each dial, 24 states, one for each alarm, 9 for the place, 5 for wind and radio
     void observe(float out[kObservationSize]) const;
 
 private:
@@ -254,6 +268,9 @@ private:
     void updateDamage(Body& b);
     void updateTanks(Body& b, Module& m);
     void updateFire(Body& b, Module& m);
+    void updateSwing(Body& b, const Vec3& felt, const Vec3& turning);     // flex.cpp
+    void updateBend(Body& b);
+    void updateStore(Body& b, Module& m);
     void ignite(Body& b, Module& m, double size, const std::string& what);
     void checkSplits();
     void updateCrew(const Body& b);
@@ -267,8 +284,7 @@ private:
     void updateLink(Body& b);                   // latches, hooks, hatch and supplies while docked
     void holdDocked(Body& b, double t);
     void letGo(Body& b);
-    double stationPhase_ = 0;
-    Vec3 stationAhead_, stationUp_;
+    double stationTime_ = 0;                    // mission seconds of station_
 
     void strikeDuring(Stage s);                 // that part of the flight begins now
     void drawStrike();                          // strike.cpp: what will hit, where and how fast
@@ -287,7 +303,10 @@ private:
     void updatePanel();                         // sensors.cpp: truth into readings, readings into alarms
     void updateAlarms();
     void resetPanel();
-    double truth(Read r) const;
+    double truth(Read r) const;                 // what a perfect sensor would show, navigation errors included
+    void drawErrors();                          // navigation.cpp
+    void updateNavigation();
+    Relative sensedPort(const Body& b) const;
     void updateSeen();
     void hit(Body& b, const Incoming& in);
     void apply(const Hazard& h);
@@ -300,6 +319,9 @@ private:
     Body* findById(int id);
 
     Scenario scenario_;
+    Guesses guesses_;
+    Weather weather_;
+    uint64_t seed_ = 1;
     Rng rng_{1};
     double time_ = 0;
     int nextId_ = 1;
@@ -317,6 +339,11 @@ private:
     Systems systems_;
     Pad pad_;
     Nav nav_;
+    // What the ship believes minus what is true: m, m/s, rad, all inertial
+    struct Drift { Vec3 pos, vel, tilt, wanderPos, wanderVel, lostPos, lostVel, bias; std::array<double, 9> port{}; double next = -1; } drift_;
+    struct Wave { double size = 0, speed = 0, start = 0; };
+    std::array<std::array<Wave, 3>, 18> waves_{};
+    bool silent_ = false;
     std::vector<Duty> duties_;
     std::vector<Note> notes_;
     double liftoff_ = -1;
@@ -348,6 +375,7 @@ private:
     Rng sensorRng_{1};                 // gauge flicker, kept apart so reading gauges never changes a flight
     // How much of what the crew can take is used up, by push along x, y, z and by spin. Harm starts at 1.
     std::array<double, 4> strain_{};
+    double faint_ = 0;                 // the same for air too thin or too stale: out at 1
 };
 
 // ---- What a crew can take -----------------------------------------------------
@@ -364,10 +392,16 @@ struct Orbit { double perigee, apogee; };  // altitudes, m (apogee is huge if es
 Orbit orbitOf(const Vec3& pos, const Vec3& vel);
 
 // Coast a point mass to the ground with drag. Returns the landing spot in the ground
-// frame. `dragArea` is Cd * A. `lift` is upward lift as a share of drag, held until the
+// frame. `lift` is upward lift as a share of drag, held until the
 // fall is no longer fast (1500 m/s).
 struct Impact { Vec3 pos; double time = 0; bool valid = false; };
-Impact predictImpact(Vec3 pos, Vec3 vel, double t, double mass, double dragArea, double lift = 0);
+struct Broad {                             // Cd * A of what falls: a part that is always the same, and a round hull across the wind
+    double fixed = 0, hull = 0;            // m^2 (Cd included), and m^2 of shadow
+    Broad(double f, double h = 0) : fixed(f), hull(h) {}
+    double at(double mach) const { return fixed + (hull > 0 ? hull * sideDrag(mach) : 0); }
+};
+// `weather`: count on the forecast wind.
+Impact predictImpact(Vec3 pos, Vec3 vel, double t, double mass, const Broad& drag, double lift = 0, const Weather* weather = nullptr);
 
 // ---- Scenarios ------------------------------------------------------------------
 

@@ -52,6 +52,7 @@ bool Autopilot::answer(const Sim& sim, Ask a) const {
         case Ask::SealHolds: return p.sealLoss() >= 0 && p.sealLoss() < 2;
         case Ask::CabinHolds: return now(Read::CabinAirFlow) < 0.7 && now(Read::CabinPressure) > 90;
         case Ask::AirSupplyFalling: return p.isOn(Switch::Hatch) || sim.falling(Read::AirSupply) > 0.02;
+        case Ask::VeryStale: return now(Read::CarbonDioxide) > 2;
         case Ask::MuchAirGoingIn: return now(Read::CabinAirFlow) > 3;
         case Ask::BothOxygenFalling: return !p.disagree(Read::ShipOxygen) && sim.falling(Read::ShipOxygen) > 0.006;
         case Ask::BothMethaneFalling: return !p.disagree(Read::ShipMethane) && sim.falling(Read::ShipMethane) > 0.006;
@@ -312,7 +313,7 @@ void Autopilot::judgeOrbit(Sim& sim, const Body& b, Command& c) {
         if (hands_) for (Switch s : {Switch::OxygenGas, Switch::MethaneGas}) sim.press(s, true, Who::Crew);
         enter(sim, Phase::Deorbit);
     };
-    auto burnHere = [&] { return predictImpact(b.pos, b.vel - along * burnDown(b), t, b.mass, 205, 0.28); };
+    auto burnHere = [&] { return predictImpact(b.pos, b.vel - along * burnDown(b), t, b.mass, kFalling, 0.28, &sim.weather()); };
     if (p.isOn(Switch::ComeHomeNow)) urgent_ = true;
     if (urgent_ && dot(b.rot.rotate({0, 1, 0}), -along) > 0.97) {
         const Impact here = burnHere();

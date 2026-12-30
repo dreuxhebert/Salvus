@@ -9,7 +9,10 @@ namespace {
 constexpr double kCabinVolume = 18;        // m^3
 constexpr double kAirDensity = 1.2;        // kg/m^3 in a full cabin
 constexpr double kMostAir = 0.020;         // kg/s the supply can feed in
-constexpr double kBreathing = 0.0002;      // kg/s four people use
+constexpr double kBreathing = 4 * 0.84 / 86400;       // kg/s of oxygen four people use (NASA: 0.84 kg a day each)
+constexpr double kBreathedOut = 4 * 1.04 / 86400;     // kg/s of carbon dioxide they give off
+constexpr double kStale = 188.9 * 295 / kCabinVolume; // Pa that one kg of it makes in the cabin
+constexpr double kFresh = 300;                        // Pa. The station flies at about this, and the filter holds it there
 constexpr double kSuitFlow = 0.0012;       // kg/s four sealed suits draw from the ship
 constexpr double kSealTime = 45;           // s to shut four visors and check them
 constexpr double kOneLoop = 3.6e-4;        // share of the heat above freezing one loop carries off per second
@@ -18,7 +21,6 @@ bool nextTo(Spot a, Spot b) {
     if (a == Spot::Hatch) return b == Spot::Commander || b == Spot::Pilot;
     return (a == Spot::Commander && (b == Spot::Pilot || b == Spot::Specialist)) || (a == Spot::Pilot && b == Spot::Engineer);
 }
-constexpr double kBatteryLife = 4 * 3600;  // s, the backup computer and the fans on the capsule battery
 }  // namespace
 
 void Sim::flipped(Switch s) {
@@ -60,12 +62,12 @@ void Sim::updateSystems() {
         else { y.amps[i] = cell[i] ? all / (tied ? sources : 1) : 0; y.volts[i] = 29 - 0.014 * all / (tied ? sources : 1); }
         // A fuel cell that feeds a short cooks itself
         y.shortFor[i] = bad[i] && cell[i] ? y.shortFor[i] + kStep : std::max(0.0, y.shortFor[i] - kStep);
-        if (y.shortFor[i] > 150) y.cellBroken[i] = true;
+        if (y.shortFor[i] > guesses_[Guess::ShortedCell]) y.cellBroken[i] = true;
     }
     const bool shipPower = attached && y.power();
     const bool batteryOn = pressed(Switch::CapsuleBattery) && y.battery > 0;
     y.battery = std::max(0.0, y.battery - y.batteryLeak * kStep);
-    if (batteryOn && !shipPower && crewed && !crewed->atRest()) y.battery = std::max(0.0, y.battery - kStep / kBatteryLife * (saver ? 0.55 : 1));
+    if (batteryOn && !shipPower && crewed && !crewed->atRest()) y.battery = std::max(0.0, y.battery - kStep / (3600 * guesses_[Guess::BatteryLife]) * (saver ? 0.55 : 1));
 
     // ---- Heat
     int loops = 0;
@@ -76,10 +78,16 @@ void Sim::updateSystems() {
     }
     const double heat = (saver ? 0.45 : 1) * (0.2 + 0.4 * (y.volts[0] > 20) + 0.4 * (y.volts[1] > 20)) / 60;
     y.bayTemp += (heat - loops * kOneLoop * (y.bayTemp - 2) - 1e-5 * (y.bayTemp + 40)) * kStep;
-    if (y.bayTemp > 70) y.tooHot = true;
-    if (y.bayTemp < 55) y.tooHot = false;
+    const double most = guesses_[Guess::ElectronicsLimit];
+    if (y.bayTemp > most) y.tooHot = true;
+    if (y.bayTemp < most - 15) y.tooHot = false;
     const double cabinGoal = !attached ? 25 : loops ? 22 : shipPower ? 39 : 9;
     y.cabinTemp += (cabinGoal - y.cabinTemp) * kStep / 5400;
+
+    // The filter for carbon dioxide needs its fans. In sealed suits everybody breathes out into the suit's own
+    const bool fans = shipPower || batteryOn;
+    y.carbonDioxide += ((sealed() ? 0 : kBreathedOut * kStale) - (fans ? kBreathedOut * kStale / kFresh * y.carbonDioxide : 0)) * kStep;
+    if (station_.hatchOpen) y.carbonDioxide += (kFresh - y.carbonDioxide) * kStep / 600;
 
     // ---- Computers
     for (size_t i = 0; i < 3; ++i) {
@@ -120,6 +128,7 @@ void Sim::updateCabin(Module& capsule, double outside, bool attached) {
     y.airFlow = feed;
     p += (feed - lost - (tight || shared ? 0 : kBreathing)) / full * kStep;
     p = clamp(p, 0, 1.02);
+    if (lost > 0) y.carbonDioxide *= 1 - std::min(1.0, lost / std::max(0.01, p * full) * kStep);       // it blows out with the rest
     if (out > p) p = std::min(out, p + kStep * 0.05);      // on the way down the relief valve lets air back in
 }
 
@@ -150,6 +159,7 @@ void Sim::starveEngines(Module& m, bool ship) {
 // ---- Switches and tests ------------------------------------------------------------------------
 
 void Sim::press(Switch s, bool on, Who who) {
+    if (!awake() && (who == Who::Crew || who == Who::You)) return;
     if (info(s).once && pressed(s)) return;
     if (pressed(s) == on) return;
     panel_.switches_[size_t(s)] = on;
@@ -161,6 +171,7 @@ void Sim::press(Switch s, bool on, Who who) {
 }
 
 void Sim::run(Check c, Who who, int place) {
+    if (!awake() && (who == Who::Crew || who == Who::You)) return;
     CheckState& k = panel_.checks_[size_t(c)];
     if (k.running) return;
     double lasts = info(c).seconds;
@@ -248,7 +259,7 @@ void Sim::finishCheck(Check c) {
             say = std::string("The patch is on at ") + name(Spot(place)) + ".";
             panel_.heard_.fill(-1);
             if (y.cabinHole <= 0 || place != y.holeAt) break;
-            y.cabinHole = luck_.chance(0.85) ? 0 : y.cabinHole * 0.15;
+            y.cabinHole = luck_.chance(guesses_[Guess::PatchHolds]) ? 0 : y.cabinHole * 0.15;
             if (y.cabinHole <= 0) y.holeAt = -1;
             break;
         }
@@ -269,7 +280,7 @@ void Sim::finishCheck(Check c) {
                 if (time_ - parted_[r] > 180) continue;
                 // Which of the two is wrong takes judgement, and judgement can be wrong
                 const int liar = y.sensors[r][0].kind != Systems::Fine ? 0 : 1;
-                panel_.suspect_[r] = luck_.chance(0.88) ? liar : 1 - liar;
+                panel_.suspect_[r] = luck_.chance(guesses_[Guess::RightSensor]) ? liar : 1 - liar;
                 const double apart = panel_.channels_[r][0].value - panel_.channels_[r][1].value;
                 panel_.drift_[r] = 0.12 * apart * (panel_.suspect_[r] ? 1 : -1) * std::sin(time_);
                 if (found++ < 3) names += (found > 1 ? ", " : "") + std::string(info(Read(r)).label);

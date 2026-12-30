@@ -5,7 +5,7 @@
 using namespace salvus;
 
 namespace {
-double airspeed(const Body& b) { return length(b.vel - planet::airVelocity(b.pos)); }
+double through(const Body& b) { return length(airspeed(b)); }
 
 // The tests may reach in and break things; the pilot may not.
 Body& reach(const Sim& sim) { return const_cast<Body&>(*sim.stack()); }
@@ -132,7 +132,7 @@ TEST_CASE("one engine lost at 79 seconds still reaches orbit") {  // Falcon 9, O
 TEST_CASE("the capsule's escape is close to a real one") {  // Crew Dragon, January 2020: 536 to 675 m/s in 7 s, 3.3 g
     Sim sim(*findScenario("nominal"), 1);
     Autopilot pilot;
-    while (airspeed(*sim.stack()) < 536) { pilot.update(sim); sim.step(); }
+    while (through(*sim.stack()) < 536) { pilot.update(sim); sim.step(); }
     const Vec3 nose = sim.stack()->rot.rotate({0, 1, 0});
     sim.command[kStack] = {};
     sim.command[kStack].nose = nose;
@@ -141,7 +141,7 @@ TEST_CASE("the capsule's escape is close to a real one") {  // Crew Dragon, Janu
     sim.command[kCapsule].thrust = 1e9;
     sim.command[kCapsule].nose = nose;
     double top = 0, push = 0;
-    for (int i = 0; i < 360; ++i) { sim.step(); REQUIRE(sim.capsule()); top = std::max(top, airspeed(*sim.capsule())); push = std::max(push, sim.capsule()->gLoad); }
+    for (int i = 0; i < 360; ++i) { sim.step(); REQUIRE(sim.capsule()); top = std::max(top, through(*sim.capsule())); push = std::max(push, sim.capsule()->gLoad); }
     CHECK(top == doctest::Approx(675).epsilon(0.05));
     CHECK(push == doctest::Approx(3.3).epsilon(0.2));
     CHECK(count(sim, "collided") == 0);

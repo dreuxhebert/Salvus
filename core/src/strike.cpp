@@ -10,7 +10,6 @@ namespace {
 constexpr double kEarliest = 240, kLatest = 2700;     // s after reaching orbit
 constexpr double kApproach = 13500, kDocking = 17200; // the same on the way to the station: until it is near, and until the ship is there
 constexpr double kWarning = 3;                        // s before the hit in which the outside camera can turn. Nobody on board gets it
-constexpr double kCone = 0.27;                        // how fast the spray behind the first wall widens, m per m
 
 // Where things sit in the ship, metres from its base. Tanks, engines and thrusters have their
 // places in vehicle.cpp.
@@ -57,13 +56,13 @@ std::vector<Harm> Sim::trace(const Body& b, const Hazard& grain, const Vec3& fro
     if (mi < 0) return out;
     const Module& m = b.modules[size_t(mi)];
     const bool capsule = m.kind == ModuleKind::Capsule;
-    const double hole = holeAcross(grain.size, grain.speed);
+    const double hole = holeAcross(grain.size, grain.speed) * guesses_[Guess::HoleSize];
     const Vec3 side{std::cos(grain.azimuth), 0, std::sin(grain.azimuth)};
     const double taper = capsule ? lerp(1.0, 0.45, grain.height) : 1;
     const Vec3 entry = side * (m.radius * taper) + Vec3{0, grain.height * m.length, 0};
     const Vec3 way = b.rot.unrotate(from) * -1.0;      // direction of flight, body frame
     // How far the spray still breaks things. Liquid in between stops nearly all of it.
-    double reach = 1.6 + grain.size * 1000 * 0.45;
+    double reach = (1.6 + grain.size * 1000 * 0.45) * guesses_[Guess::SprayDepth];
     auto add = [&](Harm::Kind k, int which, double size, const Vec3& at) { out.push_back({k, which, size, at}); };
 
     if (!capsule) {
@@ -72,7 +71,7 @@ std::vector<Harm> Sim::trace(const Body& b, const Hazard& grain, const Vec3& fro
             const salvus::Tank& t = m.tanks[size_t(i)];
             if (y > t.base - 0.2 && y < t.base + t.height + 0.2) {
                 // The shock in the liquid can split the wall of a tank that a large grain enters
-                const bool burst = grain.size > 0.010 && rng.chance(0.3);
+                const bool burst = grain.size > 0.010 && rng.chance(guesses_[Guess::TankBurst]);
                 add(Harm::Tank, i, burst ? rng.range(0.10, 0.28) : hole * 0.8, entry);
                 reach = std::min(reach, 0.6);
             }
@@ -89,7 +88,7 @@ std::vector<Harm> Sim::trace(const Body& b, const Hazard& grain, const Vec3& fro
         const double along = dot(to, way);
         if (along < -size) return 0.0;
         const double off = std::max(0.0, length(to - way * along) - size);
-        const double wide = 0.12 + kCone * std::max(0.0, along);
+        const double wide = 0.12 + guesses_[Guess::SprayWidth] * std::max(0.0, along);
         return std::exp(-off * off / (wide * wide)) * std::exp(-std::max(0.0, along) / reach);
     };
     auto parts = [&](const Part* list, size_t n) {
@@ -130,7 +129,7 @@ std::vector<Harm> Sim::trace(const Body& b, const Hazard& grain, const Vec3& fro
         }
     }
     // The shock also upsets a sensor now and then that the spray never touched
-    if (rng.chance(out.empty() ? 0.5 : 0.35)) add(Harm::Sensor, rng.index(wires(scenario_.station)), rng.uniform(), entry);
+    if (rng.chance(out.empty() ? std::min(1.0, 1.4 * guesses_[Guess::SensorUpset]) : guesses_[Guess::SensorUpset])) add(Harm::Sensor, rng.index(wires(scenario_.station)), rng.uniform(), entry);
     return out;
 }
 
@@ -146,9 +145,7 @@ void Sim::drawStrike() {
         const bool rock = luck_.chance(0.3);          // natural, else something people left up there
         g.type = rock ? HazardType::Meteoroid : HazardType::OrbitalDebris;
         g.target = luck_.chance(b->has(ModuleKind::Capsule) ? 0.36 : 0) ? ModuleKind::Capsule : ModuleKind::Ship;
-        g.size = 0.004 * std::pow(25.0 / 4.0, luck_.uniform());
         g.speed = rock ? luck_.range(12000, 35000) : luck_.range(6000, 14000);
-        g.mass = (rock ? 2500 : 2800) * kPi / 6 * std::pow(g.size, 3);
         // Debris goes round like the ship does and comes from ahead, level. Rocks come from anywhere above.
         Vec3 from;
         if (rock) { do from = luck_.direction(); while (dot(from, up) < -0.2); }
@@ -158,6 +155,13 @@ void Sim::drawStrike() {
         if (facing < 0.25) continue;                  // straight on the nose or the engine bells
         g.azimuth = std::atan2(local.z, local.x) + std::asin(luck_.range(-0.9, 0.9));
         g.height = g.target == ModuleKind::Capsule ? luck_.range(0.12, 0.92) : luck_.range(0.01, 0.99);
+        // Only grains that get through the wall make a story. Up there each size is about eight times as rare as
+        // the one half as wide (NASA's ORDEM and MEM models), so most are only just big enough.
+        // Which wall is hit is a choice of this mission: by the odds alone it would nearly always be the bare ship.
+        const double grain = rock ? 2500 : 2800, slant = std::acos(clamp(dot(local, Vec3{std::cos(g.azimuth), 0, std::sin(g.azimuth)}), 0, 1));
+        const double through = b->modules[size_t(b->find(g.target))].wall.stops(grain, g.speed, slant);
+        g.size = std::min(0.05, through * std::pow(1 - luck_.uniform(), -1.0 / 3));
+        g.mass = grain * kPi / 6 * std::pow(g.size, 3);
         Rng dice(luck_.next());
         const std::vector<Harm> harm = trace(*b, g, from, dice);
         const bool matters = std::any_of(harm.begin(), harm.end(), [](const Harm& h) { return h.kind != Harm::Sensor && (h.kind != Harm::Shield || h.size > 0.12); });

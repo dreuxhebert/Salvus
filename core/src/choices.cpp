@@ -8,7 +8,7 @@
 namespace salvus {
 namespace {
 constexpr double kDescent = 2650;           // s from the deorbit burn to the landing
-constexpr double kOpenUp = 1500;            // s from the first touch to an open hatch
+constexpr double kOpenUp = 5400;            // s from the first touch to an open hatch
 constexpr double kThinkFor = 180;           // s before anybody weighs up a fault that does not get worse
 constexpr double kLandWith = 8.0;           // % in both tanks for the burn down and the landing
 
@@ -135,7 +135,7 @@ void Autopilot::judgeStation(Sim& sim, const Body& b, Command& c) {
     // A leak that a checklist may still stop is worth waiting for, as long as there is time to wait
     const bool wait = !jobs_.empty() && until - t > 2400;
     if (until < open + 120 && !wait) {
-        const Pass home = lookHome(b, t);
+        const Pass home = lookHome(sim, b, t);
         std::string other;
         const bool homeLasts = lastsUntil(sim, other) > home.start + 60;
         turnBack(sim, b, "The " + what + " lasts about " + howLong(until - t) + " and the station is " + howLong(open - t) + " away. " +
@@ -149,7 +149,7 @@ void Autopilot::judgeStation(Sim& sim, const Body& b, Command& c) {
     trip_.settledAt = t;
     std::string last;
     if (lastOnes(sim, last) > 0) {
-        const Pass home = lookHome(b, t);
+        const Pass home = lookHome(sim, b, t);
         if (home.start + kDescent < open && fitForHome(sim, b, why)) {
             turnBack(sim, b, "The ship is down to " + last + ". The base is " + howLong(home.start + kDescent - t) + " away and the station " + howLong(open - t) + ", so the ship turns back.");
             return;

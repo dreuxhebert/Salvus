@@ -37,13 +37,13 @@ The countdown is set to the second in which the base turns through the station's
 
 Nobody goes past a stop without a go, and there is no go when the gauges don't allow it. All in all it is 21 hours, and every quiet stretch can be hurried (F).
 
-Some time after reaching orbit a grain of rock or old debris, 4 to 25 mm across, hits at 7 to 22 km/s. It can come on the way there, at the port or on the way home. Where it goes in and what stands in its way are different on every flight: tanks, pipes, power, cooling, computers, sensors, thrusters, the heat shield, the cabin wall, the parachutes, the people. Sometimes it breaks nothing.
+Some time after reaching orbit a grain of rock or old debris, a few millimetres across and seldom more than ten, hits at 6 to 35 km/s. It can come on the way there, at the port or on the way home. Where it goes in and what stands in its way are different on every flight: tanks, pipes, power, cooling, computers, sensors, thrusters, the heat shield, the cabin wall, the parachutes, the people. Sometimes it breaks nothing.
 
 - **You know, they don't.** Watching from outside, you see the hit. On board there is a knock at most, then a gauge that moves, then an alarm. The cause is named only when the flight is over.
 - **Gauges can lie.** Most readings have two sensors. A sensor can stick, drift or die, and an alarm can ring for nothing.
 - **Every switch does something.** Pumps, valves, fuel cells, computers, thruster groups, single engines, suits, cabin air. Shut the wrong one and you live with it.
 - **The crew has to choose.** Go on, turn back, come down early somewhere else, or stay on the station and give up the ship. A ship that can't be trusted to stop has no business near other people.
-- **Thinking pays.** Over 100 flights each: ignoring the alarms loses the crew in 64, leaving in the capsule at once brings the ship home in 9, and coming down at once delivers all the supplies in 35. Judging from the gauges loses 1 crew, delivers in 78 and brings 71 ships home, with 12 more left safe at the station.
+- **Thinking pays.** Over 100 flights each: ignoring the alarms loses the crew in 63, leaving in the capsule at once brings the ship home in 16, and coming down at once delivers all the supplies in 38. Judging from the gauges loses no crew, delivers in 72 and brings 91 ships home, with 7 more left safe at the station.
 
 ![Straight in](docs/docking.jpg)
 
@@ -221,6 +221,7 @@ The crew, mission control and the station speak with computer-generated voices. 
 salvus_cli --list                 # all missions
 salvus_cli shield-orbit --log 60  # fly one, print the state every 60 s
 salvus_cli station --batch 100        # 100 flights to the station, takes some minutes
+salvus_cli station --batch 100 --vary  # the same, with every number nobody knows for sure drawn from its range
 salvus_cli random --batch 400     # 400 random disasters and how they ended
 salvus_cli meteor-ascent --plan hold --batch 200   # always make the same choice after the strike
 ```
@@ -236,13 +237,13 @@ The same mission and seed always give the same flight. After a hit the crew norm
 | `tools/` | The command line runner. |
 | `tests/` | Unit tests and whole-flight tests. Run with `ctest --test-dir build -C Release`. |
 
-The physics is six degrees of freedom in double precision, stepped 50 times a second with RK4, over a round rotating Earth with a layered atmosphere and entry heating. The vehicle is a list of modules (tanks, engines, flaps, parachutes and so on), each with its own mass and health. Damage changes the modules, and the flight changes because the forces do. Oxygen and methane sit in separate pressurised tanks, leaks follow the size of the hole, fire takes engines one at a time, stages can run into each other, and the crew's limits are NASA's. `tests/test_physics.cpp` checks these against real flights.
+The physics is six degrees of freedom in double precision, stepped 50 times a second with RK4, over a rotating Earth with a bulge at its waist, a layered atmosphere, wind and gusts, and entry heating. The vehicle is a list of modules (tanks, engines, flaps, parachutes and so on), each with its own mass and health. Damage changes the modules, and the flight changes because the forces do. Oxygen and methane sit in separate pressurised tanks, leaks follow the size of the hole, fire takes engines one at a time, stages can run into each other, and the crew's limits are NASA's. `tests/test_physics.cpp` checks these against real flights, and `tests/test_apollo.cpp` flies Apollo 11's first stage to within 1% of NASA's numbers. [How real is it?](docs/physics.md) lists what has a source, what is a guess and what is left out.
 
 The viewer only reads the simulation, so the graphics can be replaced or improved without touching the physics.
 
 ### Where the AI will go
 
-`Sim::observe()` returns the state as 48 numbers, and there are two ways to fly: a simple `Command` (this much thrust, point there), or `Controls`, which sets every engine, flap, thruster, pod valve and parachute on its own (24 engines, 4 flaps, 24 thrusters, 5 parachutes). A mixer turns the first into the second and shares the work between the parts that still work. Set `sim.useMixer = false` to drive the parts yourself; `Sim::gauges()` says what each one is really doing. Parts take real time to answer: 2 s to start a main engine, 30 degrees a second for a flap. The built-in autopilot uses only `Command`, plus the switches for the fire bottles, so a trained policy can take its place. Python bindings and training come later.
+`Sim::observe()` returns what the flight deck shows as 192 numbers, and there are two ways to fly: a simple `Command` (this much thrust, point there), or `Controls`, which sets every engine, flap, thruster, pod valve and parachute on its own (24 engines, 4 flaps, 24 thrusters, 5 parachutes). A mixer turns the first into the second and shares the work between the parts that still work. Set `sim.useMixer = false` to drive the parts yourself; `Sim::gauges()` says what each one is really doing. Parts take real time to answer: 2 s to start a main engine, 30 degrees a second for a flap. The built-in autopilot uses only `Command`, plus the switches for the fire bottles, so a trained policy can take its place. Python bindings and training come later.
 
 ## Notes
 

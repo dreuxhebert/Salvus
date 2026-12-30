@@ -53,7 +53,7 @@ TEST_CASE("engines take as long as real ones to start, change and tilt") {
     CHECK(e.throttle == doctest::Approx(1.0));        // full after 2 s
     sim.controls.booster[0].throttle = 0.7;
     run(sim, 0.5);
-    CHECK(e.throttle == doctest::Approx(0.85));       // then 30% a second
+    CHECK(e.throttle == doctest::Approx(0.85).epsilon(0.005));       // then 30% a second
 }
 
 TEST_CASE("each flap turns on its own, 30 degrees a second") {

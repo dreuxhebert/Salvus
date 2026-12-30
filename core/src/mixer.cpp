@@ -23,7 +23,7 @@ struct FlapSet {
         ship = &b.modules[size_t(i)];
         base = b.baseOf(i) - b.cg;
         rho = planet::atmosphere(planet::altitude(b.pos)).density;
-        v = b.rot.unrotate(b.vel - planet::airVelocity(b.pos));
+        v = b.rot.unrotate(airspeed(b));
         steering = b.dynamicPressure > 1 && std::hypot(v.x, v.z) > 0.5 * std::abs(v.y);
         for (size_t k = 0; steering && k < ship->flaps.size(); ++k) {
             const Flap& f = ship->flaps[k];
@@ -82,7 +82,23 @@ Vec3 fineTorque(const Body& b, const Vec3& off, const Vec3& fastest, const Vec3&
             axis(off.z, fastest.z, turn.z) * b.inertiaSide};
 }
 
-Vec3 controlTorque(const Body& b, const Command& cmd, const Vec3& limit) {
+// The bells take time to swing back, and the turn keeps growing until they have. So judge the turn
+// by what it will be then. `jerk` is how fast swinging them changes the push, rad/s^3.
+Vec3 spinToCome(const Body& b, double pressure, double& jerk) {
+    double x = 0, z = 0;
+    jerk = 0;
+    for (const Engine& e : b.modules[0].engines) {
+        if (e.maxGimbal <= 0 || e.gimbalJammed) continue;
+        const double arm = e.throttle * e.maxThrust(pressure) * (b.cg - e.pos.y) / b.inertiaSide;
+        x -= arm * e.gimbalZ;
+        z += arm * e.gimbalX;
+        jerk += std::abs(arm) * e.swing;
+    }
+    if (jerk < 1e-6) return b.spin;
+    return b.spin + Vec3{x * std::abs(x), 0, z * std::abs(z)} / (2 * jerk);
+}
+
+Vec3 controlTorque(const Body& b, const Command& cmd, const Vec3& limit, double pressure) {
     // Turn at a rate proportional to the pointing error (capped), and ask for whatever
     // torque gets the spin there.
     // With an engine out on one side the others push at an angle, so aim the push, not the nose.
@@ -98,6 +114,8 @@ Vec3 controlTorque(const Body& b, const Command& cmd, const Vec3& limit) {
     // Flaps move slowly. Correcting faster than they can follow only makes the ship swing.
     bool burning = false;
     for (const Engine& e : b.modules[0].engines) burning = burning || e.throttle > 0;
+    double jerk = 0;
+    const Vec3 spin = spinToCome(b, pressure, jerk);
     Vec3 rate;
     if (s > 1e-9) {
         // Never turn faster than the parts can stop again in the angle that is left.
@@ -105,10 +123,11 @@ Vec3 controlTorque(const Body& b, const Command& cmd, const Vec3& limit) {
         const double brake = 1 / std::max({std::abs(axis.x) / std::max(limit.x, 1e-6), std::abs(axis.y) / std::max(limit.y, 1e-6),
                                            std::abs(axis.z) / std::max(limit.z, 1e-6)});
         rate = axis * std::min({angle * 0.9, cmd.maxRate, std::sqrt(brake * angle)});
+        if (jerk > 1e-6) rate = rate * std::min(1.0, 0.7 * std::cbrt(jerk * angle * angle) / std::max(length(rate), 1e-9));
         if (cmd.fine && !burning) return fineTorque(b, axis * angle, axis * std::min(cmd.maxRate, std::sqrt(0.3 * brake * angle)), cmd.follow);
     }
     const double gain = burning ? 2.2 : 1.1;
-    Vec3 t = (rate - b.spin) * gain;
+    Vec3 t = (rate - spin) * gain;
     t = {t.x * b.inertiaSide, t.y * b.inertiaRoll, t.z * b.inertiaSide};
     return t;
 }
@@ -236,15 +255,16 @@ Vec3 steerFlaps(const FlapSet& set, Vec3 need, Controls& out) {
 
 // On or off is all a jet knows. Take the single jet or pair that helps most, until none does.
 // `need` is rad/s^2 about each axis and `shove` m/s^2 along it. Without a shove the jets that only
-// push along the hull stay quiet, and where the turning ones push the ship does not matter.
+// push along the hull stay quiet: they turn the ship so badly that they would burn fuel for nothing.
+// Where the turning ones push the ship does not matter then.
 void steerJets(const Body& b, const Module& m, double base, Vec3 need, Vec3 shove, bool still, bool* fire) {
     constexpr double kArm = 8;                 // m: this much shove counts as much as one rad/s^2
     std::array<Vec3, 20> kick, slide{};
     std::vector<size_t> ready;
     const double y0 = base - b.cg;
-    const bool shoving = still || length(shove) > 0;
+    const bool asked = length(shove) > 0, shoving = still || asked;
     shove = shove / kArm;
-    for (size_t i = 0; i < m.jets.size() && (shoving || i < 12); ++i) {
+    for (size_t i = 0; i < m.jets.size() && (asked || i < 12); ++i) {
         const Jet& j = m.jets[i];
         kick[i] = perInertia(b, cross(j.pos + Vec3{0, y0, 0}, j.push * j.thrust));
         if (shoving) slide[i] = j.push * (j.thrust / b.mass / kArm);
@@ -290,7 +310,7 @@ void mixFlight(const Body& b, const Command* cmd, Rng& rng, Controls& out) {
     const FlapSet flaps(b);
     Vec3 want;
     if (cmd && b.status == BodyStatus::Flying) {
-        want = controlTorque(b, *cmd, authority(b, flaps, pressure));
+        want = controlTorque(b, *cmd, authority(b, flaps, pressure), pressure);
         want -= b.disturbance * avionics;  // healthy gyros cancel wind loads
         if (avionics < 0.95) {
             const double noise = (1 - avionics) * 0.5;
@@ -338,6 +358,11 @@ void mixFlight(const Body& b, const Command* cmd, Rng& rng, Controls& out) {
     const bool flying = cmd && b.status == BodyStatus::Flying;
     Vec3 rest = perInertia(b, left);
     if (flying) rest = steerFlaps(flaps, rest, out);
+    // In thick air the flaps do it. A jet that jumps in while they are still on their way only burns fuel
+    if (flaps.steering) {
+        const double leave = 0.03 * clamp(b.dynamicPressure / 1000, 0, 1);
+        for (double* r : {&rest.x, &rest.y, &rest.z}) *r -= clamp(*r, -leave, leave);
+    }
     double base = 0;
     for (const Module& c : b.modules) {
         const bool ship = c.kind == ModuleKind::Ship;
@@ -346,7 +371,11 @@ void mixFlight(const Body& b, const Command* cmd, Rng& rng, Controls& out) {
             for (size_t i = 0; i < c.jets.size(); ++i) if (cmd->isolateRcs && c.jets[i].stuck) closed[podOf(i)] = true;
             bool fire[20] = {};
             // The capsule's own jets stay quiet until it flies alone.
-            if (flying && (ship || b.modules.size() == 1)) steerJets(b, c, base, rest, ship ? b.rot.unrotate(cmd->shove) : Vec3{}, ship && cmd->fine, fire);
+            Vec3 shove = ship && flying ? b.rot.unrotate(cmd->shove) : Vec3{};
+            // Main engines wanted while the propellant floats: a push forward first, or they would not light
+            if (ship && flying && &c == &m && cmd->thrust > 1000 && cmd->useMain && c.settled < 0.6 &&
+                std::none_of(c.engines.begin(), c.engines.end(), [](const Engine& e) { return e.throttle > 0.05; })) shove = {0, 0.045, 0};
+            if (flying && (ship || b.modules.size() == 1)) steerJets(b, c, base, rest, shove, ship && cmd->fine, fire);
             if (ship) std::copy(fire, fire + 20, out.shipJets.begin());
             else std::copy(fire, fire + 12, out.capsuleJets.begin());
         }

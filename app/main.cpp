@@ -408,7 +408,7 @@ public:
             case Phase::Approach: w = skip ? (far > 2000 ? 400 : 60) : far > 2000 ? 60 : 16; break;
             case Phase::Hold: w = skip ? 60 : 8; break;
             case Phase::FinalApproach: w = ahead > 25 ? (skip ? 30 : 6) : ahead > 4 ? (skip ? 8 : 2) : 1; break;
-            case Phase::Docked: w = sim_.station()->hatchOpen ? (skip ? 3000 : 600) : skip ? 120 : 20; break;
+            case Phase::Docked: w = sim_.station()->hatchOpen || sim_.panel().check(Check::Seal).running ? (skip ? 3000 : 600) : skip ? 120 : 20; break;
             case Phase::Undocking: w = skip ? 60 : 12; break;
             case Phase::Departing: w = far < 60 ? (skip ? 12 : 3) : skip ? 60 : 16; break;
             default: break;

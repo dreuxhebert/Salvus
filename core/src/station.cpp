@@ -20,14 +20,25 @@ const std::vector<Part>& parts() {
 
 double rate() {
     const double r = planet::kRadius + kAltitude;
-    return std::sqrt(planet::kMu / (r * r * r));
+    return std::sqrt(planet::pull(r) / (r * r * r));
+}
+
+namespace {
+// lookAlong wants the +Y and +Z axes
+void face(Station& s) { const Vec3 up = normalize(s.pos), ahead = normalize(reject(s.vel, up)); s.rot = lookAlong(up, cross(ahead, up)); }
+}  // namespace
+
+Station later(Station s, double time) {
+    coast(s.pos, s.vel, time, 1e30);
+    face(s);
+    return s;
 }
 
 Relative look(const Station& s, const Body& b) {
     Relative out;
     const Vec3 nose = b.pos + b.rot.rotate({0, b.totalLength() - b.cg, 0});
     const Vec3 noseSpeed = b.vel + b.rot.rotate(cross(b.spin, Vec3{0, b.totalLength() - b.cg, 0}));
-    const Vec3 turning = s.rot.rotate({0, 0, -rate()});
+    const Vec3 turning = s.turning();
     const Vec3 gap = nose - s.pos;
     const Vec3 at = s.rot.unrotate(gap) - kPort, v = s.rot.unrotate(noseSpeed - s.vel - cross(turning, gap));
     out.range = length(at);
@@ -57,7 +68,7 @@ using namespace station;
 constexpr double kInsertion = 0.3445;           // rad the ship has gone round the planet from the pad when it reaches orbit
 constexpr double kInsertionTime = 520;          // s, when that is
 constexpr double kRingReach = 0.35;             // m the ring stands out
-constexpr double kPullTime = 240, kHookTime = 200;    // s to pull the ship in with the ring, and to turn the hooks
+constexpr double kPullTime = 480, kHookTime = 270;    // s to pull the ship in with the ring, and to turn the hooks
 constexpr double kSpring = 0.12;                // m/s the springs between the two hatches give a leaving ship
 constexpr double kUnloading = 5 * 3600;         // s to carry two tonnes over
 }  // namespace
@@ -69,24 +80,22 @@ void Sim::placeStation(uint64_t seed) {
     Rng luck(seed ^ 0x57A7ull);
     station_ = {};
     const Vec3 pad = planet::toInertial({}, 8);
-    stationUp_ = normalize(pad);
-    stationAhead_ = normalize(reject(planet::airVelocity(pad), stationUp_));
-    const double low = planet::kRadius + 220000, slow = rate(), fast = std::sqrt(planet::kMu / (low * low * low));
+    const Vec3 above = normalize(pad), east = normalize(reject(planet::airVelocity(pad), above));
+    const double low = planet::kRadius + 220000, slow = rate(), fast = std::sqrt(planet::pull(low) / (low * low * low));
     const double half = planet::kRadius + 0.5 * (220000 + kAltitude - 10000);
-    const double climb = kPi * std::sqrt(half * half * half / planet::kMu);         // s from one orbit up to the other
+    const double climb = kPi * std::sqrt(half * half * half / planet::pull(half));         // s from one orbit up to the other
     const double wait = luck.range(1700, 3300);                                      // s in the low orbit first
     const double lead = kPi - slow * climb + 70000 / (planet::kRadius + kAltitude) + (fast - slow) * wait;
-    stationPhase_ = kInsertion + lead - slow * kInsertionTime;
+    const double a = kInsertion + lead - slow * kInsertionTime;
+    planet::roundOrbit(above * std::cos(a) + east * std::sin(a), east * std::cos(a) - above * std::sin(a), planet::kRadius + kAltitude, station_.pos, station_.vel);
+    stationTime_ = 0;
     moveStation(0);
 }
 
+// It falls like everything else. What the thin air takes away the station makes up for by itself.
 void Sim::moveStation(double t) {
-    const double a = stationPhase_ + rate() * t, r = planet::kRadius + kAltitude;
-    const Vec3 up = stationUp_ * std::cos(a) + stationAhead_ * std::sin(a), ahead = stationAhead_ * std::cos(a) - stationUp_ * std::sin(a);
-    station_.pos = up * r;
-    station_.vel = ahead * (rate() * r);
-    // lookAlong wants the +Y and +Z axes
-    station_.rot = lookAlong(up, cross(ahead, up));
+    station_ = later(station_, t - stationTime_);
+    stationTime_ = t;
 }
 
 // ---- Touching ---------------------------------------------------------------------------------
@@ -108,14 +117,14 @@ void Sim::meetStation(Body& b) {
     const Vec3 gap = b.pos - station_.pos;
     if (dot(gap, gap) > 150.0 * 150.0) return;
     const bool whole = b.has(ModuleKind::Ship) && b.has(ModuleKind::Capsule);
-    const Vec3 turning = station_.rot.rotate({0, 0, -rate()});
+    const Vec3 turning = station_.turning();
     auto bump = [&](const Vec3& where, const Vec3& away, double bounce) {
         const Vec3 arm = where - b.pos;
         const Vec3 v = b.vel + cross(b.rot.rotate(b.spin), arm) - station_.vel - cross(turning, where - station_.pos);
         const double into = -dot(v, away);
         if (into <= 0) return 0.0;
         const Vec3 turn = cross(arm, away);
-        const double push = (1 + bounce) * into / (1 / b.mass + dot(turn, turn) / b.inertiaSide);
+        const double push = (1 + bounce) * into / (1 / b.mass + 1 / kMass + dot(turn, turn) / b.inertiaSide);
         b.vel += away * (push / b.mass);
         b.spin += b.rot.unrotate(turn) * (push / b.inertiaSide);
         ++station_.bumps;
@@ -124,7 +133,7 @@ void Sim::meetStation(Body& b) {
     };
     auto hurt = [&](double speed, Module& m) {
         if (speed < 0.25) return;
-        station_.hull = std::max(0.0, station_.hull - 0.10 * std::pow(speed, 1.5));
+        station_.hull = std::max(0.0, station_.hull - 0.10 * guesses_[Guess::StationHarm] * std::pow(speed, 1.5));
         m.hull -= 0.07 * std::pow(speed, 1.5);
         if (m.kind == ModuleKind::Capsule && speed > 1.5) { systems_.cabinHole += 2e-6 * speed * speed; systems_.holeAt = int(Spot::Hatch); }
         emit(EventType::Damage, b, format("The ship ran into the station at %.1f m/s", speed));
@@ -181,7 +190,7 @@ void Sim::holdDocked(Body& b, double t) {
     b.updateMassProperties();
     b.rot = station_.rot * lookAlong({-1, 0, 0}, {0, -1, 0});
     const Vec3 nose = kPort + Vec3{station_.ring * kRingReach, 0, 0};
-    const Vec3 at = station_.rot.rotate(nose + Vec3{b.totalLength() - b.cg, 0, 0}), turning = station_.rot.rotate({0, 0, -rate()});
+    const Vec3 at = station_.rot.rotate(nose + Vec3{b.totalLength() - b.cg, 0, 0}), turning = station_.turning();
     b.pos = station_.pos + at;
     b.vel = station_.vel + cross(turning, at);
     b.spin = b.rot.unrotate(turning);
