@@ -588,10 +588,10 @@ void Cockpit::chutes(Drawing& d) {
         DrawCircleSector(c, r, 180, 360, 28, Fade(stateColor(s), 0.45f));
         DrawCircleSectorLines(c, r, 180, 360, 28, stateColor(s));
         for (int k = -2; k <= 2; ++k) DrawLineEx({c.x + r * float(k) / 2, c.y}, {c.x, c.y + r * 0.9f}, 2, kDim);
-        d.text(name(s), at[i], py + r + 2, 28, stateColor(s), 0.5f);
+        d.text(s == State::Off ? "PACKED" : name(s), at[i], py + r + 2, 28, stateColor(s), 0.5f);
     }
-    d.text("SMALL", 24, 140, 32, kDim, 0, false);
-    d.text("MAIN", 24, 320, 32, kDim, 0, false);
+    d.text("SMALL", 24, 96, 32, kDim, 0, false);
+    d.text("MAIN", 24, 236, 32, kDim, 0, false);
     d.flip({620, 90, 380, 104}, Switch::Drogues);
     d.flip({620, 216, 380, 104}, Switch::Mains);
     d.test({620, 350, 380, 80}, Check::Chutes);

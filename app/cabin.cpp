@@ -211,7 +211,8 @@ void Cabin::follow(const Action& a) {
     if (a.what == Action::Silenced) k = knob([](const KnobInfo& i) { return i.does == KnobInfo::Silences; });
     if (k) { reach(a.who == Who::You ? seat_ : nearest(k->mount.at), k->mount.out(0, 0, 0.02), k->mount.rot.rotate({0, 0, 1}), k->kind == KnobInfo::Handle, k->kind == KnobInfo::Handle ? 1.6 : 0.9); return; }
     const Mount& m = kDisplayAt[2];                                        // touched on the centre display
-    reach(clock_ > jobs_[Commander].start + 2 ? Commander : Pilot, m.out(0.05, 0.12, 0.004), m.rot.rotate({0, 0, 1}));
+    if (std::min(clock_ - jobs_[Commander].start, clock_ - jobs_[Pilot].start) < 0.6) return;      // one hand is enough
+    reach(clock_ > jobs_[Commander].start + 4 ? Commander : Pilot, m.out(0.05, 0.12, 0.004), m.rot.rotate({0, 0, 1}));
 }
 
 void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
@@ -521,7 +522,7 @@ void Cabin::drawSeat(Hud& hud, const Sim& sim, Vector2 mouse, bool pointer) cons
     const float u = float(hud.height) / 1080.0f, w = float(hud.width), h = float(hud.height);
     // Whose seat this is, for a moment
     const float a = float(1 - smoothstep(5, 7, clock_ - satDown_));
-    if (a > 0) {
+    if (a > 0 && !speaking()) {
         const std::string who = std::string(kRoles[seat_]) + "'S SEAT";
         hud.text(who, w / 2, h - 118 * u, 40, Fade(kInk, a), true, 0.5f);
         hud.text("Click screens and switches.  Drag to look.  Right-click to lean in.  Wheel zooms.  K for the next seat", w / 2, h - 68 * u, 26, Fade(kDim, a), false, 0.5f);
@@ -539,7 +540,7 @@ void Cabin::drawTalk(Hud& hud) const {
     if (!l) return;
     const float a = float(clamp(std::min((clock_ - l->start) / 0.12, (l->end - clock_) / 0.25), 0, 1));
     const Color who = l->who == Salvus ? kAi : l->who == Commander ? Color{255, 206, 96, 255} : Color{150, 226, 184, 255};
-    const float wide = 1120 * u, tall = hud.paragraph(l->text, 0, 0, 36, wide, BLANK, true), y = float(hud.height) - (inCharge == Flier::You ? 400 : 236) * u - tall;
+    const float wide = 1120 * u, tall = hud.paragraph(l->text, 0, 0, 36, wide, BLANK, true), y = float(hud.height) - (sitting_ ? 34 : inCharge == Flier::You ? 400 : 236) * u - tall;
     DrawRectangleRounded({w / 2 - wide / 2 - 28 * u, y - 44 * u, wide + 56 * u, tall + 60 * u}, 0.10f, 8, Fade(Color{8, 12, 18, 255}, 0.70f * a));
     hud.text(kRoles[l->who], w / 2, y - 36 * u, 24, Fade(who, a), true, 0.5f);
     hud.paragraph(l->text, w / 2, y - 4 * u, 36, wide, Fade(kInk, a), true, 0.5f);
