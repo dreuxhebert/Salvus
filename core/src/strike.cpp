@@ -8,6 +8,7 @@
 namespace salvus {
 namespace {
 constexpr double kEarliest = 240, kLatest = 2700;     // s after reaching orbit
+constexpr double kApproach = 13500, kDocking = 17200; // the same on the way to the station: until it is near, and until the ship is there
 constexpr double kWarning = 3;                        // s before the hit in which the outside camera can turn. Nobody on board gets it
 constexpr double kCone = 0.27;                        // how fast the spray behind the first wall widens, m per m
 
@@ -34,7 +35,20 @@ const Part kInCapsule[] = {
 double holeAcross(double size, double speed) { return std::min(0.045, size * (1.5 + 0.12 * speed / 1000)); }
 
 const Read kWired[] = {Read::ShipOxygen, Read::ShipMethane, Read::ShipOxygenPressure, Read::ShipMethanePressure, Read::ShipBayTemp,
-                       Read::SpinX, Read::SpinY, Read::SpinZ, Read::BayElectronics, Read::ShieldTemp};
+                       Read::SpinX, Read::SpinY, Read::SpinZ, Read::BayElectronics, Read::ShieldTemp,
+                       // only a ship that goes to a station has these
+                       Read::Range, Read::RangeRate, Read::OffsetRight, Read::OffsetUp};
+int wires(bool docks) { return int(std::size(kWired)) - (docks ? 0 : 4); }
+
+// How far off a knocked sensor reads. Docking sensors span kilometres, but metres are what hurts.
+double wrongBy(Read r, double share) {
+    switch (r) {
+        case Read::Range: return share * 60;
+        case Read::RangeRate: return share * 1.5;
+        case Read::OffsetRight: case Read::OffsetUp: return share * 12;
+        default: return share * (info(r).high - info(r).low);
+    }
+}
 }  // namespace
 
 std::vector<Harm> Sim::trace(const Body& b, const Hazard& grain, const Vec3& from, Rng& rng) const {
@@ -116,7 +130,7 @@ std::vector<Harm> Sim::trace(const Body& b, const Hazard& grain, const Vec3& fro
         }
     }
     // The shock also upsets a sensor now and then that the spray never touched
-    if (rng.chance(out.empty() ? 0.5 : 0.35)) add(Harm::Sensor, rng.index(int(std::size(kWired))), rng.uniform(), entry);
+    if (rng.chance(out.empty() ? 0.5 : 0.35)) add(Harm::Sensor, rng.index(wires(scenario_.station)), rng.uniform(), entry);
     return out;
 }
 
@@ -153,7 +167,18 @@ void Sim::drawStrike() {
         grainHarm_ = harm;
         break;
     }
-    strikeAt_ = time_ + luck_.range(kEarliest, kLatest);
+    if (!scenario_.station) { strikeAt_ = time_ + luck_.range(kEarliest, kLatest); return; }
+    // A visit to the station takes a day. Most grains hit on the way there, some at the docked
+    // ship and some on the way home. Those two wait until the time comes.
+    const double when = luck_.uniform();
+    strikeStage_ = when < 0.74 ? Stage::Coming : when < 0.84 ? Stage::Visiting : Stage::Leaving;
+    if (strikeStage_ == Stage::Coming) strikeAt_ = time_ + luck_.range(kEarliest, luck_.chance(0.6) ? kApproach : kDocking);
+}
+
+void Sim::strikeDuring(Stage s) {
+    if (strikeStage_ != s || strikeAt_ < 1e17 || spared_ || grain_.size <= 0) return;
+    strikeStage_ = Stage::Coming;
+    strikeAt_ = time_ + (s == Stage::Visiting ? luck_.range(900, 45000) : luck_.range(60, 6500));
 }
 
 void Sim::launchStrike() {
@@ -183,9 +208,9 @@ void Sim::pierce(Body& b, const Incoming& in) {
     events_.back().secret = true;
     events_.back().pos = planet::toGround(b.pos + b.rot.rotate(in.point - Vec3{0, b.cg, 0}), time_);
     const Vec3 push = b.rot.unrotate(in.closing) * (g.mass * 3);
-    b.vel += b.rot.rotate(push) / b.mass;
+    if (b.status != BodyStatus::Docked) b.vel += b.rot.rotate(push) / b.mass;
     const Vec3 L = cross(in.point - Vec3{0, b.cg, 0}, push);
-    b.spin += {L.x / b.inertiaSide, L.y / b.inertiaRoll, L.z / b.inertiaSide};
+    if (b.status != BodyStatus::Docked) b.spin += {L.x / b.inertiaSide, L.y / b.inertiaRoll, L.z / b.inertiaSide};
 
     // What the crew hears. A small one at the far end can go unnoticed.
     const double size = clamp(std::log10(std::max(energy, 1.0) / 1000) / 3.5, 0.02, 1);
@@ -207,7 +232,7 @@ void Sim::harm(Body& b, const Harm& h) {
     auto breakSensor = [&](Read r, size_t channel) {
         if (info(r).channels < 2) channel = 0;
         const double luck = luck_.uniform();
-        const double span = info(r).high - info(r).low, off = luck_.range(0.05, 0.2) * span * (luck_.chance(0.5) ? 1 : -1);
+        const double off = wrongBy(r, luck_.range(0.05, 0.2)) * (luck_.chance(0.5) ? 1 : -1);
         y.sensors[size_t(r)][channel] = luck < 0.35 ? Systems::SensorFault{Systems::Dead, 0} : luck < 0.6 ? Systems::SensorFault{Systems::Stuck, 0}
                                       : luck < 0.85 ? Systems::SensorFault{Systems::Biased, off} : Systems::SensorFault{Systems::Noisy, std::abs(off)};
     };
@@ -229,7 +254,7 @@ void Sim::harm(Body& b, const Harm& h) {
         case Harm::ComputerHung: y.computerHung[w] = true; say = w == 2 ? "Backup computer upset" : format("Computer %.0f upset, a restart would do", double(w + 1)); break;
         case Harm::Harness: {
             const int n = 2 + luck_.index(4);
-            for (int i = 0; i < n; ++i) breakSensor(kWired[luck_.index(int(std::size(kWired)))], w);
+            for (int i = 0; i < n; ++i) breakSensor(kWired[luck_.index(wires(scenario_.station))], w);
             say = std::string("Sensor cable ") + ab + " torn, several readings wrong";
             break;
         }

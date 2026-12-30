@@ -1,6 +1,7 @@
 #include "salvus/autopilot.hpp"
 
 #include <algorithm>
+#include "internal.hpp"
 #include <cctype>
 
 namespace salvus {
@@ -15,7 +16,6 @@ constexpr double kMaxSteer = 24 * kDeg;
 // back gently. The middle value leaves room to stretch or shorten the glide.
 constexpr double kEntryDragArea = 205;     // flaps and all, square to very fast air
 constexpr double kEntryLift = 0.28, kLeastLift = 0.12, kMostLift = 0.42;
-constexpr double kDeorbitBurn = 68;         // m/s, brings the low point of the orbit down to about the ground
 
 double maxThrust(const Module& m, EngineGroup g, double pressure) {
     double t = 0;
@@ -51,6 +51,12 @@ std::string lower(std::string s) {
 std::string seconds(double t) { return std::to_string(std::max(1, int(std::lround(t)))) + (std::lround(t) <= 1 ? " second" : " seconds"); }
 
 }  // namespace
+
+// Speed to take off so that the low point of the orbit comes down to about the ground.
+double burnDown(const Body& b) {
+    const double r = length(b.pos), low = planet::kRadius - 6000;
+    return std::max(20.0, length(reject(b.vel, b.pos / r)) - std::sqrt(2 * planet::kMu * low / (r * (r + low))));
+}
 
 const char* name(Plan p) {
     switch (p) {
@@ -207,7 +213,7 @@ void Autopilot::advise(Sim& sim) {
 // ---- Judgement ---------------------------------------------------------------------
 
 void Autopilot::abandon(const Sim& sim, const Body& b, Command& c, const std::string& why) {
-    if (abandoned_ || !b.has(ModuleKind::Capsule)) return;
+    if (abandoned_ || !b.has(ModuleKind::Capsule) || b.status == BodyStatus::Docked) return;
     // Without its computer the capsule cannot turn its shield to the wind.
     const Panel& p = sim.panel();
     if (sim.scenario().strike && p.computer(2) != State::On && (p.computer(0) == State::On || p.computer(1) == State::On)) {
@@ -383,7 +389,7 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
         if (shipHot_ > 7) abandon("Fire is spreading: getting the crew off");
         else if (hull < 0.3) abandon("Hull is failing: getting the crew off");
         else if (spinning_ > 2.5) abandon("Tumbling out of control: getting the crew off");
-        else if (!boosting && orbit.perigee > 90000 && std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level) < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
+        else if (!boosting && orbit.perigee > 90000 && !(travelling() && trip_.leg >= Leg::Approach) && std::min(sim.gauges().shipTanks[0].level, sim.gauges().shipTanks[1].level) < 0.0015) abandon("Stranded in orbit: crew takes the capsule home");
         else if (phase_ == Phase::Ascent && alt < 50000 && dot(b.vel, normalize(b.pos)) < (alt < 3000 ? -4 : -25)) abandon("Falling back: getting the crew off");
         else if (!landing && !boosting && phase_ != Phase::ShipBurn && phase_ != Phase::Orbit && phase_ != Phase::Return && alt < 9000 && alt > 2500) {
             // Last calm moment: would the ship land safely?
@@ -574,23 +580,19 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             c.nose = -normalize(horizontal);
             c.belly = -up;
             c.maxRate = 0.06;
+            if (sim.station()) { c.maxRate = 0.03; c.fine = true; c.follow = cross(b.pos, b.vel) / dot(b.pos, b.pos); }
             if (t < nextPredict_) break;
             nextPredict_ = t + 1.0;
-            const Impact hitPoint = predictImpact(b.pos, b.vel - normalize(horizontal) * kDeorbitBurn, t, b.mass, kEntryDragArea, kEntryLift);
-            if (!hitPoint.valid) break;
-            impact_ = hitPoint;
-            // Along-track miss: positive while a burn now would fall short of the base.
-            const Vec3 centre{0, planet::kRadius, 0};
-            const Vec3 a = normalize(hitPoint.pos + centre), s = normalize(site_ + centre);
-            const Quat g = planet::groundRotation(t);
-            const Vec3 track = g.unrotate(normalize(cross(b.pos, b.vel)));
-            const double miss = std::atan2(dot(cross(a, s), track), dot(a, s)) * planet::kRadius;
+            const Pass pass = lookHome(b, t);
+            if (!pass.hit.valid) break;
+            impact_ = pass.hit;
             // Looking ahead is expensive, so only do it often when the moment is close.
-            const double ahead = miss > 0 ? miss : miss + 2 * kPi * planet::kRadius;
+            const double ahead = pass.miss > 0 ? pass.miss : pass.miss + 2 * kPi * planet::kRadius;
             nextPredict_ = t + clamp(ahead / 7300 * 0.4, 1.0, 60.0);
-            if (!divert_) homeAt_ = t + ahead / 7300;
-            const bool crossed = lastMiss_ > 0 && miss <= 0 && lastMiss_ - miss < 200000;
-            lastMiss_ = miss;
+            if (!divert_) homeAt_ = pass.start;
+            const bool close = divert_ || std::abs(asideAt(b, t + pass.hit.time)) < kMostAside;
+            const bool crossed = lastMiss_ > 0 && pass.miss <= 0 && lastMiss_ - pass.miss < 200000 && close;
+            lastMiss_ = pass.miss;
             const bool settled = dot(b.rot.rotate({0, 1, 0}), c.nose) > 0.98;
             if (urgent_ || crossed) {
                 if (!urgent_ || settled) {
@@ -688,6 +690,35 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             c.thrust = 0;
             break;
     }
+}
+
+// How far to the side of this orbit the base will be, in metres.
+double Autopilot::asideAt(const Body& b, double t) const {
+    const Vec3 base = normalize(planet::toInertial(site_, t));
+    return std::asin(dot(base, normalize(cross(b.pos, b.vel)))) * planet::kRadius;
+}
+
+// The base turns with the planet, the orbit does not. Only some passes come close enough to glide over.
+double Autopilot::passHome(const Body& b, double next, double descent) const {
+    const Orbit o = orbitOf(b.pos, b.vel);
+    const double a = planet::kRadius + 0.5 * (o.perigee + o.apogee), round = 2 * kPi / (std::sqrt(planet::kMu / (a * a * a)) - length(planet::spinVector()));
+    for (int i = 0; i < 20; ++i) if (std::abs(asideAt(b, next + i * round + descent)) < kMostAside) return next + i * round;
+    return next + 20 * round;
+}
+
+// Where would a burn right now end, and how long until one would end at the base?
+Autopilot::Pass Autopilot::lookHome(const Body& b, double t) const {
+    const Vec3 along = normalize(reject(b.vel, normalize(b.pos)));
+    Pass p;
+    p.hit = predictImpact(b.pos, b.vel - along * burnDown(b), t, b.mass, kEntryDragArea, kEntryLift);
+    if (!p.hit.valid) return p;
+    const Vec3 centre{0, planet::kRadius, 0};
+    const Vec3 a = normalize(p.hit.pos + centre), s = normalize(site_ + centre);
+    const Vec3 track = planet::groundRotation(t).unrotate(normalize(cross(b.pos, b.vel)));
+    // Positive while a burn now would fall short of the base
+    p.miss = std::atan2(dot(cross(a, s), track), dot(a, s)) * planet::kRadius;
+    p.start = passHome(b, t + (p.miss > 0 ? p.miss : p.miss + 2 * kPi * planet::kRadius) / 7300, p.hit.time);
+    return p;
 }
 
 // Belly to the wind. Tilting the nose into the airflow makes lift, which steers.

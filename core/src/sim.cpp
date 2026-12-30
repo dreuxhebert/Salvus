@@ -381,13 +381,14 @@ void Sim::handleSwitches() {
     const Body* whole = stack();
     const bool booster = whole && whole->has(ModuleKind::Booster), aboard = whole && whole->has(ModuleKind::Capsule);
     if ((pressed(Switch::SplitStage) || pressed(Switch::BackupSplit)) && booster && !(stagingJammed_ && stagingTried_)) controls.separateStage = true;
-    if (pressed(Switch::Escape) && aboard && whole->status != BodyStatus::Docked) controls.separateCapsule = true;
+    if (pressed(Switch::Escape) && aboard) controls.separateCapsule = true;
+    if (whole && whole->status == BodyStatus::Docked) controls.separateCapsule = false;      // held at both ends
     if (controls.separateStage && booster) flipped(Switch::SplitStage);
     if (controls.separateCapsule && aboard) flipped(Switch::Escape);
     if (controls.separateCapsule) {
         for (size_t i = 0; i < bodies_.size(); ++i) {
             const int cap = bodies_[i].find(ModuleKind::Capsule);
-            if (cap <= 0 || !bodies_[i].active() || bodies_[i].status == BodyStatus::Docked) continue;
+            if (cap <= 0 || !bodies_[i].active()) continue;
             const int top = split(int(i), cap, 3.0);
             emit(EventType::CapsuleSeparation, bodies_[size_t(top)], "Capsule away");
             break;
@@ -519,6 +520,8 @@ void Sim::updateOutcome() {
         // Safe behind the station's hatch, and the ship stays where it is
         if (station_.crewInside && outcome_.crewHealth > 0) {
             const Body* ship = stack();
+            if (ship && ship->status == BodyStatus::Docked && !pressed(Switch::DockingHooks)) return;     // letting go of it
+            if (station_.link == Link::Free && ship && time_ - station_.linkedAt < 300) return;
             outcome_.ship = ship && ship->status == BodyStatus::Docked ? ShipFate::Docked : ShipFate::Lost;
             outcome_.crew = outcome_.crewHealth > 0.75 ? CrewFate::Safe : CrewFate::Injured;
             outcome_.finished = true;

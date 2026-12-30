@@ -440,11 +440,18 @@ void Sim::explode(Body& b, const std::string& why) {
     double prop = 0;
     for (const Module& m : b.modules) prop += m.prop;
     emit(EventType::Explosion, b, why, 1e6 + prop * 4e5);
+    const bool docked = b.status == BodyStatus::Docked, empty = station_.crewInside;
     b.status = BodyStatus::Destroyed;
     const Vec3 pos = b.pos;
     const int id = b.id;
     const int cap = b.find(ModuleKind::Capsule);
-    if (cap > 0) {
+    if (scenario_.station) {
+        const double away = std::max(1.0, length(pos - station_.pos));
+        station_.hull = std::max(0.0, station_.hull - (docked ? 0.7 : std::min(0.7, 1500 / (away * away))));
+        if (docked) station_.link = Link::Free;
+    }
+    if (docked && !empty) outcome_.crewHealth = 0;      // nothing throws the capsule clear of a station
+    else if (cap > 0 && !empty) {
         // The capsule is the strongest part. Challenger's cabin and the 2015 cargo
         // capsule both came out of the breakup whole.
         if (rng_.chance(kThrownClear)) {
@@ -467,7 +474,7 @@ void Sim::explode(Body& b, const std::string& why) {
             return;
         }
         outcome_.crewHealth = 0;
-    } else if (cap == 0) {
+    } else if (cap == 0 && !empty) {
         outcome_.crewHealth = 0;
     }
     blast(pos, prop, id);

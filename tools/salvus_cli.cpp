@@ -131,7 +131,7 @@ int main(int argc, char** argv) {
             const Outcome& o = results[size_t(i)];
             flown += length[size_t(i)];
             if (!o.finished) { ++unfinished; std::printf("seed %llu did not finish\n", (unsigned long long)(seed + uint64_t(i))); }
-            else if (verbose) std::printf("seed %-5llu %3.0f  crew %-15s ship %-18s %s%s\n", (unsigned long long)(seed + uint64_t(i)), o.score(), name(o.crew), name(o.ship), describe(id == "random" ? randomScenario(seed + uint64_t(i)) : *findScenario(id)).c_str(), stories[size_t(i)].c_str());
+            else if (verbose) std::printf("seed %-5llu %3.0f  crew %-15s ship %-18s %3.0f%% there %6.0f s  %s%s\n", (unsigned long long)(seed + uint64_t(i)), o.score(), name(o.crew), name(o.ship), o.delivered * 100, length[size_t(i)], describe(id == "random" ? randomScenario(seed + uint64_t(i)) : *findScenario(id)).c_str(), stories[size_t(i)].c_str());
             ++crew[int(o.crew)]; ++ship[int(o.ship)]; score += o.score();
         }
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

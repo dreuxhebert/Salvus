@@ -37,7 +37,7 @@ std::array<double, 4> crewStrain(const Vec3& g, double spin) {
 }
 
 void Sim::updateCrew(const Body& b) {
-    if (outcome_.crewHealth <= 0) return;
+    if (outcome_.crewHealth <= 0 || station_.crewInside) return;
     const Module& c = b.modules[b.find(ModuleKind::Capsule)];
     double harm = 0;
     const std::array<double, 4> rates = crewStrain(b.felt, length(b.spin));

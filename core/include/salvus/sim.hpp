@@ -224,6 +224,7 @@ public:
     void observe(float out[kObservationSize]) const;
 
 private:
+    enum class Stage { Coming, Visiting, Leaving };
     struct Load { Vec3 force, torque; };   // force inertial, torque body
     void stepBody(Body& b, int seat);
     void runEngines(Body& b, int seat, Vec3& force, Vec3& torque);
@@ -248,6 +249,7 @@ private:
     double stationPhase_ = 0;
     Vec3 stationAhead_, stationUp_;
 
+    void strikeDuring(Stage s);                 // that part of the flight begins now
     void drawStrike();                          // strike.cpp: what will hit, where and how fast
     void launchStrike();
     std::vector<Harm> trace(const Body& b, const Hazard& grain, const Vec3& from, Rng& rng) const;   // what lies in its way
@@ -302,9 +304,9 @@ private:
     bool starved_ = false;
     Relative seenPort_;
     bool portInSight_ = false;
-    double shoved_ = -1e9, bumped_ = -1e9;       // last push sideways from the pilot, last touch that did not catch
+    double bumped_ = -1e9;                       // last touch that did not catch
     bool spared_ = false;
-    bool hitLeaving_ = false;                    // this flight's strike comes after the visit
+    Stage strikeStage_ = Stage::Coming;          // the part of a station flight the strike belongs to
     int panelTick_ = 0;
     // Readings smoothed, and the last two minutes of them, to see what is falling
     static constexpr int kSlots = 13;

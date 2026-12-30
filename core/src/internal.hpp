@@ -55,4 +55,9 @@ inline void addFlapLoads(const Module& m, double base, const Vec3& v, const Vec3
     for (const Flap& f : m.flaps) addFlapLoad(f, f.deflection, base, v, spin, rho, F, T);
 }
 
+// ---- The way home --------------------------------------------------------------------------
+
+constexpr double kMostAside = 110000;       // m the glide home can reach to the side
+double burnDown(const Body& b);             // m/s that bring the low point of the orbit down to about the ground
+
 }  // namespace salvus

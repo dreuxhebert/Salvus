@@ -14,7 +14,6 @@ constexpr double kTransferAt = 45000, kApproachAt = 7500;        // m behind the
 constexpr double kBelow = 400, kAheadOfPort = 220, kShortOf = 20;    // m, the three stops
 constexpr double kDragArea = 90;                                 // Cd * A along the way, nose or tail first
 constexpr double kJetsOnly = 4;                                  // m/s: smaller burns are left to the thrusters
-constexpr double kMostAside = 110000;                            // m the glide home can reach to the side
 
 double whim(double t, int salt) {
     Rng r(uint64_t(t * 50) * 6007 + uint64_t(salt) * 98321 + 11);
@@ -225,7 +224,7 @@ bool Autopilot::fit(const Sim& sim, Gate g, std::string& why) const {
     for (int i = 9; i < 16; ++i) engines += p.engine(i) != State::Failed;
     const int computers = (p.computer(0) == State::On) + (p.computer(1) == State::On);
     if (g == Gate::Hatch) { why = p.check(Check::Seal).result; return sim.station()->tight; }
-    if (g == Gate::Undock || g == Gate::Deorbit) { why = "Ship and crew are ready."; return true; }
+    if (g == Gate::Undock || g == Gate::Deorbit) return fitForHome(sim, *sim.seen(kStack), why);
     if (now(Read::ShipBayTemp) > 180 && !p.disagree(Read::ShipBayTemp)) { why = "The engine bay is hot."; return false; }
     if (pods < 3) { why = "Fewer than three thruster groups answer, so the ship could not stop or turn for certain."; return false; }
     if (!computers) { why = "No computer in the ship is running."; return false; }
@@ -258,7 +257,7 @@ int Autopilot::ask(const Sim& sim, Gate g) {
     }
     if (last->answered >= 0) return last->go ? 1 : -1;
     // Nobody gives a go while a checklist is open
-    if (t - last->asked < 14 + 22 * whim(last->asked, 7) || (!jobs_.empty() && t - last->asked < 1500)) return 0;
+    if (t - last->asked < 14 + 22 * whim(last->asked, 7) || (!jobs_.empty() && g != Gate::Rendezvous && t - last->asked < 1500)) return 0;
     last->go = fit(sim, g, last->reason);
     last->answered = t;
     return last->go ? 1 : -1;
@@ -298,6 +297,8 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
         slide(sim, b, c, normalize(d, {}) * std::min(fastest, length(d) * pull), hand);
         return length(d);
     };
+    // A new alarm on the way in: stop where the ship is and sort it out first
+    const bool stop = !jobs_.empty() && uneasy_ > 0 && !(trip.leg == Leg::Last && port.ahead < 6);
     const bool docking = phase_ == Phase::Hold || phase_ == Phase::FinalApproach || (phase_ == Phase::Approach && trip.leg != Leg::Approach);
     if (hands_ && docking) for (Switch k : {Switch::NoseCover, Switch::DockingLights}) if (!sim.panel().isOn(k)) sim.press(k, true, Who::Crew);
 
@@ -307,7 +308,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
             if (!trip.planned || (t < burn_.time - 300 && t >= trip.nextPlan)) { planBoost(sim, b); trip.nextPlan = t + 900; }
             if (t > burn_.time - 700) {
                 const int go_ = ask(sim, Gate::Rendezvous);
-                if (go_ != 1 && t > burn_.time - 100) { if (t > burn_.time) trip.planned = false; break; }
+                if (go_ != 1 && t > burn_.time - 100) break;
             }
             if (t > burn_.time - 20 && !trip.corrected && !burn_.burning) {
                 trip.corrected = true;
@@ -362,7 +363,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
             const Vec3 target = first ? Vec3{-kSecondBehind, -kSecondBelow, 0} : Vec3{0, -kBelow, 0};
             const double takes = first ? 2650 : 2500;
             if (!first && wait < 600 && !trip.planned && ask(sim, Gate::Approach) != 1) {
-                if (wait < 200) { if (!trip.toldWait) { trip.toldWait = true; decide(sim, "No go for the approach. The ship stays on its lower orbit and passes under the station."); } break; }
+                if (wait < 200 && !trip.toldWait) { trip.toldWait = true; decide(sim, "No go for the approach yet. The ship stays on its lower orbit."); }
                 break;
             }
             if (!trip.planned && wait < 240) {
@@ -395,7 +396,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
             Vec3 want = ring * v + away * clamp((wanted - far) * 0.012, -0.4, 0.4);
             want.x = clamp(-port.right * 0.012, -0.3, 0.3);
             watch();
-            slide(sim, b, c, want, false);
+            slide(sim, b, c, stop ? Vec3{} : want, false);
             if (left * far < 6) go(sim, Leg::Ahead, Phase::Hold);
             break;
         }
@@ -415,7 +416,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
             const double d = port.ahead;
             const double speed = last ? (d > 5 ? 0.12 : 0.075) : clamp((d - kShortOf) * 0.02, 0.05, 0.40);
             const double hurry = last ? 0.12 : 0.03, most = last ? 0.03 : 0.15;
-            slide(sim, b, c, {clamp(-port.right * hurry, -most, most), clamp(-port.up * hurry, -most, most), -speed}, true);
+            slide(sim, b, c, {clamp(-port.right * hurry, -most, most), clamp(-port.up * hurry, -most, most), stop ? 0 : -speed}, true);
             if (!last) { if (d < kShortOf + 0.8) go(sim, Leg::Short, Phase::Hold); break; }
             // Not good enough: back off while there is still room
             const double off = std::hypot(port.right, port.up);
@@ -446,22 +447,21 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
             // Straight out along the axis, then up and over
             square();
             slide(sim, b, c, {clamp(-port.right * 0.02, -0.1, 0.1), clamp(-port.up * 0.02, -0.1, 0.1), port.ahead < 30 ? 0.2 : 0.5}, true);
-            if (port.ahead > 200) {
-                go(sim, Leg::Clear, Phase::Departing);
-                // Braking a little drops the ship below the station and lets it run ahead
-                planBurn(sim, b, "Departure", t + 30, ahead * -2.0);
-            }
+            if (port.ahead > 200) depart(sim, b);
             break;
         }
-        case Leg::Clear:
+        case Leg::Clear: {
             c.nose = s.rot.rotate({-1, 0, 0});
-            if (flyBurn(sim, b, c)) {
-                if (hands_) for (Switch k : {Switch::NoseCover, Switch::DockingLights}) sim.press(k, false, Who::Crew);
+            const bool done = flyBurn(sim, b, c);
+            if (hands_) for (Switch k : {Switch::DockingRing, Switch::NoseCover, Switch::DockingLights}) if (sim.panel().isOn(k)) sim.press(k, false, Who::Crew);
+            // The engines have no business near the station
+            if (done && length(at.pos) > 1500) {
                 trip.leg = Leg::Free;
                 lastMiss_ = 0;
                 enter(sim, Phase::Orbit);
             }
             break;
+        }
         case Leg::Free: enter(sim, Phase::Orbit); break;
     }
 
@@ -470,6 +470,15 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
         go(sim, Leg::Secure, Phase::Docked);
     }
     if (b.status == BodyStatus::Docked) { c.shove = {}; sticks_ = {}; secure(sim); }
+}
+
+// Away from the station so that the ship cannot drift back into it. From in front it climbs over the
+// top and falls behind, from below it runs ahead underneath.
+void Autopilot::depart(const Sim& sim, const Body& b) {
+    const Vec3 up = normalize(b.pos), ahead = normalize(reject(b.vel, up));
+    const bool below = nearStation(*sim.station(), b.pos, b.vel).pos.y < -100;
+    go(sim, Leg::Clear, Phase::Departing);
+    planBurn(sim, b, "Departure", sim.time() + 10, (below ? ahead * -1.2 - up * 0.4 : ahead * 1.2 + up * 0.6) * (urgent_ || uneasy_ > 0 ? 2.0 : 1.0));
 }
 
 // Docked: pull in, close the hooks, check the seal, open up, unload. Later the same backwards.
@@ -492,12 +501,28 @@ void Autopilot::secure(Sim& sim) {
         trip_.since = t;
         // Home when the base comes round under the orbit again, an hour and a half of free flight before that
         const double home = nextPass(sim, t + 7 * 3600);
-        trip_.undockAt = home - 2.1 * 3600;
+        trip_.undockAt = home - kGoHome;
         decide(sim, format("Hatch open. Unloading starts, and the way home opens in %.0f hours, when the base comes round under this orbit again.", (trip_.undockAt - t) / 3600));
         return;
     }
     if (t < trip_.undockAt) return;
-    if (s.hatchOpen) { if (ask(sim, Gate::Undock) == 1) set(Switch::Hatch, false); return; }
+    if (s.crewInside) return;
+    if (s.hatchOpen) {
+        // Before anybody lets go of a safe place, every part that has to work on the way down is tested
+        for (Check k : {Check::Thrusters, Check::Engines, Check::Shield}) {
+            const CheckState& test = p.check(k);
+            if (test.done && test.ends > trip_.undockAt) continue;
+            if (hands_ && !test.running) sim.run(k, Who::Crew);
+            return;
+        }
+        const int answer = ask(sim, Gate::Undock);
+        if (answer == 1) set(Switch::Hatch, false);
+        if (answer < 0 && hands_ && plan != Plan::CarryOn) {
+            decide(sim, polls_.back().reason + " Nobody goes home in this ship. The crew stays on the station and waits for another one.");
+            sim.shelter(Who::Crew);
+        }
+        return;
+    }
     if (phase_ == Phase::Docked) { enter(sim, Phase::Undocking); return; }
     if (t - phaseStart_ < 240) return;
     set(Switch::NoseCover, true);

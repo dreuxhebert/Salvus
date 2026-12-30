@@ -138,8 +138,12 @@ private:
         double steadyFor = 0;
         int tries = 0;
         double undockAt = 1e18;
-        bool toldWait = false, away = false;
+        bool toldWait = false;
+        double nextLook = 0;               // when they weigh it up again
+        double unfit = 0;                  // s the ship has not been fit to go near the station
+        double settledAt = -1;             // when they last talked about what is broken, and went on
     };
+    static constexpr double kGoHome = 2.1 * 3600;       // s from undocking to the pass over the base
     struct Near { Vec3 pos, vel; };        // m along the orbit, up, to the right, measured from the station round the planet
     static Near nearStation(const Station& s, const Vec3& pos, const Vec3& vel);
     void flyStation(Sim& sim, const Body& b, Command& c);
@@ -149,9 +153,22 @@ private:
     Vec3 aimAt(const Sim& sim, Vec3 pos, Vec3 vel, double t, double arrive, const Vec3& target, Vec3* speedThere = nullptr) const;
     void planBoost(const Sim& sim, const Body& b);
     void slide(const Sim& sim, const Body& b, Command& c, const Vec3& wanted, bool byHand);
+    // Is it still wise? In choices.cpp
+    void judgeStation(Sim& sim, const Body& b, Command& c);
+    void judgeVisit(Sim& sim, const Body& b);
+    bool fitForHome(const Sim& sim, const Body& b, std::string& why) const;
+    int lastOnes(const Sim& sim, std::string& what) const;     // how many things have no spare left
+    double dockAt(const Sim& sim) const;                       // mission seconds of the first touch, if all goes well
+    void depart(const Sim& sim, const Body& b);
+    void turnBack(Sim& sim, const Body& b, const std::string& why);
+    bool travelling() const { return phase_ >= Phase::Phasing && phase_ <= Phase::Departing; }
+    bool circling() const { return travelling() || phase_ == Phase::Orbit; }
+    bool atPort() const { return phase_ == Phase::Docked || phase_ == Phase::Undocking; }
     int ask(const Sim& sim, Gate g);       // 1 go, 0 still waiting for the answer, -1 no go
     bool fit(const Sim& sim, Gate g, std::string& why) const;
     void secure(Sim& sim);
+    double asideAt(const Body& b, double t) const;
+    double passHome(const Body& b, double next, double descent) const;
     double nextPass(const Sim& sim, double from, double* aside = nullptr) const;
 
     // Trouble in orbit, in procedures.cpp. The crew reads the panel, works through the book step by
@@ -160,7 +177,10 @@ private:
     void workThePanel(Sim& sim);
     void judgeOrbit(Sim& sim, const Body& b, Command& c);
     bool answer(const Sim& sim, Ask a) const;
-    double lastsUntil(const Sim& sim, std::string& what) const;   // mission seconds by which the crew must be on the way down
+    // Mission seconds by which the crew must be on the way down, or safe on the station
+    double lastsUntil(const Sim& sim, std::string& what, bool toStation = false) const;
+    struct Pass { Impact hit; double miss = 0, start = 1e18; };     // a burn now, how far it falls short of the base, when to burn instead
+    Pass lookHome(const Body& b, double t) const;
     Vec3 siteUp() const;
     Verdict explainStrike(const Sim& sim) const;
     void enter(const Sim& sim, Phase p) { phase_ = p; phaseStart_ = nextPredict_ = sim.time(); }

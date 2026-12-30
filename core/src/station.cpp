@@ -200,6 +200,7 @@ void Sim::letGo(Body& b) {
     station_.linkedAt = time_;
     station_.tight = false;
     emit(EventType::Undocked, b, "Undocked");
+    strikeDuring(Stage::Leaving);
 }
 
 void Sim::updateLink(Body& b) {
@@ -221,6 +222,7 @@ void Sim::updateLink(Body& b) {
     const bool open = pressed(Switch::Hatch) && s.tight && s.link == Link::Hooked;
     if (open != s.hatchOpen) {
         s.hatchOpen = open;
+        if (open) strikeDuring(Stage::Visiting);
         emit(open ? EventType::HatchOpen : EventType::HatchShut, b, open ? "Hatch open" : "Hatch shut");
     }
     if (s.hatchOpen && s.unloaded < 1) {
