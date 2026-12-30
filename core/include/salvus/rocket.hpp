@@ -1,0 +1,247 @@
+// The rocket builder without any picture: a rocket is a list of parts, plain data that a person or an AI can
+// edit, and from it follow the weight of every piece, the climb to orbit, the load on every wall and what gives way.
+//
+// Where the numbers come from is written next to them in core/src/rocket_parts.cpp and rocket_build.cpp, and how
+// far the result is from six real rockets in docs/physics.md.
+#pragma once
+#include <array>
+#include <string>
+#include <vector>
+#include "salvus/math.hpp"
+
+namespace salvus::rocket {
+
+// ---- What things are made of -------------------------------------------------------------------
+
+struct Material {                      // strengths in MPa, stiffness in GPa, weight in kg/m3
+    std::string id, name, kind;
+    double rho = 2700, E = 70, nu = 0.3;
+    double y = 300, u = 400;           // bends for good, tears
+    double yc = 0, uc = 0;             // the same at -196 C, 0: not known, the warm value counts
+    double minY = 0, minU = 0;         // what every sheet is guaranteed to have, 0: no guarantee known
+    double squash = 0;                 // gives way when pressed, 0: like y
+    double tmax = 200, cp = 900;       // C, J/(kg K)
+    bool welds = true;
+    double stir[2] = {1, 1}, arc[2] = {1, 1};          // share of the strength left in a weld, warm and cold
+    double factor = 0;                 // the least safety factor for it, 0: the usual one
+    unsigned color = 0xdfe3e6;
+    bool made = false;                 // nobody can make this today
+    std::string use;                   // one sentence for people
+};
+struct Shield {
+    const char *id, *name;
+    double rho, k, cp, limit;          // kg/m3, W/(m K), J/(kg K), K
+    bool reuse;
+    double wear;                       // J/kg to burn it away, 0: it does not wear
+    double bond;                       // K the glue behind it stands
+    const char* note;
+};
+enum class Fluid { Oxygen, Methane, Kerosene, Hydrogen };
+struct FluidInfo { const char *id, *name, *brief; double rho, T; unsigned color; };
+
+struct Engine {
+    std::string id, name;
+    Fluid fuel = Fluid::Methane;
+    double vac = 0, sea = 0, isp = 300;                // N, N, s in space
+    double mass = 0, mix = 3.6;                        // kg, kg of oxygen for each kg of fuel
+    double ratio = 30, d = 1, len = 2;                 // nozzle end over throat, m, m
+    double least = 0.4, tilt = 6;                      // lowest throttle, degrees the bell can lean
+    bool space = false, made = false, torn = false;    // only for space; own design; too wide for thick air
+    double exitPressure = 0;                           // Pa
+    const char *url = "", *note = "";
+};
+struct Thruster { const char *id, *name; double push, isp, mass, d, len; const char* note; };     // N in space, s, kg, m, m
+
+const std::vector<Material>& materials();
+const std::vector<Shield>& shields();
+const std::vector<Engine>& engines();
+const std::vector<Thruster>& thrusters();
+const FluidInfo& info(Fluid f);
+
+// ---- A design ----------------------------------------------------------------------------------
+
+enum class Build { Plain, Ribbed, Sandwich };
+enum class Weld { Lands, Stir, Arc };                  // thicker metal along every weld, or not
+struct Wall {
+    std::string mat = "2219";
+    double t = 3;                                      // mm, each face of a sandwich
+    Build build = Build::Plain;
+    Weld weld = Weld::Lands;
+    double rib = 20, ribW = 3, cell = 150, core = 25;  // mm
+    double skirt = 0;                                  // mm over the round tank ends, 0: like t
+    bool operator==(const Wall&) const = default;
+};
+struct Fins {
+    double n = 0;                                      // 0: none
+    double root = 3, tip = 1.5, span = 1.5, t = 60;    // m, thickness in mm
+    std::string mat = "2219";
+    bool operator==(const Fins&) const = default;
+};
+struct Jets {                                          // small thrusters around the hull
+    double n = 0;                                      // 0: none
+    std::string kind = "r4d";
+    bool down = false;                                 // pushing the rocket up, or sideways to turn it
+    double fuel = 100;                                 // kg for all of them
+    bool operator==(const Jets&) const = default;
+};
+struct OwnEngine {
+    Fluid fuel = Fluid::Methane;
+    bool simple = false;                               // a gas generator instead of staged pumps
+    double pc = 100, ratio = 30, throat = 200, mix = 3.6;      // bar, , mm, 
+    bool operator==(const OwnEngine&) const = default;
+};
+enum class Kind { Capsule, Nose, Bay, Tank, Ring, Separator, Engines };
+struct Part {
+    Kind kind = Kind::Tank;
+    std::string id, name;
+    double d = 4, L = 4;                               // m
+    Wall wall;
+    double cork = 0;                                   // mm of heat layer outside
+    // tank
+    Fluid fluid = Fluid::Oxygen;
+    double fill = 100, p = 3;                          // %, bar
+    bool foam = false, share = false;                  // insulated; one end cap together with the tank below
+    // crew, cargo, equipment
+    double crew = 0, equip = 0, cargo = 0;
+    std::string label;
+    std::string shield = "pica";
+    double shieldT = 60, chutes = 3, chuteD = 35, escapePush = 560, escapeFuel = 1500;     // mm, , m, kN, kg
+    // engines
+    std::string engine = "sv-b";
+    double n = 1;
+    OwnEngine own;
+    Fins fins;
+    Jets jets;
+    bool operator==(const Part&) const = default;
+};
+struct Plan {
+    double orbit = 200, wind = 75, gMax = 4, qMax = 35, sf = 1.4;      // km, m/s high up, g, kPa, safety factor
+    bool warm = false;                                 // the denser air over a tropical coast
+    bool operator==(const Plan&) const = default;
+};
+struct Rocket {
+    std::string name = "My rocket", note;
+    Plan plan;
+    std::vector<Material> own;                         // materials somebody made up
+    std::vector<Part> parts;                           // from the nose down
+};
+bool same(const Rocket& a, const Rocket& b);
+
+Part make(Kind k, double d, Fluid fluid = Fluid::Oxygen);
+struct Ready { const char *id, *name, *note; };
+const std::vector<Ready>& readyMade();
+Rocket ready(const std::string& id);                   // one of readyMade(), empty if there is none
+
+// The same file for a person and an AI. read() takes anything, keeps every number within what the formulas
+// can work with, and says what is wrong in `error` if it is no design at all.
+std::string write(const Rocket& r);
+bool read(const std::string& text, Rocket& out, std::string& error);
+void tidy(Rocket& r);                                  // whole counts, limits, ids that are all different
+
+const Material& materialOf(const Rocket& r, const std::string& id);
+Engine engineOf(const Part& p);
+const Thruster& thrusterOf(const Part& p);
+const char* name(Kind k);
+std::string about(const Part& p);                      // what it does, in plain words
+std::string whatIf(const Part& p);                     // and what happens when you change it
+
+// ---- What follows from it ----------------------------------------------------------------------
+
+struct Sheet {                         // a wall at the temperature it works at
+    const Material* m = nullptr;
+    double y = 0, u = 0, yd = 0, ud = 0, weld = 1;     // Pa: typical, and guaranteed
+    double hoop = 0, press = 0;                        // m that hold pressure, and weight from above
+    double folds = 0;                                  // N per m around where it gives way
+    const char* how = "";
+    double area = 0;                                   // kg/m2
+};
+struct Item { std::string name; double kg = 0; bool cargo = false; };
+struct Check {
+    enum What { Burst, Crush, Heat, Shield, Chute, Escape } what = Burst;
+    std::string name, unit, when, how, more;
+    double ratio = 9, real = 9;                        // against the safety rule, and against really breaking
+    double load = 0, can = 0;
+    bool broke = false;
+};
+struct Fail { double t = -1; bool burst = false; double load = 0, can = 0; const char* how = ""; };     // MPa or kN/m
+struct Built {                         // one part, worked out
+    int stage = 1;                                     // 1 is the lowest
+    double y0 = 0, y1 = 0, R = 0, top = 0;             // m, top: radius at the upper end
+    std::vector<Item> items;
+    double dry = 0, prop = 0, cap = 0, cargo = 0, jetFuel = 0;          // kg. jetFuel is part of dry
+    double T = 293, area = 0, ends = 0;                // K, m2, m of wall over the round ends
+    bool shared = false, sharedUp = false, tooShort = false;
+    Sheet w, skirt;
+    bool hasEngine = false;
+    Engine e;
+    double fitNeed = 0, fitHave = 0, finArea = 0;
+    std::vector<Check> checks;
+    double worst = 9;
+    Fail fail;                                         // the first moment it really breaks, t < 0: never
+    double hot = 293;
+};
+struct Stage {
+    int no = 1;
+    double dry = 0, prop = 0, use = 0, left = 0, ox = 0, fuel = 0, wrong = 0, extraOx = 0, extraFuel = 0;
+    double F = 0, Fs = 0, flow = 0, least = 1, isp = 0, mix = 0;
+    double jetF = 0, jetFlow = 0, jetUse = 0;          // thrusters that push it up
+    double count = 0, d = 0;
+    double m0 = 0, m1 = 0, dv = 0, twr = 0, burn = 0;
+    int engine = -1;                                   // part with the engine that sets the mixture
+};
+struct Moment {                        // one look at the climb
+    double t, h, v, va, vr, vh, q, M, g, F, Dg, m, used, p, T, rho, down, tilt;
+    int stage;
+};
+struct Climb {
+    bool any = false, ok = false, noLift = false, fell = false;
+    double t = 0, h = 0, vh = 0, left = 0, miss = 0, kick = 0;
+    double maxQ = 0, tQ = 0, hQ = 0, maxG = 0, lostGravity = 0, lostDrag = 0;
+    int stage = 0;
+    struct Drop { double t, h, v; };
+    std::vector<Drop> drops;
+    std::vector<Moment> track;
+};
+struct Fix { enum What { None, Size, Balance, Foam, Length, Shield, Cork, MoreEngines, Widen } what = None; double value = 0; int stage = 0; };
+struct Note {
+    bool stop = false;                 // it will not work, or only a warning
+    bool blocks = false;               // cannot even be built, so it cannot fly
+    std::string part, title, text;
+    Fix fix;
+};
+struct Load { double t, F, M, outside, head; };        // N, Nm, Pa, Pa: what one part carries at one moment
+struct Entry { double heat = 0, g = 0, back = 290, surface = 290, worn = 0; };         // W/m2, , K, K, mm
+struct Report {
+    std::vector<Built> parts;
+    std::vector<Stage> stages;
+    double height = 0, mass = 0, dry = 0, cargo = 0, dv = 0;
+    Climb climb;
+    std::vector<std::vector<Load>> loads;
+    double steer = 99, steerT = 0;     // how much stronger the steering is than the wind
+    Entry entry;
+    std::vector<Note> notes;           // the worst first
+    std::vector<std::string> madeUp;
+    int breaks = -1;                   // the part that gives way first
+    double breaksAt = 0;
+    enum State { Good, Warn, Stop } state = Stop;
+    bool canFly() const;               // it can be built and has something to burn
+};
+
+Report analyze(const Rocket& r);
+Rocket lightest(const Rocket& r, const std::string& only = "");        // the thinnest walls that pass, everywhere or for one part
+Rocket balanced(const Rocket& r, int stage);                           // fuel tanks to match the oxygen
+bool apply(Rocket& r, const Note& n);                                  // do what the note proposes
+
+struct Sky { double T, p, rho, a; };
+Sheet sheetOf(const Rocket& r, const Wall& w, double R, double T);
+Fail breaking(const Rocket& r, const Part& p, const Built& o, const Load& l, double strength = 1);     // t < 0: it holds
+Vec3 seat(int n, double nozzle, double bay, int k);                    // where nozzle k of n sits, y = 0
+double warm(const Part& p, const Built& o, double T, const Sky& s, double speed, double x, bool wet, double dt);     // K the skin has after dt, x m behind the nose
+double windAt(double most, double h);                                  // m/s, the storm every rocket is checked against
+Sky sky(double h, bool warm);
+
+std::string whole(double x);           // 12,345
+std::string tenth(double x);           // 12.3
+std::string weight(double kg);         // 950 kg, 1.2 t, 130 t
+
+}  // namespace salvus::rocket

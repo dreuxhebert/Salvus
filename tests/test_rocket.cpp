@@ -1,0 +1,185 @@
+// The rocket builder: weights against the real Saturn V, walls, the file, and flights of sane and of wild designs.
+#include "doctest.h"
+#include "salvus/planet.hpp"
+#include "salvus/testflight.hpp"
+
+namespace salvus::rocket {
+
+namespace {
+Part& part(Rocket& r, const char* id) { for (Part& p : r.parts) if (p.id == id) return p; FAIL("no such part"); return r.parts[0]; }
+bool has(const Report& R, const char* words) { for (const Note& n : R.notes) if ((n.title + " " + n.text).find(words) != std::string::npos) return true; return false; }
+TestFlight fly(const Rocket& r, double most = 1500, uint64_t seed = 1) {
+    const Report R = analyze(r);
+    REQUIRE(R.canFly());
+    TestFlight f(r, R, seed);
+    while (f.time() < most && !f.ending().over) f.step();
+    return f;
+}
+}  // namespace
+
+TEST_CASE("builder: the Saturn V comes out as heavy as the real one") {
+    const Report R = analyze(ready("saturn"));
+    REQUIRE(R.stages.size() == 3);
+    CHECK(R.stages[0].dry == doctest::Approx(136131).epsilon(0.07));     // S-IC with its interstage, kg
+    CHECK(R.height == doctest::Approx(110.6).epsilon(0.02));
+    CHECK(R.climb.ok);
+    CHECK(R.climb.maxQ == doctest::Approx(35200).epsilon(0.08));         // Apollo 11: 35.2 kPa at 83 s
+    CHECK(R.climb.tQ == doctest::Approx(83).epsilon(0.05));
+    CHECK(R.climb.drops[0].t == doctest::Approx(162).epsilon(0.05));     // S-IC cutoff at 161.6 s
+    CHECK(R.breaks < 0);
+}
+
+TEST_CASE("builder: engines worked out from equations match real ones") {
+    struct { const char* id; double bar; } real[] = {{"rd191", 258}, {"f1", 70}, {"be4", 140}, {"rs25", 206}, {"j2", 52.6}};
+    for (const auto& k : real) for (const Engine& e : engines()) if (e.id == k.id) {
+        Part p = make(Kind::Engines, 4);
+        p.engine = "custom"; p.own = {e.fuel, false, k.bar, e.ratio, 200, e.mix};
+        CAPTURE(k.id);
+        CHECK(engineOf(p).isp == doctest::Approx(e.isp).epsilon(0.06));
+    }
+}
+
+TEST_CASE("builder: every ready-made rocket is sound and reaches orbit, also when really flown") {
+    for (const Ready& k : readyMade()) {
+        const Rocket r = ready(k.id);
+        const Report R = analyze(r);
+        CAPTURE(k.id);
+        CHECK(R.state != Report::Stop);
+        CHECK(R.climb.ok);
+        const TestFlight f = fly(r);
+        CHECK(f.ending().ok);
+        CHECK(f.stage() == int(R.climb.drops.size()));
+        CHECK(f.clock() == doctest::Approx(R.climb.t).epsilon(0.03));    // the quick calculation and the full flight agree
+        const Rocket light = lightest(r);
+        CHECK(analyze(light).dry <= R.dry * 1.01);
+        for (const Built& o : analyze(light).parts) for (const Check& c : o.checks) if (c.what == Check::Burst || c.what == Check::Crush) CHECK(c.ratio > 0.99);
+    }
+}
+
+TEST_CASE("builder: the file survives a round trip, and nonsense does no harm") {
+    std::string error;
+    for (const Ready& k : readyMade()) {
+        Rocket r = ready(k.id), back;
+        r.parts[1].jets = {20, "r4d", false, 300};
+        r.name = "Quote \" and \\ and \xc3\xa9";
+        REQUIRE(read(write(r), back, error));
+        CHECK(same(r, back));
+        CHECK(back.name == r.name);
+        CHECK(analyze(r).mass == doctest::Approx(analyze(back).mass).epsilon(1e-9));
+    }
+    Rocket r;
+    for (const char* bad : {"", "{", "[1,2", "{\"parts\": 3}", "{\"parts\": [{\"type\": \"wheel\"}]}", "{\"parts\": [{}]} x", "{\"a\": \"\\u12", "nul", "{\"parts\":[1e999]}"}) { CHECK_FALSE(read(bad, r, error)); CHECK_FALSE(error.empty()); }
+    std::string deep(100000, '[');
+    CHECK_FALSE(read(deep, r, error));
+    // Numbers far out of range are pulled back to what the formulas can work with
+    REQUIRE(read("{\"parts\": [{\"type\":\"nose\",\"d\":-5,\"L\":1e30},{\"type\":\"tank\",\"fluid\":\"beer\",\"d\":0,\"p\":-3,\"wall\":{\"mat\":\"cheese\",\"t\":0}},{\"type\":\"engines\",\"n\":1e9,\"engine\":\"custom\",\"custom\":{\"pc\":0,\"eps\":0}}]}", r, error));
+    const Report R = analyze(r);
+    CHECK(std::isfinite(R.mass));
+    CHECK(std::isfinite(analyze(lightest(r)).mass));
+    CHECK(analyze(Rocket{}).notes.size() == 1);
+}
+
+TEST_CASE("builder: a wall that is too thin breaks where the calculation says, and the escape engines save the crew") {
+    Rocket r = ready("salvus");
+    part(r, "p8").wall.t *= 0.6;
+    part(r, "p8").wall.skirt *= 0.5;
+    const Report R = analyze(r);
+    REQUIRE(R.breaks == 7);
+    CHECK(has(R, "Booster oxygen tank would crumple"));
+    TestFlight f(r, R);
+    while (f.time() < 2000 && !(f.ending().over && f.steered() >= 0 && f.bodies()[size_t(f.steered())].atRest())) f.step();
+    CHECK_FALSE(f.ending().ok);
+    CHECK(f.ending().part == 7);
+    CHECK(f.ending().crew.find("safe") != std::string::npos);
+    // The button in the builder repairs it
+    for (int k = 0; k < 3; ++k) { const Report now = analyze(r); for (const Note& n : now.notes) if (n.fix.what == Fix::Size) { apply(r, n); break; } }
+    CHECK(analyze(r).breaks < 0);
+    CHECK(fly(r).ending().ok);
+}
+
+TEST_CASE("builder: too few engines never leave the pad, and the note knows how many it takes") {
+    Rocket r = ready("salvus");
+    part(r, "p9").n = 5;
+    Report R = analyze(r);
+    REQUIRE(R.canFly());
+    CHECK(R.climb.noLift);
+    CHECK(fly(r, 60).ending().title == "It never leaves the pad");
+    REQUIRE(R.notes[0].fix.what == Fix::MoreEngines);
+    CHECK(apply(r, R.notes[0]));
+    CHECK_FALSE(analyze(r).climb.noLift);
+}
+
+TEST_CASE("builder: anything goes. Twenty engines, twenty thrusters, a hundred small engines") {
+    // Twenty do not fit under a six metre rocket. That is the one thing it refuses, and it can widen the bay
+    Rocket r = ready("salvus");
+    part(r, "p9").n = 20;
+    part(r, "p9").d = 6;
+    Report R = analyze(r);
+    if (R.parts[8].fitNeed > 6) {
+        CHECK_FALSE(R.canFly());
+        REQUIRE(R.notes[0].fix.what == Fix::Widen);
+        CHECK(apply(r, R.notes[0]));
+        R = analyze(r);
+    }
+    CHECK(R.canFly());
+    // They push so hard that the walls made for nine give way. Stronger walls, and it flies
+    CHECK(R.breaks >= 0);
+    CHECK_FALSE(fly(r).ending().ok);
+    r = lightest(r);
+    for (int k = 0; k < 6; ++k) { const Report now = analyze(r); bool done = true; for (const Note& n : now.notes) if (n.fix.what == Fix::Cork || n.fix.what == Fix::Size) { apply(r, n); done = false; break; } if (done) break; }
+    CHECK(analyze(r).breaks < 0);
+    CHECK(fly(r).ending().ok);
+
+    // Twenty steering thrusters only cost their weight, and the engines carry it
+    Rocket t = ready("salvus");
+    const double before = analyze(t).mass;
+    part(t, "p2").jets = {20, "r4d", false, 500};
+    CHECK(analyze(t).mass > before + 500 + 20 * 4.3);
+    CHECK(analyze(t).mass < before + 1000);
+    CHECK(fly(t).ending().ok);
+    // Twenty big ones pointing down do lift with it
+    Rocket d = ready("salvus");
+    const double push = analyze(d).stages[0].twr;
+    part(d, "p9").jets = {20, "ar40", true, 4000};
+    CHECK(analyze(d).stages[0].twr > push);
+
+    Rocket h = ready("salvus");
+    Part& bay = part(h, "p9");
+    bay.n = 120; bay.engine = "custom"; bay.own = {Fluid::Methane, false, 200, 20, 60, 3.6}; bay.d = 12;
+    const Report H = analyze(h);
+    CHECK(H.stages[0].count == 120);
+    if (H.canFly()) CHECK(fly(h).ending().over);
+}
+
+TEST_CASE("builder: nozzles never overlap where the builder says they fit") {
+    for (int n = 1; n <= 60; ++n) {
+        Rocket r = ready("salvus");
+        Part& p = part(r, "p9");
+        p.n = n;
+        p.d = std::ceil(analyze(r).parts[8].fitNeed * 10) / 10;
+        const double nozzle = engineOf(p).d;
+        double least = 99;
+        for (int a = 0; a < n; ++a) for (int b = 0; b < a; ++b) least = std::min(least, length(seat(n, nozzle, p.d, a) - seat(n, nozzle, p.d, b)));
+        CAPTURE(n);
+        CHECK(least > nozzle * 0.93);
+    }
+}
+
+TEST_CASE("builder: big fins at the nose turn it around, fins at the tail do not") {
+    Rocket r = ready("small");
+    r.parts[0].fins = {4, 5, 5, 5, 60, "2219"};
+    for (Part& p : r.parts) { p.wall.t *= 4; p.wall.skirt *= 4; }
+    const Report R = analyze(r);
+    CHECK(R.steer < 1);
+    CHECK(has(R, "barely steer"));
+    const TestFlight f = fly(r);
+    CHECK_FALSE(f.ending().ok);
+}
+
+TEST_CASE("builder: the same flight twice is the same flight") {
+    const TestFlight a = fly(ready("small"), 1500, 5), b = fly(ready("small"), 1500, 5);
+    CHECK(a.time() == b.time());
+    CHECK(length(a.bodies()[0].pos - b.bodies()[0].pos) == 0);
+}
+
+}  // namespace salvus::rocket
