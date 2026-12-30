@@ -178,7 +178,7 @@ std::vector<RealPart> pieces() {
     zenit.parts[0].cargo = 13000; zenit.parts[0].cork = 16; zenit.parts[6].L = 5; zenit = lightest(zenit);       // walls for the cargo it carries as a ready-made rocket
     atlas.parts[5].cork = 4; delta.parts[3].cork = 2;                  // these two warm up on the way
     const char* guide = "Atlas V mission planner's guide";
-    cut(S, "atlas-v-booster", "Atlas V first stage", atlas, 6, 9, 20743, 20743, 20743, guide, kAtlasGuide, "One RD-180 with two chambers, on kerosene.");
+    cut(S, "atlas-v-booster", "Atlas V first stage", atlas, 6, 9, 20743, 20743, 20743, guide, kAtlasGuide, "One RD-180 with two chambers, on kerosene. Like the Centaur, it waits for a day without strong wind high up.");
     cut(RealPart::Between, "atlas-v-interstage", "Atlas V interstage", atlas, 5, 5, 794, 794, 794, guide, kAtlasGuide, "The two rings between the first stage and the Centaur.");
     cut(S, "centaur-3", "Centaur, one engine", atlas, 1, 4, 1914, 1914, 1914, guide, kAtlasGuide, "A steel balloon tank, thinner than a coin and stiff only while it is under pressure. Real ones avoid strong wind high up.");
     cut(S, "centaur-d1t", "Centaur D-1T, two engines", rocketOf("Centaur D-1T"), 1, 4, 1827, 1827, 1827, "NASA, NTRS 19740023233", "https://ntrs.nasa.gov/citations/19740023233", "The Centaur that sent the Voyagers to the planets.");

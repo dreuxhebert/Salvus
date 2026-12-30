@@ -93,7 +93,7 @@ What is not solved: the first stages of Atlas V, Delta IV, Antares and Angara ar
 - A piece counts as real while all its parts are there, in order and unchanged. The name, the cargo and how full a tank is may differ. Change anything else and the whole piece goes back to our estimate, and says so. Undo the change and it is real again.
 - "Published" is not the same as exact. Sources differ, and where we know of others the range is shown. The fuel, gas or fittings each source counts as "empty" is mostly not said.
 - The rest of a rocket is an estimate as before: the spacecraft on the Saturn V, the nose of the Delta IV and the Zenit, and the Zenit's interstage. Computers in a real nose or interstage come on top.
-- The Zenit's walls are sized for 13 t of cargo. Real rockets like the Atlas V do not fly in every wind, so its plan allows for only 25 m/s, and with the usual 75 m/s the builder warns about the thin Centaur tank.
+- The Zenit's walls are sized for 13 t of cargo. Real rockets like the Atlas V do not fly in every wind, so its plan allows for only 25 m/s, and with the usual 75 m/s the builder says that the Centaur and the oxygen tank of the first stage would crumple.
 
 Assumed, because no source was found: tank pressures of the Delta, Antares, Angara, Zenit, Soyuz and H-IIA (2.5 bar for hydrogen, 3 for the rest), the metal of the Soyuz, Antares and Angara tanks (AMg6), and a leftover side wind of 25 m/s for Atlas and Centaur, which steer by the winds of the day.
 
