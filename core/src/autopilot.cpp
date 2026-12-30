@@ -173,6 +173,12 @@ void Autopilot::catchUp(const Sim& sim) {
         endEmergency(sim);
         enter(sim, hurt ? Phase::Return : Phase::ShipBurn);
     }
+    if (travelling()) {
+        // Docked, or on the way down, whatever the plan was
+        if (s->status == BodyStatus::Docked || perigee > 100000) return;
+        trip_.leg = Leg::Free;
+        enter(sim, Phase::Orbit);
+    } else if (s->status == BodyStatus::Docked) { trip_.leg = Leg::Secure; trip_.since = sim.time(); enter(sim, Phase::Docked); return; }
     if (perigee > 120000 && phase_ != Phase::Orbit && phase_ != Phase::Deorbit && phase_ != Phase::ShipBurn) enter(sim, Phase::Orbit);
     if (phase_ == Phase::Deorbit && perigee > 150000 && sim.time() - phaseStart_ > 60) { lastMiss_ = 0; enter(sim, Phase::Orbit); }  // missed it: next time round
     if (phase_ == Phase::Orbit && perigee < 100000) { fromOrbit_ = true; enter(sim, Phase::Entry); }
@@ -184,7 +190,9 @@ void Autopilot::advise(Sim& sim) {
     const bool purges[2] = {sim.controls.boosterPurge, sim.controls.shipPurge};
     catchUp(sim);
     const Emergency before = emergency_;
-    const bool free = sim.capsule() != nullptr;
+    const Trip trip = trip_;
+    const Phase phase = phase_;
+    const bool burnt = burn_.over, free = sim.capsule() != nullptr;
     sim.command[kStack] = sim.command[kCapsule] = {};
     hands_ = shareWork;
     update(sim);
@@ -195,6 +203,8 @@ void Autopilot::advise(Sim& sim) {
     sim.command[kCapsule] = held[kCapsule];
     sim.controls.boosterPurge = purges[0];
     sim.controls.shipPurge = purges[1];
+
+    if (burn_.over && !burnt && length(trip_.left) > std::max(0.5, 0.15 * burn_.wanted)) burnMissed(sim, trip, phase);
 
     // It believes that its own orders were carried out. Take back what has not happened.
     const Body* s = sim.stack();

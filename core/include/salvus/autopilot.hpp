@@ -68,6 +68,13 @@ struct Sticks {
     bool byHand = false;        // the pilot flies, not the computer
 };
 
+// Where the ship should be brought to near the station, as the port sees it: x right, y up, z out in front.
+struct Goal {
+    bool on = false;
+    Vec3 at;
+    double within = 0, slower = 0;      // m and m/s that count as there
+};
+
 struct Decision { double time = 0; std::string text; };
 
 // The ending in words: what decided it, and when.
@@ -101,7 +108,11 @@ public:
     const Burn& burn() const { return burn_; }
     const std::vector<Poll>& polls() const { return polls_; }   // oldest first
     const Sticks& sticks() const { return sticks_; }
+    void show(const Sticks& hands) { sticks_ = hands; }         // while a person flies: what their hands do
+    const Goal& goal() const { return goal_; }
+    const Vec3& burnLeft() const { return trip_.left; }         // m/s of burn() still to come, inertial
     double undockAt() const { return trip_.undockAt; }          // mission seconds, huge until that is planned
+    bool fitForHome(const Sim& sim, const Body& b, std::string& why) const;     // would the ship bring everybody home and land?
     Verdict explain(const Sim& sim) const;      // once the flight is over
 
     Plan plan = Plan::Judge;                    // kept by reset()
@@ -157,10 +168,10 @@ private:
     // Is it still wise? In choices.cpp
     void judgeStation(Sim& sim, const Body& b, Command& c);
     void judgeVisit(Sim& sim, const Body& b);
-    bool fitForHome(const Sim& sim, const Body& b, std::string& why) const;
     int lastOnes(const Sim& sim, std::string& what) const;     // how many things have no spare left
     double dockAt(const Sim& sim) const;                       // mission seconds of the first touch, if all goes well
     void depart(const Sim& sim, const Body& b);
+    void burnMissed(const Sim& sim, const Trip& before, Phase phase);
     void turnBack(Sim& sim, const Body& b, const std::string& why);
     bool travelling() const { return phase_ >= Phase::Phasing && phase_ <= Phase::Departing; }
     bool circling() const { return travelling() || phase_ == Phase::Orbit; }
@@ -226,6 +237,7 @@ private:
     Burn burn_;
     std::vector<Poll> polls_;
     Sticks sticks_;
+    Goal goal_;
 
     Command advice_[2];
     bool wouldEscape_ = false;

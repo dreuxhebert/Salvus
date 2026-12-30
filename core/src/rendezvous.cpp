@@ -144,6 +144,24 @@ bool Autopilot::flyBurn(const Sim& sim, const Body& b, Command& c) {
     return enough;
 }
 
+// A person did not fly the burn, or not well enough to go on from. Plan it again from where the ship is now.
+void Autopilot::burnMissed(const Sim& sim, const Trip& before, Phase phase) {
+    trip_ = before;
+    phase_ = phase;
+    trip_.planned = false;
+    trip_.nextPlan = 0;
+    burn_ = {};
+    switch (trip_.leg) {
+        case Leg::WaitBoost: trip_.corrected = false; break;
+        case Leg::Climb: case Leg::Transfer: case Leg::Approach:
+            if (!trip_.corrected) trip_.corrected = true;                  // the small one half way: the next burn makes up for it
+            else trip_.arrive = sim.time() + 200;
+            break;
+        case Leg::Clear: if (const Body* b = sim.seen(kStack)) depart(sim, *b); break;
+        default: break;
+    }
+}
+
 // The long climb can start at any moment, but only one of them is cheap. Fly it in the head for
 // many starting times and take the one that needs the least fuel.
 void Autopilot::planBoost(const Sim& sim, const Body& b) {
@@ -272,6 +290,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
     const Near at = nearStation(s, b.pos, b.vel);
     const Relative& port = sim.seenPort();
     Trip& trip = trip_;
+    goal_ = {};
     c.thrust = 0;
     c.nose = ahead;
     c.belly = -up;
@@ -379,14 +398,16 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
 
         case Leg::Below: {
             watch();
-            const double off = flyTo({0, -kBelow, -station::kPort.x}, 1.2, 0.012, false);
-            trip.steadyFor = off < 12 && length(port.speed) < 0.15 ? trip.steadyFor + Sim::kStep : 0;
+            goal_ = {true, {0, -kBelow, -station::kPort.x}, 12, 0.15};
+            const double off = flyTo(goal_.at, 1.2, 0.012, false);
+            trip.steadyFor = off < goal_.within && length(port.speed) < goal_.slower ? trip.steadyFor + Sim::kStep : 0;
             if (trip.steadyFor > 60 && ask(sim, Gate::KeepOut) == 1) go(sim, Leg::Around, Phase::Approach);
             break;
         }
 
         case Leg::Around: {
             // A quarter circle from below to the front, nose always on the station
+            goal_ = {true, {0, 0, kAheadOfPort}, 6, 0.6};
             const Vec3 middle{0, 0, -station::kPort.x};
             const Vec3 out = Vec3{port.right, port.up, port.ahead} - middle;
             const double angle = std::atan2(out.z, -out.y), far = std::hypot(out.y, out.z);         // 0 below, a quarter turn in front
@@ -404,8 +425,9 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
         case Leg::Ahead: {
             square();
             if (hands_ && !sim.panel().isOn(Switch::DockingRing)) sim.press(Switch::DockingRing, true, Who::Crew);
-            const double off = flyTo({0, 0, kAheadOfPort}, 0.4, 0.015, false);
-            trip.steadyFor = off < 5 && length(port.speed) < 0.10 ? trip.steadyFor + Sim::kStep : 0;
+            goal_ = {true, {0, 0, kAheadOfPort}, 5, 0.10};
+            const double off = flyTo(goal_.at, 0.4, 0.015, false);
+            trip.steadyFor = off < goal_.within && length(port.speed) < goal_.slower ? trip.steadyFor + Sim::kStep : 0;
             if (trip.steadyFor > 45) { decide(sim, "The pilot takes the sticks for the last 200 metres."); go(sim, Leg::In, Phase::FinalApproach); }
             break;
         }
@@ -414,6 +436,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
             square();
             const bool last = trip.leg == Leg::Last;
             const double d = port.ahead;
+            goal_ = {true, {0, 0, last ? 0 : kShortOf}, 0.8, 0.05};
             const double speed = last ? (d > 5 ? 0.12 : 0.075) : clamp((d - kShortOf) * 0.02, 0.05, 0.40);
             const double hurry = last ? 0.12 : 0.03, most = last ? 0.03 : 0.15;
             slide(sim, b, c, {clamp(-port.right * hurry, -most, most), clamp(-port.up * hurry, -most, most), stop ? 0 : -speed}, true);
@@ -431,8 +454,9 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
 
         case Leg::Short: case Leg::BackOut: {
             square();
-            const double off = flyTo({0, 0, kShortOf}, 0.2, 0.04, true);
-            const bool calm = off < 0.8 && std::hypot(port.right, port.up) < 0.15 && length(port.speed) < 0.05 && std::hypot(port.pitch, port.yaw) < 1.5 * kDeg;
+            goal_ = {true, {0, 0, kShortOf}, 0.8, 0.05};
+            const double off = flyTo(goal_.at, 0.2, 0.04, true);
+            const bool calm = off < goal_.within && std::hypot(port.right, port.up) < 0.15 && length(port.speed) < goal_.slower && std::hypot(port.pitch, port.yaw) < 1.5 * kDeg;
             trip.steadyFor = calm ? trip.steadyFor + Sim::kStep : std::max(0.0, trip.steadyFor - Sim::kStep);
             if (trip.leg == Leg::BackOut) { if (off < 1) go(sim, Leg::Short, Phase::Hold); break; }
             if (trip.steadyFor > 25 && ask(sim, Gate::Docking) == 1) go(sim, Leg::Last, Phase::FinalApproach);
@@ -446,6 +470,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
         case Leg::Leave: {
             // Straight out along the axis, then up and over
             square();
+            goal_ = {true, {0, 0, 200}, 20, 1};
             slide(sim, b, c, {clamp(-port.right * 0.02, -0.1, 0.1), clamp(-port.up * 0.02, -0.1, 0.1), port.ahead < 30 ? 0.2 : 0.5}, true);
             if (port.ahead > 200) depart(sim, b);
             break;
