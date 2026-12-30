@@ -36,6 +36,9 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
     spared_ = false;
     outcome_ = {};
     outcome_.delivery = scenario.station;
+    pad_ = {}; nav_ = {};
+    duties_.clear(); notes_.clear();
+    liftoff_ = -1;
     command[0] = command[1] = {};
     controls = {};
 
@@ -171,7 +174,8 @@ void Sim::step() {
     time_ += kStep;
     updateOutcome();
     readGauges();
-    if (++panelTick_ % 5 == 0) updatePanel();
+    updateNav();
+    if (++panelTick_ % 5 == 0) { updatePanel(); updateDuties(); }
     updateSeen();
 }
 
@@ -196,6 +200,7 @@ void Sim::stepBody(Body& b, int seat) {
             return;
         }
         b.status = BodyStatus::Flying;
+        liftoff_ = time_;
         emit(EventType::Liftoff, b, "Liftoff");
     }
 

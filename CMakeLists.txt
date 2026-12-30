@@ -35,7 +35,7 @@ endfunction()
 # The simulation. Depends on nothing but the standard library.
 add_library(salvus_core STATIC
     core/src/planet.cpp core/src/vehicle.cpp core/src/sim.cpp core/src/mixer.cpp core/src/propulsion.cpp
-    core/src/aero.cpp core/src/damage.cpp core/src/crew.cpp core/src/gauges.cpp core/src/panel.cpp core/src/sensors.cpp core/src/systems.cpp core/src/strike.cpp core/src/procedures.cpp core/src/autopilot.cpp core/src/scenarios.cpp core/src/station.cpp core/src/rendezvous.cpp core/src/choices.cpp
+    core/src/aero.cpp core/src/damage.cpp core/src/crew.cpp core/src/gauges.cpp core/src/panel.cpp core/src/sensors.cpp core/src/systems.cpp core/src/strike.cpp core/src/procedures.cpp core/src/autopilot.cpp core/src/scenarios.cpp core/src/station.cpp core/src/rendezvous.cpp core/src/choices.cpp core/src/timeline.cpp
     core/src/worlds.cpp core/src/voyage.cpp)
 target_include_directories(salvus_core PUBLIC core/include)
 salvus_warnings(salvus_core)

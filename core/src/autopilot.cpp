@@ -137,6 +137,7 @@ void Autopilot::update(Sim& sim) {
         phase_ = Phase::Lost;
         endEmergency(sim);
     }
+    if (sim.station()) { keepTime(sim); workDuties(sim); }
     if (crewLost_ < 0 && sim.outcome().crew == CrewFate::Lost) crewLost_ = sim.time();
     if (const Body* c = sim.seen(kCapsule)) {
         if (c->atRest()) capsulePhase_ = CapsulePhase::Down;
@@ -180,7 +181,8 @@ void Autopilot::catchUp(const Sim& sim) {
         enter(sim, Phase::Orbit);
     } else if (s->status == BodyStatus::Docked) { trip_.leg = Leg::Secure; trip_.since = sim.time(); enter(sim, Phase::Docked); return; }
     if (perigee > 120000 && phase_ != Phase::Orbit && phase_ != Phase::Deorbit && phase_ != Phase::ShipBurn) enter(sim, Phase::Orbit);
-    if (phase_ == Phase::Deorbit && perigee > 150000 && sim.time() - phaseStart_ > 60) { lastMiss_ = 0; enter(sim, Phase::Orbit); }  // missed it: next time round
+    const bool entered = trip_.planned && burn_.name == "Deorbit";
+    if (phase_ == Phase::Deorbit && perigee > 150000 && sim.time() - phaseStart_ > 60 && (!entered || sim.time() > burn_.time + 160)) { lastMiss_ = 0; trip_.planned = false; enter(sim, Phase::Orbit); }  // missed it: next time round
     if (phase_ == Phase::Orbit && perigee < 100000) { fromOrbit_ = true; enter(sim, Phase::Entry); }
     if (phase_ == Phase::Landing && alt > 6000) enter(sim, Phase::Entry);
 }
@@ -195,8 +197,9 @@ void Autopilot::advise(Sim& sim) {
     const bool burnt = burn_.over, free = sim.capsule() != nullptr;
     sim.command[kStack] = sim.command[kCapsule] = {};
     hands_ = shareWork;
+    flying_ = false;
     update(sim);
-    hands_ = true;
+    hands_ = flying_ = true;
     advice_[kStack] = sim.command[kStack];
     advice_[kCapsule] = sim.command[kCapsule];
     sim.command[kStack] = held[kStack];
@@ -593,6 +596,15 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             c.belly = -up;
             c.maxRate = 0.06;
             if (sim.station()) { c.maxRate = 0.03; c.fine = true; c.follow = cross(b.pos, b.vel) / dot(b.pos, b.pos); }
+            // Home from the station is a burn like any other: read up, typed in, checked, enabled
+            const bool entered = trip_.planned && burn_.name == "Deorbit";
+            if (entered && !urgent_ && !divert_) {
+                homeAt_ = burn_.time;
+                if (t > burn_.time - 150) { decide(sim, "Heading home"); enter(sim, Phase::Deorbit); }
+                else flyBurn(sim, b, c);
+                break;
+            }
+            if (sim.station() && !urgent_ && !divert_ && homeAt_ - t < 700 && homeAt_ - t > 200) { planHome(sim, b); if (trip_.planned) break; }
             if (t < nextPredict_) break;
             nextPredict_ = t + 1.0;
             const Pass pass = lookHome(b, t);
@@ -619,6 +631,13 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             c.nose = -normalize(horizontal);
             c.belly = -up;
             const double full = maxThrust(first, EngineGroup::Main, 0);
+            if (!urgent_ && trip_.planned && burn_.name == "Deorbit" && full + maxThrust(first, EngineGroup::Landing, 0) > 0) {
+                c.thrust = 0;
+                if (!flyBurn(sim, b, c)) break;
+                if (orbitOf(b.pos, b.vel).perigee < 100000) { trip_.planned = false; c.thrust = 0; fromOrbit_ = true; enter(sim, Phase::Entry); }
+                else if (flying_) trip_.planned = false;            // it stopped short: the old way does the rest
+                break;
+            }
             c.useLanding = full <= 0;
             c.thrust = std::max(full * 0.35, c.useLanding ? maxThrust(first, EngineGroup::Landing, 0) : 0.0);
             if (t >= nextPredict_) {
@@ -734,6 +753,23 @@ Autopilot::Pass Autopilot::lookHome(const Body& b, double t) const {
 }
 
 // Belly to the wind. Tilting the nose into the airflow makes lift, which steers.
+void Autopilot::planHome(Sim& sim, const Body& b) {
+    const double t = sim.time();
+    Body there = b;
+    double when = homeAt_;
+    Pass pass;
+    for (int i = 0; i < 5; ++i) {
+        there.pos = b.pos; there.vel = b.vel;
+        coast(there.pos, there.vel, when - t, b.mass);
+        pass = lookHome(there, when);
+        if (!pass.hit.valid || std::abs(pass.miss) > 3e6) return;
+        when += pass.miss / 7300;
+        if (when < t + 120) return;
+    }
+    const Vec3 along = normalize(reject(there.vel, normalize(there.pos)));
+    planBurn(sim, b, "Deorbit", when, along * -burnDown(there));
+}
+
 void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     const double t = sim.time(), alt = planet::altitude(b.pos);
     const Vec3 up = normalize(b.pos);
