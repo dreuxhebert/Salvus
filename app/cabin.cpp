@@ -128,7 +128,7 @@ void Cabin::act(const Sim& sim, const Autopilot& pilot, double dt) {
     for (int i = 0; i < CrewModels::kPeople; ++i) {
         Person& p = crew_[size_t(i)];
         const Vec3 at = kSeats[size_t(i)];
-        p.limp = health < 0.35 || sim.outcome().crew == CrewFate::Lost ? 1 : 0;
+        p.limp = health < 0.35 || !sim.awake() || sim.outcome().crew == CrewFate::Lost ? 1 : 0;
         const bool falling = !aboard && flying && alt < 4000 && length(home.vel - planet::airVelocity(home.pos)) > 70;
         p.tension = clamp((fighting || falling ? 0.75 : 0) + 0.10 * (load - 2.0) + 0.25 * plasma_ + (1 - health) * 0.6, 0, 1);
         p.lean = fighting && load < 3 ? 0.10 : 0;

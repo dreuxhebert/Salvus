@@ -18,7 +18,7 @@ double nextThrottle(const Module& m, const Engine& e, double wanted) {
     if (e.group == EngineGroup::Abort) return approach(e.throttle, wanted, h / 0.15);
     if (e.group == EngineGroup::Landing) return approach(e.throttle, wanted, h / 0.5);
     const bool starting = e.starting || e.throttle < 0.01;
-    return approach(e.throttle, wanted, (starting ? 0.5 : 0.3) * h);
+    return approach(e.throttle, wanted, h / (starting ? e.startTime : e.throttleTime));
 }
 
 void Push::add(const Engine& e, double cg, double T) {
@@ -52,11 +52,17 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
             const int first = int(m.kind == ModuleKind::Booster ? Switch::Booster1 : Switch::Main1);
             if (!pressed(Switch(first + int(i)))) wanted = 0;
             if (scenario_.strike && m.kind == ModuleKind::Ship && e.group == EngineGroup::Main && m.tankPressure() * Tank::kPressure < kMainsNeed) wanted = 0;
+            // Their pumps would swallow gas. The backups and the thrusters drink from bladders
+            if (scenario_.strike && m.kind == ModuleKind::Ship && e.group == EngineGroup::Main && e.throttle < 0.01 && m.settled < 0.5) wanted = 0;
         }
         e.throttleCmd = wanted > 0 && e.usable() && m.fed() ? clamp(wanted, e.minThrottle, 1.0) : 0;
         const bool wasOn = e.throttle > 0.05;
         if (e.throttleCmd <= 0) e.starting = false;
-        else if (e.throttle < 0.01) e.starting = true;
+        else if (e.throttle < 0.01) {
+            // Now and then a healthy one does not light
+            if (!e.starting && scenario_.strike && !spared_ && luck_.chance(guesses_[Guess::EngineWear])) { e.health = 0; e.throttleCmd = 0; }
+            e.starting = e.usable();
+        }
         e.throttle = nextThrottle(m, e, e.throttleCmd);
         if (e.throttle >= e.throttleCmd) e.starting = false;
         if (!wasOn && e.throttle > 0.05 && push.total == 0 && push.steerable == 0) emit(EventType::Ignition, b, "", e.thrustVac);
@@ -80,7 +86,7 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
         const double T = e.throttle * e.maxThrust(pressure);
         const EngineControl* slot = engineSlot(controls, m.kind, i);
         if (slot && !e.gimbalJammed && seat != kNobody) {
-            const double lim = e.maxGimbal, swing = kGimbalRate * kStep;
+            const double lim = e.maxGimbal, swing = e.swing * kStep;
             e.gimbalX = approach(e.gimbalX, clamp(slot->gimbalX, -lim, lim), swing);
             e.gimbalZ = approach(e.gimbalZ, clamp(slot->gimbalZ, -lim, lim), swing);
         }

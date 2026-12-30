@@ -13,10 +13,12 @@
 using namespace salvus;
 
 static Plan plan = Plan::Judge;
-static bool calm = false;
+static bool calm = false, vary = false;
 
 static double fly(const Scenario& s, uint64_t seed, double logEvery, Outcome& out, std::string* story = nullptr) {
-    Sim sim(s, seed);
+    Scenario mine = s;
+    mine.vary = vary;
+    Sim sim(mine, seed);
     if (calm) sim.spare();
     Autopilot pilot;
     pilot.plan = plan;
@@ -101,10 +103,11 @@ int main(int argc, char** argv) {
         else if (a == "--log" && more) log = std::atof(argv[++i]);
         else if (a == "--plan" && more) { if (!parsePlan(argv[++i], plan)) { std::puts("Plans: judge, carry-on, escape, hold, split"); return 1; } }
         else if (a == "--no-hit") calm = true;
+        else if (a == "--vary") vary = true;
         else if (a == "--verbose") verbose = true;
         else if (a == "--list") { for (const Scenario& s : scenarios()) std::printf("%-15s %s\n", s.id.c_str(), s.summary.c_str()); return 0; }
         else if (a[0] != '-') id = a;
-        else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--no-hit] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]"); return a == "--help" ? 0 : 1; }
+        else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--no-hit] [--vary] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]"); return a == "--help" ? 0 : 1; }
     }
     if (id != "random" && !findScenario(id)) { std::printf("No scenario called '%s'. Try --list.\n", id.c_str()); return 1; }
 

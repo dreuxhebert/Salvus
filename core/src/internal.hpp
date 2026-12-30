@@ -30,9 +30,6 @@ double nextThrottle(const Module& m, const Engine& e, double wanted);
 
 constexpr double kSupplies = 2000;      // kg for the station, in the ship's hold
 
-// Fastest a nozzle can swing, rad/s.
-constexpr double kGimbalRate = 15 * kDeg;
-
 // What a set of engines does with the bells straight, and how much steering they offer.
 struct Push {
     double total = 0, steerable = 0, ring = 0, free = 0;
@@ -57,12 +54,15 @@ inline void addFlapLoads(const Module& m, double base, const Vec3& v, const Vec3
 
 // ---- Burns -------------------------------------------------------------------------------------
 
+constexpr double kSettleTime = 22;                               // s the thrusters push before the main engines light in orbit
 constexpr double kJetsOnly = 4;                                  // m/s: smaller burns are left to the thrusters
 void coast(Vec3& r, Vec3& v, double time, double mass);          // fly on without engines, for `time` seconds
 double burnPush(double mass, double rest, bool big, bool mains);
-bool pushBurn(const Body& b, double t, const BurnNumbers& n, const Vec3& direction, const Vec3& left, double& cutAt, Command& c);
+bool pushBurn(const Body& b, double t, const BurnNumbers& n, const Vec3& direction, const Vec3& left, double& cutAt, Command& c, double enough = 0.012);
 
 // ---- The way home --------------------------------------------------------------------------
+
+inline const Broad kFalling{27, 146};       // the ship belly first, flaps included, as the pilots' tables have it
 
 constexpr double kMostAside = 110000;       // m the glide home can reach to the side
 double burnDown(const Body& b);             // m/s that bring the low point of the orbit down to about the ground

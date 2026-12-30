@@ -6,13 +6,7 @@
 
 namespace salvus {
 namespace {
-// What a stack survives: air pressure times degrees off course. A tank stiffens like a
-// full drink can, so losing pressure loses most of the strength.
-constexpr double kBendLimitFull = 300000, kBendLimitFlat = 100000;   // Pa degrees
-constexpr double kStructuralLimitShip = 60000;    // Pa of sideways air pressure, built to fall belly first
-constexpr double kStructuralLimitCapsule = 200000;
 constexpr double kRelight = 1.0 / 80;             // per second, for a well-fed fire that was put out
-constexpr double kThrownClear = 0.6;              // chance that the capsule comes out of an explosion in one piece
 constexpr double kBoiling = 100000;               // Pa a leaking tank keeps while cold liquid boils inside
 
 Tank* nearestTank(Module& m, double y, double reach) {
@@ -54,11 +48,13 @@ void Sim::updateDamage(Body& b) {
         return;
     }
 
-    const double sideways = b.dynamicPressure * std::abs(std::sin(b.angleOfAttack));
+    const double sideways = length(b.bend);
     double pressure = 1;
     for (const Module& m : b.modules) if (m.kind != ModuleKind::Capsule) pressure = std::min(pressure, m.tankPressure());
-    double limit = b.has(ModuleKind::Booster) ? lerp(kBendLimitFlat, kBendLimitFull, pressure) * kDeg
-                 : b.has(ModuleKind::Ship) ? kStructuralLimitShip * lerp(0.5, 1.0, pressure) : kStructuralLimitCapsule;
+    // The lowest stage carries it all. A tank stiffens like a full drink can, so losing pressure loses most of the strength.
+    const Limits& built = b.modules[0].limits;
+    double limit = b.has(ModuleKind::Booster) ? lerp(built.bendFlat, built.bendFull, pressure)
+                 : b.has(ModuleKind::Ship) ? built.side * lerp(0.5, 1.0, pressure) : built.side;
     limit *= 0.35 + 0.65 * weakest;
     if (b.has(ModuleKind::Booster) && b.modules.size() == 1) limit *= 5;  // short and nearly empty
     if (sideways > limit) {
@@ -112,6 +108,7 @@ void Sim::updateTanks(Body& b, Module& m) {
         m.leak += t.leak;
         if (t.leak > worst) { worst = t.leak; m.leakPoint = t.holePoint; m.leakDir = t.holeDir; }
     }
+    updateStore(b, m);
     const double spill = m.fed() ? 6 * m.brokenLines : 0;
     m.burn(spill * kStep);  // also brings the total up to date
     m.leak += spill;
@@ -119,8 +116,8 @@ void Sim::updateTanks(Body& b, Module& m) {
 
 void Sim::ignite(Body& b, Module& m, double size, const std::string& what) {
     if (m.fire <= 0) {
-        m.fuse = rng_.range(22, 52);
-        m.nextEngine = rng_.range(8, 20);
+        m.fuse = rng_.range(22, 52) * guesses_[Guess::FireToTanks];
+        m.nextEngine = rng_.range(8, 20) * guesses_[Guess::FireToEngine];
         emit(EventType::Damage, b, what);
     }
     m.fire = std::max(m.fire, size);
@@ -135,7 +132,7 @@ void Sim::updateFire(Body& b, Module& m) {
         flipped(m.kind == ModuleKind::Booster ? Switch::BoosterBottle : Switch::ShipBottle);
         if (m.fire <= 0) {
             emit(EventType::Note, b, std::string(name(m.kind)) + " fire bottle used");
-        } else if (rng_.chance(0.6)) {
+        } else if (rng_.chance(guesses_[Guess::BottleWorks])) {
             m.fire = 0;
             m.smouldering = true;
             emit(EventType::Note, b, std::string(name(m.kind)) + " fire is out");
@@ -174,7 +171,7 @@ void Sim::updateFire(Body& b, Module& m) {
     m.hull -= 0.01 * burned;
     m.nextEngine -= burned;
     if (m.nextEngine <= 0) {
-        m.nextEngine = rng_.range(8, 20);
+        m.nextEngine = rng_.range(8, 20) * guesses_[Guess::FireToEngine];
         std::vector<Engine*> running;
         for (Engine& e : m.engines) if (e.usable()) running.push_back(&e);
         if (!running.empty()) {
@@ -250,7 +247,7 @@ void Sim::hit(Body& b, const Incoming& in) {
     };
     auto say = [&](const std::string& s) { emit(EventType::Damage, b, s); };
 
-    m.hull -= 0.18 * std::pow(energy / 1e7, 0.7) * rng_.range(0.7, 1.4);
+    m.hull -= 0.18 * guesses_[Guess::BlastHarm] * std::pow(energy / 1e7, 0.7) * rng_.range(0.7, 1.4);
     int dead = 0;
     if (known) {
         for (; dead < h.enginesLost; ++dead) {
@@ -454,7 +451,7 @@ void Sim::explode(Body& b, const std::string& why) {
     else if (cap > 0 && !empty) {
         // The capsule is the strongest part. Challenger's cabin and the 2015 cargo
         // capsule both came out of the breakup whole.
-        if (rng_.chance(kThrownClear)) {
+        if (rng_.chance(guesses_[Guess::ThrownClear])) {
             Body c;
             c.id = nextId_++;
             c.modules = {b.modules[cap]};

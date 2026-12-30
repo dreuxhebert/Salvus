@@ -131,7 +131,7 @@ private:
     void abandon(const Sim& sim, const Body& b, Command& c, const std::string& why);
     void land(const Sim& sim, const Body& b, Command& c);
     void glide(const Sim& sim, const Body& b, Command& c);
-    void aimEntry(const Body& b, double t);
+    void aimEntry(const Sim& sim, const Body& b, double t);
     void decide(const Sim& sim, const std::string& text);
     void catchUp(const Sim& sim);              // make the phase fit what the rocket is really doing
     // To the station, in rendezvous.cpp. The crew knows where both ships are the way real ones do, from
@@ -204,7 +204,7 @@ private:
     // Mission seconds by which the crew must be on the way down, or safe on the station
     double lastsUntil(const Sim& sim, std::string& what, bool toStation = false) const;
     struct Pass { Impact hit; double miss = 0, start = 1e18; };     // a burn now, how far it falls short of the base, when to burn instead
-    Pass lookHome(const Body& b, double t) const;
+    Pass lookHome(const Sim& sim, const Body& b, double t) const;
     Vec3 siteUp() const;
     Verdict explainStrike(const Sim& sim) const;
     void enter(const Sim& sim, Phase p) { phase_ = p; phaseStart_ = nextPredict_ = sim.time(); }

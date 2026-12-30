@@ -9,7 +9,7 @@ namespace {
 Outcome fly(const Scenario& s, uint64_t seed, double* flown = nullptr) {
     Sim sim(s, seed);
     Autopilot pilot;
-    while (!sim.outcome().finished && sim.time() < 13000) { pilot.update(sim); sim.step(); }
+    while (!sim.outcome().finished && sim.time() < (s.station ? 200000 : 13000)) { pilot.update(sim); sim.step(); }
     if (flown) *flown = sim.time();
     return sim.outcome();
 }
@@ -38,12 +38,13 @@ TEST_CASE("an unpowered orbit keeps its energy and momentum") {
     Sim sim(*findScenario("tumble"), 3);
     sim.useMixer = false;  // even the steering jets push a little
     const Body* b = sim.stack();
-    const auto energy = [&] { return dot(b->vel, b->vel) / 2 - planet::kMu / length(b->pos); };
-    const double e0 = energy(), h0 = length(cross(b->pos, b->vel));
+    const auto energy = [&] { return dot(b->vel, b->vel) / 2 + planet::potential(b->pos); };
+    const auto momentum = [&] { return dot(cross(b->pos, b->vel), normalize(planet::spinVector())); };     // the bulge only turns the rest of it
+    const double e0 = energy(), h0 = momentum();
     for (int i = 0; i < 1000; ++i) sim.step();  // 20 s, before anything goes wrong
     b = sim.stack();
     CHECK(energy() == doctest::Approx(e0).epsilon(1e-9));
-    CHECK(length(cross(b->pos, b->vel)) == doctest::Approx(h0).epsilon(1e-9));
+    CHECK(momentum() == doctest::Approx(h0).epsilon(1e-9));
 }
 
 TEST_CASE("separation conserves momentum") {

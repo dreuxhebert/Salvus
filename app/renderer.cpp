@@ -11,7 +11,7 @@
 namespace salvus {
 namespace {
 
-constexpr double kEarth = 6371000.0;
+constexpr double kEarth = 6378137.0;
 // Texture units that raylib leaves alone
 enum Unit { kScreens = 6, kRays = 7, kBloom = 8, kKeyShadow = 9, kDepth = 10, kMirror = 11, kNoise = 12, kShadow = 13, kShadowWide = 14, kSmoke = 15 };
 constexpr int kHdr = PIXELFORMAT_UNCOMPRESSED_R16G16B16A16;

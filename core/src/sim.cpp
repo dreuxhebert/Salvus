@@ -22,18 +22,23 @@ double Outcome::score() const {
 
 void Sim::reset(const Scenario& scenario, uint64_t seed) {
     scenario_ = scenario;
+    seed_ = seed;
     rng_ = Rng(seed);
     time_ = 0;
     nextId_ = 1;
     stagingJammed_ = stagingTried_ = false;
     bodies_.clear(); incoming_.clear(); events_.clear(); splits_.clear();
     strain_ = {};
+    faint_ = 0;
     sensorRng_ = Rng(seed ^ 0x5EA5ull);
     dialRng_ = Rng(seed ^ 0xD1A1ull);
     luck_ = Rng(seed ^ 0x57A1CEull);
     gauges_ = {};
     pending_ = scenario.hazards;
-    spared_ = false;
+    guesses_ = scenario.vary ? Guesses::draw(seed) : scenario.guesses;
+    weather_ = scenario.strike ? Weather::draw(seed, guesses_[Guess::Gusts]) : Weather{};
+    drawErrors();
+    spared_ = !Rng(seed ^ 0x4117ull).chance(scenario.hitChance);
     outcome_ = {};
     outcome_.delivery = scenario.station;
     pad_ = {}; nav_ = {};
@@ -45,7 +50,7 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
     Body b;
     b.id = nextId_++;
     if (scenario.start == StartPoint::Pad) {
-        b.modules = {makeBooster(), makeShip(), makeCapsule()};
+        b.modules = {build(scenario.design.booster, guesses_), build(scenario.design.ship, guesses_), build(scenario.design.capsule, guesses_)};
         if (scenario.station) b.modules[1].dryMass += kSupplies;
         b.status = BodyStatus::Clamped;
         b.updateMassProperties();
@@ -55,13 +60,13 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
         b.vel = planet::airVelocity(b.pos);
         b.rot = b.groundRot;
     } else {
-        b.modules = {makeShip(), makeCapsule()};
+        b.modules = {build(scenario.design.ship, guesses_), build(scenario.design.capsule, guesses_)};
         b.modules[0].fill(14000);
         b.updateMassProperties();
         // A circular orbit whose ground track passes over the base a while from now.
         const double arrival = rng_.range(4300, 5000);
         const double r = planet::kRadius + 220000;
-        const double rate = std::sqrt(planet::kMu / (r * r * r));
+        const double rate = std::sqrt(planet::pull(r) / (r * r * r));
         const Quat later = planet::groundRotation(arrival);
         const Vec3 over = later.rotate({0, 1, 0}), east = later.rotate({1, 0, 0});
         const Vec3 up = axisAngle(cross(over, east), -rate * arrival).rotate(over);
@@ -174,6 +179,7 @@ void Sim::step() {
     time_ += kStep;
     updateOutcome();
     readGauges();
+    updateNavigation();
     updateNav();
     if (++panelTick_ % 5 == 0) { updatePanel(); updateDuties(); }
     updateSeen();
@@ -181,6 +187,10 @@ void Sim::step() {
 
 void Sim::stepBody(Body& b, int seat) {
     b.updateMassProperties();
+    if (const double alt = planet::altitude(b.pos); !weather_.still() && alt < 200000) {
+        b.wind = fromLocal(b.pos, weather_.wind(alt, time_));
+        b.thick = weather_.density(alt);
+    }
     Vec3 force, torque;  // body frame, constant over the step
     // Without a running computer nothing steers and nothing burns. The ship's own valves need power too.
     const bool answers = !scenario_.strike || (systems_.computer() && (seat == kCapsule || systems_.power()));
@@ -190,6 +200,8 @@ void Sim::stepBody(Body& b, int seat) {
         mixFlight(known ? *known : b, seat == kNobody ? nullptr : &command[seat], rng_, controls);
     }
     runEngines(b, seat, force, torque);
+    force += b.sloshForce;
+    torque += b.sloshTorque;
 
     if (b.status == BodyStatus::Clamped) {
         // The clamps let go once the engines are pulling more than the weight.
@@ -235,8 +247,8 @@ void Sim::stepBody(Body& b, int seat) {
     auto derivative = [&](const Vec3& pos, const Vec3& vel, const Quat& rot, const Vec3& spin) {
         Load air = airLoads(b, pos, vel, rot, spin);
         if (chuteArea > 0) {
-            const Vec3 wind = vel - planet::airVelocity(pos);
-            const double rho = planet::atmosphere(planet::altitude(pos)).density;
+            const Vec3 wind = vel - planet::airVelocity(pos) - b.wind;
+            const double rho = planet::atmosphere(planet::altitude(pos)).density * b.thick;
             const Vec3 pull = wind * (-0.5 * rho * chuteArea * length(wind));
             air.force += pull;
             // Lines go slack rather than jerk, so the turning moment is softened.
@@ -269,14 +281,16 @@ void Sim::stepBody(Body& b, int seat) {
     b.rot = advance(q0, dq, h);
 
     // Instruments
-    const Vec3 wind = b.vel - planet::airVelocity(b.pos);
+    const Vec3 wind = airspeed(b);
     const planet::Air air = planet::atmosphere(planet::altitude(b.pos));
     const double speed = length(wind);
-    b.dynamicPressure = 0.5 * air.density * speed * speed;
+    b.dynamicPressure = 0.5 * air.density * b.thick * speed * speed;
     b.mach = speed / air.soundSpeed;
     b.angleOfAttack = speed > 1 ? angleBetween(b.rot.rotate({0, 1, 0}), wind) : 0;
     // Away from the centre of mass, turning adds its own g.
     b.felt = q0.unrotate(k1.a - planet::gravity(p0));
+    updateSwing(b, b.felt, k1.alpha);
+    updateBend(b);
     if (const int cabin = b.find(ModuleKind::Capsule); cabin >= 0) {
         const Vec3 arm{0, b.baseOf(cabin) + b.modules[size_t(cabin)].cg() - b.cg, 0};
         b.felt += cross(k1.alpha, arm) + cross(w0, cross(w0, arm));
@@ -498,7 +512,7 @@ void Sim::checkGround(Body& b) {
                 return;
             }
         } else if (m.legsDeployed && upright && down < 10 && slide < 5) {
-            const double firm = std::max(down / 5.0, slide / 3.0) + (1 - m.legs) * 0.6;
+            const double firm = std::max(down / (0.5 * m.limits.legSpeed), slide / 3.0) + (1 - m.legs) * 0.6;
             if (firm > 1.0) m.hull = std::max(0.05, m.hull - 0.35 * firm);
             if (firm < 2.0 && !(m.legs < 0.35 && rng_.chance(0.7))) {
                 hurtCrew(10, 24);
@@ -585,39 +599,50 @@ void Sim::observe(float out[kObservationSize]) const {
     for (int i = 0; i < 5; ++i) state(panel_.chute(i));
     for (int i = 0; i < int(AlarmId::Count); ++i) { const Alert* a = panel_.alarm(AlarmId(i)); put(a && a->active ? 1 : 0); }
     // Where it is, which way it points, and how far the base is
-    const Body* b = crewBody() ? crewBody() : stack();
+    const Body* b = crewBody() ? seen(capsule() ? kCapsule : kStack) : stack();
     Vec3 nose, belly, site, flat;
     if (b) {
-        const Vec3 up = normalize(b->pos), wind = normalize(b->vel - planet::airVelocity(b->pos)), side = cross(wind, up);
+        const Vec3 up = normalize(b->pos), wind = normalize(airspeed(*b)), side = cross(wind, up);
         const Vec3 y = b->rot.rotate({0, 1, 0}), z = b->rot.rotate({0, 0, 1});
         nose = {dot(y, up), dot(y, wind), dot(y, side)};
         belly = {dot(z, up), dot(z, wind), dot(z, side)};
         site = planet::toGround(b->pos, time_) - planet::kLandingSite;
     }
     for (const Vec3& v : {nose, belly, site / 1e6}) { put(v.x); put(v.y); put(v.z); }
+    // What the forecast says about the wind over the base, and whether the radio is silent
+    const Vec3 low = weather_.forecast(10, time_), high = weather_.forecast(10000, time_);
+    put(low.x / 20); put(low.z / 20); put(high.x / 50); put(high.z / 50); put(silent_ ? 1 : 0);
     while (n < kObservationSize) put(0);
 }
 
 // ---- Orbit helpers --------------------------------------------------------------------------------
 
 Orbit orbitOf(const Vec3& r, const Vec3& v) {
-    const double rl = length(r), energy = dot(v, v) / 2 - planet::kMu / rl;
+    // With the pull the planet has here, bulge and all, so that a round orbit also reads as one
+    const double rl = length(r), mu = planet::pull(rl), energy = dot(v, v) / 2 - mu / rl;
     const Vec3 h = cross(r, v);
-    const double e = std::sqrt(std::max(0.0, 1 + 2 * energy * dot(h, h) / (planet::kMu * planet::kMu)));
-    const double p = dot(h, h) / planet::kMu;
+    const double e = std::sqrt(std::max(0.0, 1 + 2 * energy * dot(h, h) / (mu * mu)));
+    const double p = dot(h, h) / mu;
     return {p / (1 + e) - planet::kRadius, e < 0.999 ? p / (1 - e) - planet::kRadius : 1e12};
 }
 
-Impact predictImpact(Vec3 r, Vec3 v, double t, double mass, double dragArea, double lift) {
+Impact predictImpact(Vec3 r, Vec3 v, double t, double mass, const Broad& broad, double lift, const Weather* weather) {
     // Leaning into the wind for lift shows it less of the hull.
     const double lean = std::pow(1 + lift * lift, -1.5);
-    auto accel = [&](const Vec3& p, const Vec3& u) {
+    Vec3 blow;
+    double blowAt = 1e9;                   // m, where the wind was last looked up
+    auto accel = [&](const Vec3& p, const Vec3& u, double when) {
         Vec3 a = planet::gravity(p);
         const double alt = planet::altitude(p);
         if (alt < 150000) {
-            const Vec3 wind = u - planet::airVelocity(p);
+            Vec3 wind = u - planet::airVelocity(p);
+            if (weather && alt < 100000) {
+                if (std::abs(alt - blowAt) > (alt < 3000 ? 100 : 400)) { blow = fromLocal(p, weather->forecast(alt, when)); blowAt = alt; }
+                wind -= blow;
+            }
             const double speed = length(wind);
-            double drag = 0.5 * planet::atmosphere(alt).density * dragArea / mass * speed;
+            const planet::Air air = planet::atmosphere(alt);
+            double drag = 0.5 * air.density * broad.at(speed / air.soundSpeed) / mass * speed;
             if (lift > 0 && speed > kFastEntry) {
                 drag *= lean;
                 a += normalize(reject(p, wind / speed), Vec3{}) * (drag * speed * lift);
@@ -631,10 +656,10 @@ Impact predictImpact(Vec3 r, Vec3 v, double t, double mass, double dragArea, dou
         const double alt = planet::altitude(r);
         if (alt <= 0) return {planet::toGround(r, t), t - t0, true};
         const double h = alt > 130000 ? 8.0 : alt > 1500 ? 1.0 : 0.25;
-        const Vec3 a = accel(r, v);
+        const Vec3 a = accel(r, v, t);
         const Vec3 vm = v + a * (h / 2), rm = r + v * (h / 2);
         r += vm * h;
-        v += accel(rm, vm) * h;
+        v += accel(rm, vm, t) * h;
         t += h;
     }
     return {};

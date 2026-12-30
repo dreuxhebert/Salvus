@@ -1,6 +1,7 @@
 // What the flight does to the people on board.
 #include "salvus/sim.hpp"
 
+#include <iterator>
 #include "internal.hpp"
 
 namespace salvus {
@@ -26,6 +27,21 @@ template <size_t N> double strainRate(const Limit (&limits)[N], double load) {
     return 1 / (soft.seconds * std::pow(hard.seconds / soft.seconds, t));
 }
 
+
+// How long people can still act in thin air, by the share of sea level pressure that is left. From the FAA's
+// table for a sudden loss (AC 61-107B): 18,000 ft down to 40,000 ft and thinner, where the blood that
+// reaches the brain is empty after one trip round.
+constexpr Limit kThinAir[] = {{0.50, 750}, {0.42, 330}, {0.37, 120}, {0.325, 75}, {0.297, 45}, {0.235, 20}, {0.185, 11}, {0.05, 10}};
+double fainting(double pressure) {
+    if (pressure > kThinAir[0].load) return 0;
+    for (size_t i = 1; i < std::size(kThinAir); ++i) {
+        const Limit &a = kThinAir[i - 1], &b = kThinAir[i];
+        if (pressure > b.load) return 1 / (a.seconds * std::pow(b.seconds / a.seconds, (a.load - pressure) / (a.load - b.load)));
+    }
+    return 1 / kThinAir[std::size(kThinAir) - 1].seconds;
+}
+// Stale air: 5 % carbon dioxide can be borne for about half an hour, 10 % for a few minutes (CDC, NIOSH).
+double stifling(double pascals) { return pascals < 3000 ? 0 : 1 / (1800 * std::pow(10.0, -(pascals - 5000) / 5000)); }
 }  // namespace
 
 std::array<double, 4> crewStrain(const Vec3& g, double spin) {
@@ -43,10 +59,16 @@ void Sim::updateCrew(const Body& b) {
     const std::array<double, 4> rates = crewStrain(b.felt, length(b.spin));
     for (size_t i = 0; i < 4; ++i) {
         strain_[i] = rates[i] > 0 ? strain_[i] + rates[i] * kStep : std::max(0.0, strain_[i] - kStep / 120);
-        if (strain_[i] > 1) harm += 0.4 * rates[i];  // three and a half times the limit is fatal
+        if (strain_[i] > 1) harm += rates[i] / (guesses_[Guess::FatalForce] - 1);
     }
     if (!scenario_.strike) { if (c.cabinPressure < 0.35) harm += 1.0 / 3600; }  // suits buy some time
-    else if (!(sealed() && systems_.suitOxygen > 0) && c.cabinPressure < 0.5) harm += (0.5 - c.cabinPressure) / 0.5 / 90;   // thin air: a minute or two
+    else {
+        const bool suited = sealed() && systems_.suitOxygen > 0;
+        const double out = suited ? 0 : fainting(c.cabinPressure) + stifling(systems_.carbonDioxide);
+        // Awake again half a minute after the air is back. Asleep in next to nothing, nobody lives longer than about 90 seconds
+        faint_ = out > 0 ? std::min(1.0, faint_ + out * kStep) : std::max(0.0, faint_ - kStep / 30);
+        if (faint_ >= 1 && !suited) harm += clamp((0.40 - c.cabinPressure) / 0.25, systems_.carbonDioxide > 7000 ? 0.1 : 0.0, 1.0) / 80;
+    }
     if (c.skinTemp > 1000) harm += (c.skinTemp - 1000) / 1000 * 0.2;
     outcome_.crewHealth = std::max(0.0, outcome_.crewHealth - harm * kStep);
 }

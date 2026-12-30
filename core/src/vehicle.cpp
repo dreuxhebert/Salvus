@@ -1,5 +1,7 @@
 #include "salvus/vehicle.hpp"
 
+#include "salvus/planet.hpp"
+
 namespace salvus {
 
 const char* name(ModuleKind k) {
@@ -109,91 +111,44 @@ void Body::updateMassProperties() {
     }
 }
 
-Module makeBooster() {
-    Module m;
-    m.kind = ModuleKind::Booster;
-    m.length = 44; m.radius = 3;
-    m.dryMass = 35600; m.dryCg = 17;
-    m.setTanks(5, 469565, 130435, 5);  // 3.6 to 1 by weight
-    Engine e;
-    e.thrustVac = 1350000; e.thrustSea = 1220000; e.ispVac = 345;
-    e.maxGimbal = 8 * kDeg;
-    m.engines.push_back(e);  // centre
-    for (int i = 0; i < 8; ++i) {
-        // Opposite engines sit next to each other in the list, so lighting the first n
-        // always gives a roughly balanced pattern.
-        const double a = ((i / 2) + (i % 2) * 4) * kPi / 4;
-        e.pos = {2.1 * std::cos(a), 0, 2.1 * std::sin(a)};
-        m.engines.push_back(e);
-    }
-    m.finArea = 34; m.finY = 3;
-    return m;
+Vec3 airspeed(const Body& b) { return b.vel - planet::airVelocity(b.pos) - b.wind; }
+
+// A cylinder across the flow at the size and speed of a rocket, where the air clings to the back of it
+// (0.7). Past the speed of sound that ends: wind tunnel values, NASA report NTRS 19770008057 and Hoerner.
+double sideDrag(double mach, double slow) {
+    static const double at[] = {0.4, 0.6, 0.8, 1.0, 1.2, 2.0, 2.9, 5.0, 8.0}, cd[] = {0.7, 0.95, 1.4, 1.75, 1.62, 1.42, 1.35, 1.25, 1.2};
+    if (mach <= at[0]) return slow;
+    int i = 0;
+    while (i < 7 && mach > at[i + 1]) ++i;
+    const double v = lerp(cd[i], cd[i + 1], clamp((mach - at[i]) / (at[i + 1] - at[i]), 0, 1));
+    return v + (slow - 0.7) * (1 - smoothstep(0.4, 1.0, mach));
 }
 
-Module makeShip() {
-    Module m;
-    m.kind = ModuleKind::Ship;
-    m.length = 22; m.radius = 3;
-    m.dryMass = 18000; m.dryCg = 9.5;
-    m.setTanks(2.5, 101739, 28261, 3);
-    Engine e;
-    e.thrustVac = 400000; e.thrustSea = 330000; e.ispVac = 365;
-    e.maxGimbal = 14 * kDeg;
-    for (double x : {0.0, 1.7, -1.7}) { e.pos = {x, 0, 0}; m.engines.push_back(e); }
-    // Four landing thrusters on their own feed lines: the backup if the mains die.
-    Engine l;
-    l.group = EngineGroup::Landing;
-    l.thrustVac = 185000; l.thrustSea = 170000; l.ispVac = 305;
-    l.minThrottle = 0.2; l.maxGimbal = 12 * kDeg;
-    for (int i : {0, 2, 1, 3}) {
-        const double a = kPi / 4 + i * kPi / 2;
-        l.pos = {2.6 * std::cos(a), 0.6, 2.6 * std::sin(a)};
-        m.engines.push_back(l);
-    }
-    // Areas and places are those of the 3D model.
-    m.flaps = {{{2.95, 4.5, 0.55}, 1, 1.7, 30}, {{-2.95, 4.5, 0.55}, -1, 1.7, 30},
-               {{2.95, 15.9, 0.5}, 1, 1.0, 6.5}, {{-2.95, 15.9, 0.5}, -1, 1.0, 6.5}};
-    // Pods front left, front right, aft left, aft right, just clear of the flaps. Each pushes to
-    // the belly, to the back and inwards, so any three pods can still turn the ship every way.
-    for (double y : {18.9, 0.4}) for (double s : {1.0, -1.0}) {
-        const Vec3 pod{s * (y > 9 ? 2.9 : 3.1), y, 0};
-        for (const Vec3& push : {Vec3{0, 0, 1}, Vec3{0, 0, -1}, Vec3{-s, 0, 0}}) m.jets.push_back({pod, push, 2000});
-    }
-    // One jet ahead and one back in each pod, a little outwards of the others, to dock with.
-    for (double y : {18.9, 0.4}) for (double s : {1.0, -1.0}) for (double way : {1.0, -1.0})
-        m.jets.push_back({{s * (y > 9 ? 2.9 : 3.1), y + way * -0.2, 0}, {0, way, 0}, 2000});
-    m.rcsProp = 1200;
-    m.hasShield = m.hasLegs = true;
-    return m;
-}
+// ---- Grains against walls --------------------------------------------------------------------
 
-Module makeCapsule() {
-    Module m;
-    m.kind = ModuleKind::Capsule;
-    m.length = 4.6; m.radius = 2.2;
-    m.dryMass = 8800; m.dryCg = 1.35;
-    m.setTanks(0.4, 1500, 0, 0);
-    Engine e;
-    e.group = EngineGroup::Abort;
-    e.thrustVac = 76000; e.thrustSea = 70000; e.ispVac = 290;
-    e.minThrottle = 0.2;
-    // Four pairs round the base with fixed nozzles. Opposite pairs follow each other.
-    for (int i : {0, 2, 1, 3}) for (double d : {-0.14, 0.14}) {
-        const double a = i * kPi / 2 + d;
-        e.pos = {2.0 * std::cos(a), 0.5, 2.0 * std::sin(a)};
-        m.engines.push_back(e);
-    }
-    // Pods between the escape engines. Each pushes both ways round and downwards.
-    for (int i = 0; i < 4; ++i) {
-        const double a = kPi / 4 + i * kPi / 2;
-        const Vec3 pod{2.03 * std::cos(a), 1.6, 2.03 * std::sin(a)}, round{-std::sin(a), 0, std::cos(a)};
-        for (const Vec3& push : {round, -round, Vec3{0, -1, 0}}) m.jets.push_back({pod, push, 400});
-    }
-    m.rcsProp = 200;
-    m.hasShield = true;
-    for (int i = 0; i < 2; ++i) m.chutes.push_back({false, 26, 16000});
-    for (int i = 0; i < 3; ++i) m.chutes.push_back({true, 900, 2800});
-    return m;
+namespace {
+constexpr double kInch2 = 6.895;       // MPa in a thousand pounds per square inch
+// One plate on its own: the crater NASA measured in aluminium (Cour-Palais), deepest a grain can dig and still
+// be held by a wall `k` times as thick. Used for steel as well, through its hardness and weight.
+double single(const Wall& w, double grain, double v) {
+    const double deep = w.thickness * 100 / w.k;
+    return std::pow(deep / (5.24 * std::pow(w.hardness, -0.25) * std::sqrt(grain / w.density) * std::pow(v * 1000 / w.sound, 2.0 / 3)), 18.0 / 19);
+}
+}  // namespace
+
+// NASA's equations for a plate in front of a wall (Christiansen, "Meteoroid/Debris Shielding"): slower than
+// 3 km/s the grain stays whole, faster than 7 it arrives as a cloud. In between, a straight line.
+double Wall::stops(double grainDensity, double speed, double slant) const {
+    const double v = speed / 1000 * std::max(0.05, std::cos(slant)), grain = grainDensity / 1000, across = std::max(0.05, std::cos(slant));
+    if (bumper <= 0) return 0.01 * single(*this, grainDensity, v);
+    const double wall = thickness * 100, plate = bumper * 100, room = gap * 100, strong = yield / kInch2, front = bumperDensity / 1000;
+    auto slow = [&](double u) {
+        return std::pow((wall * std::sqrt(strong / 40) + plate) / (0.6 * std::pow(across, 5.0 / 3) * std::sqrt(grain) * std::pow(u / across, 2.0 / 3)), 18.0 / 19);
+    };
+    auto fast = [&](double u) {
+        return 3.918 * std::pow(wall, 2.0 / 3) * std::pow(grain, -1.0 / 3) * std::pow(front, -1.0 / 9) * std::pow(u, -2.0 / 3) * std::cbrt(room) * std::cbrt(strong / 70);
+    };
+    return 0.01 * (v <= 3 ? slow(std::max(v, 0.3)) : v >= 7 ? fast(v) : lerp(slow(3), fast(7), (v - 3) / 4));
 }
 
 }  // namespace salvus

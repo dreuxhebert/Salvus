@@ -15,7 +15,7 @@ uniform float uBetaM, uAirH, uAirTop;
 #define AIR_HM uAirH
 #define AIR_TOP uAirTop
 #else
-const float R = 6371000.0;
+const float R = 6378137.0;
 const vec3 BETA_R = vec3(5.8e-6, 13.5e-6, 33.1e-6);
 const vec3 BETA_O = vec3(0.65e-6, 1.88e-6, 0.085e-6);
 const float BETA_M = 3.0e-6;

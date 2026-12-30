@@ -22,7 +22,8 @@ double flicker(Read r) {
         case Read::AmpsA: case Read::AmpsB: return 0.8;
         case Read::CabinPressure: return 0.05;
         case Read::BayElectronics: case Read::CabinTemp: return 0.05;
-        case Read::CabinAirFlow: return 0.03;
+        case Read::CabinAirFlow: return 0.02;
+        case Read::CarbonDioxide: return 0.01;
         case Read::CoolantA: case Read::CoolantB: return 0.05;
         case Read::ThrusterFuel: case Read::CapsuleThrusterFuel: return 0.02;
         case Read::Range: return 0.03;
@@ -42,6 +43,7 @@ const Rule kRules[] = {
     {AlarmId::CabinLow, Level::Emergency, "CABIN PRESSURE LOW", Page::Cabin, 1},
     {AlarmId::AirSupplyFalling, Level::Warning, "AIR SUPPLY LOW", Page::Cabin, 2},
     {AlarmId::AirFlowHigh, Level::Caution, "CABIN AIR FLOW HIGH", Page::Cabin, 40},
+    {AlarmId::AirStale, Level::Caution, "CARBON DIOXIDE HIGH", Page::Cabin, 20},
     {AlarmId::SuitLow, Level::Warning, "SUIT OXYGEN LOW", Page::Cabin, 2},
     {AlarmId::CabinHot, Level::Caution, "CABIN WARM", Page::Cabin, 5},
     {AlarmId::ShipOxygenFalling, Level::Warning, "OXYGEN LEVEL FALLING", Page::Tanks, 15},
@@ -111,17 +113,18 @@ double Sim::truth(Read r) const {
     const Module* s = ship ? &ship->modules[size_t(ship->find(ModuleKind::Ship))] : nullptr;
     const Module* booster = ship && ship->has(ModuleKind::Booster) ? &ship->modules[0] : nullptr;
     auto tank = [](const Module* m, int i, bool level) { return !m ? 0 : level ? m->tanks[size_t(i)].level() * 100 : m->tanks[size_t(i)].pressure / 1000; };
-    const Vec3 up = normalize(crew->pos);
+    // Place and speed come from the navigation, and so do its errors
+    const Vec3 pos = crew->pos + drift_.pos, vel = crew->vel + drift_.vel, up = normalize(pos);
     switch (r) {
-        case Read::Altitude: return planet::altitude(crew->pos) / 1000;
-        case Read::Speed: return length(planet::altitude(crew->pos) > 120000 ? crew->vel : crew->vel - planet::airVelocity(crew->pos));
-        case Read::ClimbRate: return dot(crew->vel, up);
+        case Read::Altitude: return planet::altitude(pos) / 1000;
+        case Read::Speed: return length(planet::altitude(pos) > 120000 ? vel : vel - planet::airVelocity(pos));
+        case Read::ClimbRate: return dot(vel, up);
         case Read::GForce: return length(crew->felt);
         case Read::SpinX: return crew->spin.x / kDeg;
         case Read::SpinY: return crew->spin.y / kDeg;
         case Read::SpinZ: return crew->spin.z / kDeg;
-        case Read::OrbitLow: return orbitOf(crew->pos, crew->vel).perigee / 1000;
-        case Read::OrbitHigh: return orbitOf(crew->pos, crew->vel).apogee / 1000;
+        case Read::OrbitLow: return orbitOf(pos, vel).perigee / 1000;
+        case Read::OrbitHigh: return orbitOf(pos, vel).apogee / 1000;
         case Read::AirPressure: return crew->dynamicPressure / 1000;
         case Read::BoosterOxygen: return tank(booster, 0, true);
         case Read::BoosterMethane: return tank(booster, 1, true);
@@ -148,6 +151,7 @@ double Sim::truth(Read r) const {
         case Read::CabinTemp: return systems_.cabinTemp;
         case Read::CabinAirFlow: return systems_.airFlow * 1000;
         case Read::AirSupply: return (ship && ship->has(ModuleKind::Capsule) ? systems_.airShip : 0) + systems_.airCapsule;
+        case Read::CarbonDioxide: return systems_.carbonDioxide / 1000;
         case Read::SuitPressure: return sealed() ? (systems_.suitOxygen > 0 ? 40 : 5) : capsule ? capsule->cabinPressure * 101.3 : 0;
         case Read::SuitOxygen: return systems_.suitOxygen / 60;
         case Read::ShieldTemp: {
@@ -158,7 +162,7 @@ double Sim::truth(Read r) const {
         case Read::Range: case Read::RangeRate: case Read::OffsetRight: case Read::OffsetUp:
         case Read::AnglePitch: case Read::AngleYaw: case Read::AngleRoll: {
             if (!scenario_.station) return 0;
-            const Relative at = station::look(station_, *crew);
+            const Relative at = sensedPort(*crew);
             switch (r) {
                 case Read::Range: return at.range;
                 case Read::RangeRate: return at.rate;
@@ -292,6 +296,7 @@ void Sim::updateAlarms() {
             case AlarmId::CabinLow: return now(Read::CabinPressure) < 70;
             case AlarmId::AirSupplyFalling: return now(Read::AirSupply) < (p.ship_ ? 9 : 3);
             case AlarmId::AirFlowHigh: return now(Read::CabinAirFlow) > 0.7;
+            case AlarmId::AirStale: return now(Read::CarbonDioxide) > 0.9;
             case AlarmId::SuitLow: return suits && now(Read::SuitOxygen) < 40;
             case AlarmId::CabinHot: return now(Read::CabinTemp) > 32;
             case AlarmId::ShipOxygenFalling: return coasting && good(Read::ShipOxygen) && falling(Read::ShipOxygen) > 0.012;
@@ -404,7 +409,7 @@ void Sim::updateSeen() {
     const Panel& p = panel_;
     const Systems& y = systems_;
     if (const Body* b = scenario_.station ? crewBody() : nullptr) {
-        seenPort_ = station::look(station_, *b);
+        seenPort_ = sensedPort(*b);
         portInSight_ = p.reading(Read::Range).health == Health::Good;
         double* const real[4] = {&seenPort_.range, &seenPort_.rate, &seenPort_.right, &seenPort_.up};
         for (int i = 0; i < 4; ++i) {
@@ -424,6 +429,14 @@ void Sim::updateSeen() {
         if (!real) continue;
         Body& b = seen_[size_t(seat)];
         b = *real;
+        b.pos += drift_.pos;
+        b.vel += drift_.vel;
+        b.rot = normalize(Quat{1, drift_.tilt.x / 2, drift_.tilt.y / 2, drift_.tilt.z / 2} * b.rot);
+        if (!weather_.still()) {
+            const double alt = planet::altitude(b.pos);
+            b.wind = alt < 100000 ? fromLocal(b.pos, weather_.forecast(alt, time_)) : Vec3{};
+            b.thick = 1;
+        }
         // A gyro that is off by a little turns the whole ship with it
         double* const spin[3] = {&b.spin.x, &b.spin.y, &b.spin.z};
         for (int i = 0; i < 3; ++i) {

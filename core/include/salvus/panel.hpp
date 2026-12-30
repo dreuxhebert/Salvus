@@ -32,7 +32,7 @@ enum class Read {
     // Cooling: two loops of coolant that carry the electronics' heat outside
     CoolantA, CoolantB, BayElectronics,
     // Cabin
-    CabinPressure, CabinTemp, CabinAirFlow, AirSupply, SuitPressure, SuitOxygen,
+    CabinPressure, CabinTemp, CabinAirFlow, AirSupply, CarbonDioxide, SuitPressure, SuitOxygen,
     // Skin
     ShieldTemp, HullTemp,
     // Docking: the nose against the station's port. Two sensors, a radar and a laser
@@ -59,7 +59,7 @@ const char* name(State s);
 enum class Level { Emergency, Warning, Caution, Advisory };
 enum class AlarmId {
     Fire, CabinFalling, CabinLow,                                            // emergencies
-    AirSupplyFalling, AirFlowHigh, SuitLow, CabinHot,
+    AirSupplyFalling, AirFlowHigh, AirStale, SuitLow, CabinHot,
     ShipOxygenFalling, ShipMethaneFalling, ShipOxygenPressure, ShipMethanePressure,
     BoosterOxygen, BoosterEngine, EngineFailed,
     BusA, BusB, BatteryLow, Computer1, Computer2, Computer3, NoComputer,
@@ -86,7 +86,7 @@ enum class Check;
 // What a question asks, for a crew or an AI that works through the book by itself.
 enum class Ask {
     None, BothBaysHot, BayHot, BayCooling, BoosterAttached,
-    BothCabinFalling, AirFlowHigh, TimeToSearch, PlaceStandsOut, CabinHolds, AirSupplyFalling, MuchAirGoingIn,
+    BothCabinFalling, AirFlowHigh, TimeToSearch, PlaceStandsOut, CabinHolds, AirSupplyFalling, MuchAirGoingIn, VeryStale,
     BothOxygenFalling, BothMethaneFalling, TanksFallAlike, EnginesOff, OxygenGasOpen, MethaneGasOpen, OxygenFalling, MethaneFalling,
     TwoMainsWork, Engine1Failed, Engine2Failed, Engine3Failed, Engine4Failed, Engine5Failed, Engine6Failed, Engine7Failed,   // three mains, four backups
     BusAShort, BusBShort, CellAIdle, CellBIdle, AnyBusAlive, BusALow, BusBLow, Above60, PumpsFine, StillHeating,

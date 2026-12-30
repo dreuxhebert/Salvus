@@ -19,6 +19,9 @@ struct Engine {
     double ispVac = 0;         // s
     double minThrottle = 0.4;
     double maxGimbal = 0;      // rad, 0 = fixed nozzle
+    double swing = 15 * kDeg;  // rad/s, how fast the bell can move
+    double startTime = 2;      // s from cold to full power
+    double throttleTime = 3.3; // s from nothing to full once it runs
     double health = 1;         // below 0.5 the engine cannot run
     bool gimbalJammed = false;
     double throttle = 0;       // what it is doing now, lags the command
@@ -68,6 +71,32 @@ struct Parachute {
     bool working = true;
 };
 
+// What a fast grain has to get through. A thin plate in front breaks the grain up, so the wall behind it
+// stops far bigger ones than the same metal in one piece.
+struct Wall {
+    const char* material = "";
+    double thickness = 0.004;        // m
+    double density = 7800;           // kg/m^3
+    double yield = 500;              // MPa
+    double hardness = 200;           // Brinell
+    double sound = 5000;             // m/s in the metal
+    double k = 1.8;                  // how thick a wall must be against the crater in it: 1.8 is just not perforated
+    double bumper = 0, gap = 0;      // m: the plate in front and the room behind it. 0: none
+    double bumperDensity = 2710;
+    // The largest grain that does not get through, m. `speed` in m/s, `slant` in rad from straight on
+    double stops(double grainDensity, double speed, double slant) const;
+};
+
+// What a module withstands. From its Design, never changed in flight.
+struct Limits {
+    double bendFull = 0, bendFlat = 0, side = 0;       // Pa rad, Pa rad, Pa
+    double skinLimit = 1150, skinHeat = 18000;         // K, J/(m2 K)
+    double legSpeed = 6;                               // m/s
+};
+
+// The free surface of a tank under power, as the weight on a spring that moves the same way.
+struct Slosh { double x = 0, z = 0, vx = 0, vz = 0; };     // m and m/s, sideways in the module
+
 // Liquid under pressure. Gas fills whatever the liquid leaves free.
 struct Tank {
     static constexpr double kPressure = 300000;  // Pa, what a healthy tank holds
@@ -79,6 +108,8 @@ struct Tank {
     double leak = 0, jet = 0;        // what the hole does now: kg/s lost, N of push
     Vec3 holePoint, holeDir;         // module frame
     bool gaugeStuck = false;         // its sensors were hit and stay on the last reading
+    double boiled = 0;               // kg lost to warmth since the start
+    Slosh slosh;
 
     double level() const { return capacity > 0 ? mass / capacity : 0; }
     double depth() const { return level() * height; }
@@ -107,6 +138,9 @@ struct Module {
     double hull = 1, shield = 1, fins = 1, legs = 1, avionics = 1;
     bool hasShield = false, hasLegs = false, legsDeployed = false;
     double skinTemp = 288;                   // K
+    double settled = 1;                      // 0..1 of the propellant at the bottom of its tanks, where engines can get at it
+    Limits limits;
+    Wall wall;
     double fire = 0;                         // 0..1
     double fuse = 0;                         // s of full fire left before the tanks go. No gauge shows it
     double nextEngine = 0;                   // s of full fire left before it takes another engine
@@ -152,6 +186,10 @@ struct Body {
     double overload = 0;           // seconds spent past the structural limit
     Vec3 thrustAxis{0, 1, 0};      // which way the engines really push, body frame
     Vec3 disturbance;              // external torque last step, felt by the gyros
+    Vec3 wind;                     // m/s the air here moves over the ground, inertial axes. For a pilot: the forecast
+    double thick = 1;              // density of the air here against the standard. For a pilot: 1
+    Vec3 bend, bendSpeed;          // Pa rad of side load the flexing rocket really carries (x and z), and how fast that changes
+    Vec3 sloshForce, sloshTorque;  // what the liquid does to the tanks beyond its weight, body frame
 
     bool active() const { return status == BodyStatus::Flying || status == BodyStatus::Clamped || status == BodyStatus::Docked; }
     bool atRest() const { return status == BodyStatus::Landed || status == BodyStatus::Floating; }
@@ -169,7 +207,13 @@ struct Body {
     void updateMassProperties();
 };
 
-Module makeBooster();
+Vec3 airspeed(const Body& b);      // through the air, wind and all, inertial axes
+// Drag number of a long rocket flying nose first, on its cross-section. Wave drag peaks just past Mach 1.
+double noseDrag(double mach);
+// Drag number of a round hull lying across the wind. `slow` is the value well below the speed of sound.
+double sideDrag(double mach, double slow = 0.7);
+
+Module makeBooster();              // the usual rocket, with the usual guesses
 Module makeShip();
 Module makeCapsule();
 

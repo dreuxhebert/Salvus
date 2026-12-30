@@ -24,6 +24,7 @@ Spoken spoken(AlarmId id) {
         case AlarmId::CabinLow: return {V::Specialist, "Cabin pressure is low! %.0f.", r(Read::CabinPressure)};
         case AlarmId::AirSupplyFalling: return {V::Specialist, "Air supply is down to %.0f kilos.", r(Read::AirSupply)};
         case AlarmId::AirFlowHigh: return {V::Specialist, "We're using too much air. Why?", -1};
+        case AlarmId::AirStale: return {V::Specialist, "The air is getting stale. Carbon dioxide is up.", -1};
         case AlarmId::SuitLow: return {V::Specialist, "Suit oxygen, %.0f minutes left.", r(Read::SuitOxygen)};
         case AlarmId::CabinHot: return {V::Specialist, "It's getting hot in here. %.0f degrees.", r(Read::CabinTemp)};
         case AlarmId::ShipOxygenFalling: return {V::Pilot, "Oxygen is going down. %.1f percent.", r(Read::ShipOxygen)};
@@ -66,6 +67,7 @@ const char* reported(AlarmId id) {
         case AlarmId::CabinFalling: case AlarmId::CabinLow: return "We're losing cabin pressure.";
         case AlarmId::AirSupplyFalling: return "Our air supply is going down.";
         case AlarmId::AirFlowHigh: return "The cabin is using too much air.";
+        case AlarmId::AirStale: return "The air in the cabin is getting stale.";
         case AlarmId::SuitLow: return "Suit oxygen is getting low.";
         case AlarmId::CabinHot: return "The cabin is heating up.";
         case AlarmId::ShipOxygenFalling: return "We're losing oxygen from the main tank.";
@@ -331,7 +333,8 @@ void Talk::update(const Sim& sim, const Autopilot& pilot, Flier inCharge, double
 
 void Talk::link(const Sim& sim, double dt) {
     const Body* home = sim.crewBody();
-    double want = home ? 1 - smoothstep(90000, 220000, home->heatFlux) : 0;       // glowing air lets no signal through
+    // Glowing air lets no signal through
+    double want = !home ? 0 : sim.scenario().strike ? (sim.silent() ? 0 : 1) : 1 - smoothstep(90000, 220000, home->heatFlux);
     const Panel& p = sim.panel();
     const bool power = p.powered(0) || p.powered(1) || !p.ship() || (p.isOn(Switch::CapsuleBattery) && p.reading(Read::Battery).value > 1);
     if (!power) want = 0;
@@ -656,8 +659,9 @@ void Talk::homeward(const Sim& sim, const Autopilot& pilot) {
         talk({{V::Commander, true, "Control, Salvus. We are on our way down."},
               {V::Control, true, "Salvus, Control. Copy. We will lose you in the heat for some minutes. Talk to you on the other side."}}, 1, 120);
     // Glowing air round the ship: no radio
-    if (!linked_ && home->heatFlux > 60000 && once("blackout")) say(V::Commander, "We've lost the radio. That's normal in here.", 0);
-    if (linked_ && lostAt_ > 0 && home->heatFlux < 60000 && !home->atRest() && once("back"))
+    const bool glowing = sim.scenario().strike ? sim.silent() : home->heatFlux > 60000;
+    if (!linked_ && glowing && once("blackout")) say(V::Commander, "We've lost the radio. That's normal in here.", 0);
+    if (linked_ && lostAt_ > 0 && !glowing && !home->atRest() && once("back"))
         talk({{V::Control, true, "Salvus, Control. Comm check."}, {V::Commander, true, "Control, Salvus. We hear you. We're through."}, {V::Control, true, "Good to hear your voice, Salvus."}}, 1, 90);
     if (const CapsulePhase c = pilot.capsulePhase(); c != known_.capsule) {
         if (c == CapsulePhase::Escape) talk({{V::Commander, true, "Control, Salvus. We are leaving the ship. All four in the capsule."}, {V::Control, true, "Salvus, Control. Copy, capsule only. Rescue teams are on their way to you."}}, 2, 60);

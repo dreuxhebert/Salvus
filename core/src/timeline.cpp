@@ -30,8 +30,11 @@ static Axes axesAt(const Body& b, double now, double when) {
 // How hard the ship pushes in a burn with `rest` m/s to go
 double burnPush(double mass, double rest, bool big, bool mains) { return clamp(mass * rest / 5, mains ? 170000 : 76000, mains && big ? 500000 : 200000); }
 
+// Two jets push the floating propellant to the bottom of its tanks before the main engines may start
+constexpr double kSettlePush = 0.045, kSettled = 0.85;                                  // m/s^2, share
+
 // The push of a burn that is running. True once it has given all it should.
-bool pushBurn(const Body& b, double t, const BurnNumbers& n, const Vec3& direction, const Vec3& left, double& cutAt, Command& c) {
+bool pushBurn(const Body& b, double t, const BurnNumbers& n, const Vec3& direction, const Vec3& left, double& cutAt, Command& c, double enough) {
     const double rest = dot(left, direction);
     if (n.engines && cutAt == 0) {
         double mains = 0, backups = 0, burning = 0;
@@ -42,13 +45,14 @@ bool pushBurn(const Body& b, double t, const BurnNumbers& n, const Vec3& directi
         const bool big = n.total > 25;
         c.useMain = (big && mains > 0) || backups <= 0;
         c.useLanding = !c.useMain;
+        if (c.useMain && burning == 0 && b.modules[0].settled < kSettled) { c.shove = direction * kSettlePush; return false; }
         c.thrust = burnPush(b.mass, rest, big, c.useMain);
         if (rest <= burning / b.mass || t > n.time + 400) cutAt = t;
     }
     if (n.engines && cutAt == 0) return false;
     c.thrust = 0;
     if (n.engines && t < cutAt + 2) return false;
-    if (length(left) < 0.012 || t > (n.engines ? cutAt + 60 : n.time + 400)) return true;
+    if (length(left) < enough || t > (n.engines ? cutAt + 60 : n.time + 400)) return true;
     c.shove = normalize(left) * std::min(0.3, length(left) / Sim::kStep);
     return false;
 }
@@ -74,7 +78,7 @@ BurnNumbers Sim::workOut(double time, const Vec3& speed) const {
         double mains = 0;
         for (const Engine& e : b->modules[0].engines) if (e.group == EngineGroup::Main) mains += e.maxThrust(0);
         const bool big = n.total > 25;
-        n.lasts = 1.5;                                   // the engines need a moment
+        n.lasts = big && mains > 0 ? 1.5 + kSettleTime : 1.5;                                   // the engines need a moment
         for (double rest = n.total; rest > 0 && n.lasts < 400; n.lasts += 0.1) rest -= burnPush(b->mass, rest, big, big && mains > 0) / b->mass * 0.1;
     }
     return n;
@@ -151,7 +155,10 @@ void Sim::updateNav() {
     if (!nav_.loaded) return;
     const Body* b = stack();
     if (!b || b->status != BodyStatus::Flying) { nav_ = {}; return; }
-    if (!nav_.over && (nav_.burning || time_ > nav_.time)) nav_.left -= b->rot.rotate(b->felt) * (planet::kG0 * kStep);
+    if (!nav_.over && (nav_.burning || time_ > nav_.time)) {
+        const Vec3 push = b->rot.rotate(b->felt) * (planet::kG0 * kStep);
+        nav_.left -= push + cross(drift_.tilt, push);        // as far as it knows which way it points
+    }
 }
 
 // ---- The timeline -----------------------------------------------------------------------------------
@@ -261,12 +268,12 @@ std::vector<Checklist> writeRoutines() {
         log(Read::CabinPressure, 98, 104, "Write down the cabin pressure", 1),
         log(Read::CabinAirFlow, 0, 0.5, "Write down the air going in", 2),
         log(Read::AirSupply, 22, 28, "Write down the air supply left", 3),
-        end("Four people use 0.7 kg an hour. More than that, and air is getting out somewhere.")});
+        end("Four people use about 0.14 kg an hour. More than that, and air is getting out somewhere.")});
     put(Work::Fuel, "Tank and fuel check", {
         log(Read::ShipOxygen, 9, 100, "Write down the oxygen level", 1),
         log(Read::ShipMethane, 9, 100, "Write down the methane level", 2),
         log(Read::ThrusterFuel, 45, 100, "Write down the thruster fuel", 3),
-        end("With the engines off both tanks hold still. Landing takes 6% of each.")});
+        end("With the engines off only a little boils away, under 2% a day. Landing takes 6% of each.")});
     put(Work::Burn, "Burn", {
         burn(Step::Load, "Type in the numbers control has read up, compare every line, then LOAD", 1),
         burn(Step::Turn, "Turn to the burn 2 minutes 30 before the start. A burn on thrusters needs no turn", 2),
@@ -282,9 +289,9 @@ std::vector<Checklist> writeRoutines() {
         flip("Reach out with the docking ring. 30 seconds", Switch::DockingRing, true, 3),
         end("Inside 20 m: under 10 cm off the line, under 4 degrees off square, 0.05 to 0.10 m/s.")});
     put(Work::PullIn, "Pull in and check the seal", {
-        flip("Pull the docking ring in. 4 minutes", Switch::DockingRing, false, 1),
-        flip("Close the hooks. 3 minutes", Switch::DockingHooks, true, 2),
-        test("Start the leak check between the hatches. 15 minutes", Check::Seal, 3),
+        flip("Pull the docking ring in. 8 minutes", Switch::DockingRing, false, 1),
+        flip("Close the hooks. 4 and a half minutes", Switch::DockingHooks, true, 2),
+        test("Start the leak check between the hatches. 75 minutes", Check::Seal, 3),
         end("Up to 2 kPa an hour is good. More: leave the hatch shut and run the check again.")});
     put(Work::Hatch, "Open the hatch", {
         log(Read::CabinPressure, 98, 104, "Write down the cabin pressure. The station has 101.3", 1),
@@ -363,7 +370,7 @@ void Autopilot::keepTime(Sim& sim) {
         case Leg::Below: if (first(Work::PortSensors)) post(Work::PortSensors, "Compare the docking sensors", t + 900); break;
         case Leg::Ahead: if (first(Work::PortSetup)) post(Work::PortSetup, "Get ready to dock", t + 900); break;
         case Leg::Secure:
-            if (first(Work::PullIn)) post(Work::PullIn, "Pull in and check the seal", t + 2400);
+            if (first(Work::PullIn)) post(Work::PullIn, "Pull in and check the seal", t + 6300);
             if (first(Work::Hatch) && sim.station()->tight) post(Work::Hatch, "Open the hatch", t + 1500);
             nextRound_ = t + 3600;
             break;

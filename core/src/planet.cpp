@@ -39,8 +39,22 @@ Air atmosphere(double h) {
 }
 
 Vec3 gravity(const Vec3& r) {
-    const double d2 = dot(r, r);
-    return r * (-kMu / (d2 * std::sqrt(d2)));
+    static const Vec3 axis = spinVector() / kSpin;
+    const double d2 = dot(r, r), z = dot(r, axis), k = kMu / (d2 * std::sqrt(d2)), j = 1.5 * kBulge * kRadius * kRadius / d2;
+    return r * (-k * (1 + j * (1 - 5 * z * z / d2))) - axis * (2 * k * j * z);
+}
+double potential(const Vec3& r) {
+    const double d = length(r), s = dot(r, spinVector() / kSpin) / d;
+    return -kMu / d * (1 - kBulge * kRadius * kRadius / (d * d) * 0.5 * (3 * s * s - 1));
+}
+
+void roundOrbit(const Vec3& up, const Vec3& ahead, double r, Vec3& pos, Vec3& vel) {
+    const Vec3 axis = spinVector() / kSpin;
+    const double z = dot(axis, up), x = dot(axis, ahead), tilt2 = z * z + x * x;      // sine squared of the inclination
+    const double n = std::sqrt(kMu / (r * r * r)), k = kBulge * kRadius * kRadius / (r * r), wave = 0.25 * k * r;
+    pos = up * (r + wave * (x * x - z * z));
+    const double h = std::sqrt(kMu * r * (1 + 1.5 * k * (1 - 1.5 * tilt2))) + 0.75 * k * r * r * n * (x * x - z * z);
+    vel = ahead * (h / length(pos)) - up * (4 * n * wave * x * z);
 }
 
 Quat groundRotation(double t) { return axisAngle(spinVector() / kSpin, kSpin * t); }

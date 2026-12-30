@@ -8,13 +8,12 @@ namespace salvus {
 namespace {
 
 constexpr double kTargetAltitude = 220000;
-constexpr double kBellyDragArea = 185;      // Cd * A falling belly first
 constexpr double kLandingPropellant = 7000; // kg to keep for the landing burn
 constexpr double kFlipReach = 110;         // m the ship slides while it flips upright to land
 constexpr double kMaxSteer = 24 * kDeg;
+constexpr double kFlatLead = 6 * kDeg;
 // Coming down from orbit the ship holds itself up on lift, like every crewed ship that comes
 // back gently. The middle value leaves room to stretch or shorten the glide.
-constexpr double kEntryDragArea = 205;     // flaps and all, square to very fast air
 constexpr double kEntryLift = 0.28, kLeastLift = 0.12, kMostLift = 0.42;
 
 double maxThrust(const Module& m, EngineGroup g, double pressure) {
@@ -55,7 +54,7 @@ std::string seconds(double t) { return std::to_string(std::max(1, int(std::lroun
 // Speed to take off so that the low point of the orbit comes down to about the ground.
 double burnDown(const Body& b) {
     const double r = length(b.pos), low = planet::kRadius - 6000;
-    return std::max(20.0, length(reject(b.vel, b.pos / r)) - std::sqrt(2 * planet::kMu * low / (r * (r + low))));
+    return std::max(20.0, length(reject(b.vel, b.pos / r)) - std::sqrt(2 * planet::pull(0.5 * (r + low)) * low / (r * (r + low))));
 }
 
 const char* name(Plan p) {
@@ -443,11 +442,11 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
         const double r = length(b.pos);
         const double vs = dot(b.vel, b.pos) / r;
         const double vh = std::sqrt(std::max(0.0, dot(b.vel, b.vel) - vs * vs));
-        const double need = std::sqrt(planet::kMu / r) - vh;
+        const double need = std::sqrt(planet::pull(r) / r) - vh;
         const double leakLoss = ship.leak > 0 ? ship.leak / (ship.leak + 330.0) : 0;
         const double have = deltaV(ship, b.mass, isp) * (1 - leakLoss);
         const double thrust = maxThrust(ship, EngineGroup::Main, 0) + maxThrust(ship, EngineGroup::Landing, 0);
-        const double sinking = thrust / b.mass < planet::kG0 * (1 - vh * vh / (planet::kMu / r)) * 0.75;
+        const double sinking = thrust / b.mass < planet::kG0 * (1 - vh * vh / (planet::pull(r) / r)) * 0.75;
         if (need > 300 && (have < need * 1.06 + 150 || sinking > 0)) {
             // Turning round costs roughly the speed we have, twice over.
             const double home = (vh - 465) * 1.6 + 500;
@@ -462,7 +461,7 @@ void Autopilot::watch(Sim& sim, const Body& b, Command& c) {
 void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
     const double t = sim.time(), alt = planet::altitude(b.pos);
     const Vec3 up = normalize(b.pos);
-    const Vec3 wind = b.vel - planet::airVelocity(b.pos);
+    const Vec3 wind = airspeed(b);        // with the forecast wind: nobody on board can measure the real one
     const double pressure = planet::atmosphere(alt).pressure;
     const double r = length(b.pos), vs = dot(b.vel, up);
     const Vec3 horizontal = reject(b.vel, up);
@@ -556,7 +555,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             c.useLanding = full < 600000;
             double avail = full + (c.useLanding ? maxThrust(first, EngineGroup::Landing, 0) : 0);
             if (t - phaseStart_ < 2.0) { c.thrust = 0; c.nose = b.rot.rotate({0, 1, 0}); break; }
-            const double target = std::sqrt(planet::kMu / (planet::kRadius + kTargetAltitude));
+            const double target = std::sqrt(planet::pull(planet::kRadius + kTargetAltitude) / (planet::kRadius + kTargetAltitude));
             const double remaining = target - vh;
             avail = std::min(avail, b.mass * planet::kG0 * 4.0);
             const double accel = std::max(0.1, avail / b.mass);
@@ -566,10 +565,10 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             if (tgo > 12) {
                 const double T = tgo * 1.08;
                 const double climb = 6 * (kTargetAltitude - alt - vs * T) / (T * T) + 2 * vs / T;
-                const double weight = planet::kMu / (r * r) - vh * vh / r;
+                const double weight = planet::pull(r) / (r * r) - vh * vh / r;
                 holdPitch_ = std::asin(clamp((climb + weight) / accel, -0.5, 0.82));
             } else {
-                const double weight = planet::kMu / (r * r) - vh * vh / r;
+                const double weight = planet::pull(r) / (r * r) - vh * vh / r;
                 holdPitch_ = std::asin(clamp((weight - vs * 0.12) / accel, -0.4, 0.4));
             }
             c.nose = east * std::cos(holdPitch_) + up * std::sin(holdPitch_);
@@ -607,7 +606,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             if (sim.station() && !urgent_ && !divert_ && homeAt_ - t < 700 && homeAt_ - t > 200) { planHome(sim, b); if (trip_.planned) break; }
             if (t < nextPredict_) break;
             nextPredict_ = t + 1.0;
-            const Pass pass = lookHome(b, t);
+            const Pass pass = lookHome(sim, b, t);
             if (!pass.hit.valid) break;
             impact_ = pass.hit;
             // Looking ahead is expensive, so only do it often when the moment is close.
@@ -642,7 +641,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             c.thrust = std::max(full * 0.35, c.useLanding ? maxThrust(first, EngineGroup::Landing, 0) : 0.0);
             if (t >= nextPredict_) {
                 nextPredict_ = t + 0.2;
-                impact_ = predictImpact(b.pos, b.vel, t, b.mass, kEntryDragArea, kEntryLift);
+                impact_ = predictImpact(b.pos, b.vel, t, b.mass, kFalling, kEntryLift, &sim.weather());
             }
             const Orbit o = orbitOf(b.pos, b.vel);
             bool done = o.perigee < (urgent_ ? -60000 : -320000);
@@ -673,7 +672,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             if (b.has(ModuleKind::Booster)) break;
             if (t >= nextPredict_) {
                 nextPredict_ = t + 0.2;
-                impact_ = predictImpact(b.pos, b.vel, t, 32000, kBellyDragArea);
+                impact_ = predictImpact(b.pos, b.vel, t, 32000, kFalling, 0, &sim.weather());
             }
             const Vec3 here = planet::toGround(b.pos, t);
             Vec3 miss = (impact_.valid ? site_ - impact_.pos : site_ - here);
@@ -732,16 +731,16 @@ double Autopilot::asideAt(const Body& b, double t) const {
 // The base turns with the planet, the orbit does not. Only some passes come close enough to glide over.
 double Autopilot::passHome(const Body& b, double next, double descent) const {
     const Orbit o = orbitOf(b.pos, b.vel);
-    const double a = planet::kRadius + 0.5 * (o.perigee + o.apogee), round = 2 * kPi / (std::sqrt(planet::kMu / (a * a * a)) - length(planet::spinVector()));
+    const double a = planet::kRadius + 0.5 * (o.perigee + o.apogee), round = 2 * kPi / (std::sqrt(planet::pull(a) / (a * a * a)) - length(planet::spinVector()));
     for (int i = 0; i < 20; ++i) if (std::abs(asideAt(b, next + i * round + descent)) < kMostAside) return next + i * round;
     return next + 20 * round;
 }
 
 // Where would a burn right now end, and how long until one would end at the base?
-Autopilot::Pass Autopilot::lookHome(const Body& b, double t) const {
+Autopilot::Pass Autopilot::lookHome(const Sim& sim, const Body& b, double t) const {
     const Vec3 along = normalize(reject(b.vel, normalize(b.pos)));
     Pass p;
-    p.hit = predictImpact(b.pos, b.vel - along * burnDown(b), t, b.mass, kEntryDragArea, kEntryLift);
+    p.hit = predictImpact(b.pos, b.vel - along * burnDown(b), t, b.mass, kFalling, kEntryLift, &sim.weather());
     if (!p.hit.valid) return p;
     const Vec3 centre{0, planet::kRadius, 0};
     const Vec3 a = normalize(p.hit.pos + centre), s = normalize(site_ + centre);
@@ -761,7 +760,7 @@ void Autopilot::planHome(Sim& sim, const Body& b) {
     for (int i = 0; i < 5; ++i) {
         there.pos = b.pos; there.vel = b.vel;
         coast(there.pos, there.vel, when - t, b.mass);
-        pass = lookHome(there, when);
+        pass = lookHome(sim, there, when);
         if (!pass.hit.valid || std::abs(pass.miss) > 3e6) return;
         when += pass.miss / 7300;
         if (when < t + 120) return;
@@ -773,7 +772,7 @@ void Autopilot::planHome(Sim& sim, const Body& b) {
 void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     const double t = sim.time(), alt = planet::altitude(b.pos);
     const Vec3 up = normalize(b.pos);
-    const Vec3 wind = b.vel - planet::airVelocity(b.pos);
+    const Vec3 wind = airspeed(b);
     const Vec3 v = normalize(wind);
     const Module& ship = b.modules[0];
     c.thrust = 0;
@@ -783,14 +782,17 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     if (t >= nextPredict_) {
         nextPredict_ = t + (alt > 20000 ? 1.0 : 0.25);
         const bool fast = fromOrbit_ && length(wind) > kFastEntry;
-        impact_ = predictImpact(b.pos, b.vel, t, b.mass, fast ? kEntryDragArea : kBellyDragArea, fast ? entryLift_ : 0);
-        if (fast) aimEntry(b, t);
+        impact_ = predictImpact(b.pos, b.vel, t, b.mass, kFalling, fast ? entryLift_ : 0, &sim.weather());
+        if (fast) aimEntry(sim, b, t);
         else if (impact_.valid) {
             Vec3 miss = site_ - impact_.pos;
             // The landing flip burns sideways before it burns up. Leave room for that.
             // Settle on one heading for that, or the aim would circle round with the nose.
-            if (alt < 12000 && length(approach_) < 0.5)
-                approach_ = normalize(reject(planet::groundRotation(t).unrotate(b.rot.rotate({0, 1, 0})), siteUp()));
+            if (alt < 12000 && length(approach_) < 0.5) {
+                // In line with the wind near the ground, nose or tail to it: low down the ship can only steer along its length
+                const Vec3 blows = reject(fromLocal(b.pos, sim.weather().forecast(800, t)), up), nose = b.rot.rotate({0, 1, 0});
+                approach_ = normalize(reject(planet::groundRotation(t).unrotate(length(blows) < 3 ? nose : dot(blows, nose) > 0 ? blows : -blows), siteUp()));
+            }
             miss -= approach_ * kFlipReach;
             miss = divert_ ? reject(miss, siteUp()) : Vec3{miss.x, 0, miss.z};
             const bool reachable = length(miss) < 400000;
@@ -806,7 +808,7 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
                 liftWant = reject(world, v);
             }
             const double time = std::max(8.0, impact_.time);
-            const double drag = std::max(0.5, b.dynamicPressure * kBellyDragArea / b.mass);
+            const double drag = std::max(0.5, b.dynamicPressure * kFalling.at(b.mach) / b.mass);
             // High up, lift bends the path; low down, drag eats sideways speed as fast as
             // lift makes it. The two terms cover the two cases.
             const double e = length(liftWant);
@@ -818,7 +820,7 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
                 liftWant = normalize(reject(up, v));
                 steer_ = 16 * kDeg;
             }
-            steer_ *= clamp((alt - 700) / 1500, 0, 1);  // level off before the flip
+            steer_ *= clamp((alt - flipHeight_) / 700, 0, 1);  // level off before the flip
             if (length(liftWant) > 0.5) lift_ = normalize(liftWant);
         }
     }
@@ -841,6 +843,10 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     if (dot(axis, nose) < 0) { axis = -axis; tilt = -tilt; }
     // Until the ship has turned to face that way, lift would push it somewhere else.
     tilt *= dot(axis, normalize(reject(nose, v), axis));
+    // Turn flat to the wind a little at a time. Asked for too much, the flaps roll the ship, and the
+    // wind on its side then holds it where it is.
+    const Vec3 now = normalize(reject(nose, v), axis);
+    if (const double turn = angleBetween(now, axis); alt < 30000 && turn > kFlatLead) axis = axisAngle(normalize(cross(now, axis), v), kFlatLead).rotate(now);
     c.nose = axis * std::cos(tilt) + v * std::sin(tilt);
     c.belly = v;
 
@@ -850,14 +856,16 @@ void Autopilot::glide(const Sim& sim, const Body& b, Command& c) {
     const double thrust = std::max(main, backup) * 0.7;
     const double speed = -dot(wind, up);
     const double brake = std::max(1.0, thrust / b.mass - planet::kG0);
-    flipHeight_ = clamp(speed * 7.0 + speed * speed / (2 * brake) + 60, 250.0, 5000.0);
+    double wait = 7;
+    for (const Engine& e : ship.engines) if (e.group == EngineGroup::Main) { wait += e.startTime - 2 + 0.5 * (e.throttleTime - 3.3); break; }
+    flipHeight_ = clamp(speed * wait + speed * speed / (2 * brake) + 60, 250.0, 5000.0);
     if (alt < flipHeight_) enter(sim, Phase::Landing);
 }
 
 // From orbital speed: how much lift reaches the base? Fly the rest of the entry in the head
 // twice, with the present lift and a little more, and correct from the difference.
-void Autopilot::aimEntry(const Body& b, double t) {
-    const Vec3 up = normalize(b.pos), v = normalize(b.vel - planet::airVelocity(b.pos));
+void Autopilot::aimEntry(const Sim& sim, const Body& b, double t) {
+    const Vec3 up = normalize(b.pos), v = normalize(airspeed(b));
     const Vec3 ahead = normalize(reject(v, up)), side = cross(ahead, up);
     double aside = 0;
     if (impact_.valid) {
@@ -871,7 +879,7 @@ void Autopilot::aimEntry(const Body& b, double t) {
         auto across = [&](const Vec3& ground) { return dot(g.rotate(ground + centre), side); };
         const double miss = along(site_) - along(impact_.pos);
         aside = across(site_) - across(impact_.pos);
-        const Impact more = predictImpact(b.pos, b.vel, t, b.mass, kEntryDragArea, entryLift_ + 0.04);
+        const Impact more = predictImpact(b.pos, b.vel, t, b.mass, kFalling, entryLift_ + 0.04, &sim.weather());
         const double gain = more.valid ? (along(more.pos) - along(impact_.pos)) / 0.04 : 0;
         if (gain > 1000) entryLift_ += clamp(miss / gain, -0.02, 0.02);
     }
@@ -879,7 +887,7 @@ void Autopilot::aimEntry(const Body& b, double t) {
     // Digging in too hard: more lift, whatever it does to the aim.
     const double up1 = b.gLoad > 3.2 ? kMostLift : entryLift_;
     // Sideways lift adds speed in step with the speed drag takes away, mostly in the last minutes.
-    const double speed = length(b.vel - planet::airVelocity(b.pos));
+    const double speed = length(airspeed(b));
     const double sideways = clamp(aside / (speed * clamp(impact_.time * 0.4, 20, 100)), -0.25, 0.25);
     const Vec3 want = normalize(reject(up, v)) * up1 + side * sideways;
     steer_ = std::min(std::atan(length(want)), kMaxSteer);
@@ -903,10 +911,21 @@ void Autopilot::land(const Sim& sim, const Body& b, Command& c) {
 
     // Follow the speed profile of a constant, comfortable braking burn.
     const double brake = clamp(0.62 * avail / b.mass - planet::kG0, 0.8, 16);
-    const double wantDown = std::sqrt(2 * brake * std::max(0.0, height - 2)) * 0.94 + 1.2;
+    // The last metres more softly: engines need a second to throttle down
+    double lag = 3.3;
+    for (const Engine& e : ship.engines) if (e.group == EngineGroup::Main) { lag = e.throttleTime; break; }
+    const double soft = std::min(brake, 3.5 * std::min(1.0, 3.3 / lag)), low = std::min(std::max(0.0, height - 3), 14.0);
+    const double wantDown = std::sqrt(2 * soft * low + 2 * brake * std::max(0.0, height - 17)) * 0.94 + 1.1;
     const double down = -dot(vel, up);
-    double climb = (down - wantDown) * 1.6;
-    if (down > wantDown * 0.85) climb += brake * 0.88;
+    // Close to the ground, count on what the engines will still do before they answer. Otherwise the
+    // ship stops too high, and drops the last metres.
+    const double along = height > 17 ? brake : height > 3 ? soft : 0;   // how hard the profile brakes here
+    double push0 = 0;
+    for (const Engine& e : ship.engines) push0 += e.throttle * e.maxThrust(p);
+    const double off = height > 17 ? 0 : push0 / b.mass - planet::kG0 - along * 0.88;
+    const double comes = off * std::abs(off) * lag * b.mass / (2 * std::max(avail, 1.0));
+    double climb = (down - comes - wantDown) * 1.6;
+    if (down > wantDown * 0.85) climb += along * 0.88;
     const double vertical = planet::kG0 + climb;
 
     const double tgo = std::max(2.2, 2 * height / std::max(down, 3.0));
@@ -937,7 +956,7 @@ void Autopilot::land(const Sim& sim, const Body& b, Command& c) {
 void Autopilot::flyCapsule(Sim& sim, const Body& b, Command& c) {
     const double t = sim.time(), alt = planet::altitude(b.pos);
     const Vec3 up = normalize(b.pos);
-    const Vec3 wind = b.vel - planet::airVelocity(b.pos);
+    const Vec3 wind = airspeed(b);
     const double vs = dot(wind, up);
     const Module& m = b.modules[0];
     const double pressure = planet::atmosphere(alt).pressure;
@@ -977,8 +996,8 @@ void Autopilot::flyCapsule(Sim& sim, const Body& b, Command& c) {
             int drogues = 0;
             for (const Parachute& p : m.chutes) drogues += !p.main && p.working;
             const bool slow = b.dynamicPressure < 2300;
-            if (slow && (alt < 2600 || t - capsuleStart_ > 60)) go(CapsulePhase::Mains);
-            else if (alt < 900 || (drogues == 0 && b.dynamicPressure < 2700)) go(CapsulePhase::Mains);
+            // At 1,800 m like Dragon, or as soon as the small ones have had time to work after an escape low down
+            if (alt < 1800 || (slow && alt < 4000 && t - capsuleStart_ > 60) || (drogues == 0 && b.dynamicPressure < 2700)) go(CapsulePhase::Mains);
             break;
         }
         case CapsulePhase::Mains:

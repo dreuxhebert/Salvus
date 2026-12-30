@@ -1,5 +1,5 @@
 // The space station: where it is, its docking port, and what happens between the first touch
-// and an open hatch. It flies a round orbit and always keeps the same side to the planet.
+// and an open hatch. It falls round the planet like the ship does and always keeps the same side to it.
 //
 // Station axes: +X forward along its orbit, +Y up, +Z to its right. The port is at the front.
 #pragma once
@@ -15,6 +15,7 @@ enum class Link { Free, Captured, Hooked };        // Captured: the latches hold
 struct Station {
     Vec3 pos, vel;                                 // inertial
     Quat rot;
+    Vec3 turning() const { return cross(pos, vel) / dot(pos, pos); }       // rad/s, inertial: once round the planet
     double hull = 1;                               // 1 = as built. Bumps cost some
     Link link = Link::Free;
     double linkedAt = 0;                           // mission seconds of the last change of `link`
@@ -51,7 +52,9 @@ constexpr double kKeepOut = 200;                   // m around the station. Nobo
 struct Part { Vec3 a, b; double radius; };         // a tube with round ends, station axes
 const std::vector<Part>& parts();                  // for collisions, and roughly what the viewer draws
 
-double rate();                                     // rad/s round the planet
+constexpr double kMass = 420000;                   // kg, about the real one
+double rate();                                     // rad/s round the planet, on average
+Station later(Station s, double time);             // the same one some seconds on, if nobody touches it
 Relative look(const Station& s, const Body& ship); // the truth
 }  // namespace station
 

@@ -162,9 +162,14 @@ TEST_CASE("work that nobody does is asked for, and there is no go without it") {
 }
 
 TEST_CASE("a leak is found by ear, and a patch in the wrong place stops nothing") {
-    Sim sim(*findScenario("orbit-strike"), 49);
-    Autopilot crew;
-    while (sim.falling(Read::CabinPressure) < 0.05 && sim.time() < 8000 && !sim.outcome().finished) { crew.update(sim); sim.step(); }
+    // The first of these flights with a hole in the cabin
+    Sim sim(*findScenario("orbit-strike"), 5);
+    for (uint64_t seed : {5, 20, 72, 80, 31, 16}) {
+        sim.reset(*findScenario("orbit-strike"), seed);
+        Autopilot crew;
+        while (sim.falling(Read::CabinPressure) < 0.05 && sim.time() < 3000 && !sim.outcome().finished) { crew.update(sim); sim.step(); }
+        if (sim.falling(Read::CabinPressure) >= 0.05) break;
+    }
     REQUIRE(sim.falling(Read::CabinPressure) >= 0.05);
     const auto pass = [&](Check c) { while (sim.panel().check(c).running) sim.step(); };
     int best = 0;

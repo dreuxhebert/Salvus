@@ -21,14 +21,6 @@ double whim(double t, int salt) {
     return r.uniform();
 }
 
-// The station some time from now. It keeps to its round orbit.
-Station later(Station s, double time) {
-    const Quat turn = axisAngle(s.rot.rotate({0, 0, -1}), station::rate() * time);
-    s.pos = turn.rotate(s.pos);
-    s.vel = turn.rotate(s.vel);
-    s.rot = normalize(turn * s.rot);
-    return s;
-}
 }  // namespace
 
 // Fly on without engines, for `time` seconds.
@@ -52,7 +44,7 @@ Autopilot::Near Autopilot::nearStation(const Station& s, const Vec3& pos, const 
     const double R = length(s.pos), r = length(pos);
     const Vec3 out = pos / r, along = normalize(cross(out, right));
     return {{std::atan2(dot(pos, ahead), dot(pos, up)) * R, r - R, dot(pos, right)},
-            {(dot(vel, along) / r - station::rate()) * R, dot(vel, out), dot(vel, right)}};
+            {(dot(vel, along) / r - dot(s.vel, ahead) / R) * R, dot(vel, out) - dot(s.vel, up), dot(vel, right)}};
 }
 
 void Autopilot::go(const Sim& sim, Leg leg, Phase phase) {
@@ -69,7 +61,7 @@ void Autopilot::go(const Sim& sim, Leg leg, Phase phase) {
 // Hill's equations give the correction, a flight in the head shows how much is still missing.
 Vec3 Autopilot::aimAt(const Sim& sim, Vec3 pos, Vec3 vel, double t, double arrive, const Vec3& target, Vec3* speedThere) const {
     const double T = arrive - t, n = station::rate(), s = std::sin(n * T), c = std::cos(n * T), mass = sim.seen(kStack)->mass;
-    const Station there = later(*sim.station(), arrive - sim.time());
+    const Station there = station::later(*sim.station(), arrive - sim.time());
     // (along, up) reached per m/s given (along, up)
     const double xx = 4 * s / n - 3 * T, xy = 2 / n * (c - 1), yx = 2 / n * (1 - c), yy = s / n, det = xx * yy - xy * yx;
     const Vec3 start = vel, right = there.rot.rotate({0, 0, 1}), up = normalize(pos), along = normalize(cross(up, right));
@@ -96,7 +88,7 @@ void Autopilot::planBurn(Sim& sim, const Body& b, const std::string& name, doubl
     const double size = length(speed), push = size > kJetsOnly ? (size > 25 ? 200000 : 80000) : 8000, t = sim.time();
     Pad pad;
     pad.name = name;
-    pad.time = when - 0.5 * size * b.mass / push;
+    pad.time = when - 0.5 * size * b.mass / push - (size > 25 ? kSettleTime : 0);
     // Everybody on board thinks in ahead, up and right at the start of the burn
     auto axes = [&](double at) {
         Vec3 p = b.pos, v = b.vel;
@@ -168,7 +160,7 @@ bool Autopilot::flyBurn(Sim& sim, const Body& b, Command& c) {
         n.time = burn_.time; n.total = burn_.wanted; n.engines = burn_.engines;
         // Nobody has touched it: that chance is gone
         const bool missed = t > burn_.time + 150 && length(trip_.left) > 0.9 * burn_.wanted;
-        burn_.over = pushBurn(b, t, n, burn_.direction, trip_.left, trip_.cutAt, c) || missed;
+        burn_.over = pushBurn(b, t, n, burn_.direction, trip_.left, trip_.cutAt, c, 0.03) || missed;
     }
     if (burn_.over) {
         burn_.burning = false;
@@ -204,7 +196,7 @@ void Autopilot::planBoost(Sim& sim, const Body& b) {
     constexpr double lead = 640;               // s to read it up, type it in and check it
     double at = t + lead;
     coast(pos, vel, lead, b.mass);
-    const Near now = nearStation(later(*sim.station(), lead), pos, vel);
+    const Near now = nearStation(station::later(*sim.station(), lead), pos, vel);
     // Along the orbit the gap closes by so much a second. Only look around the time when it is right.
     const double closing = std::max(50.0, now.vel.x), wanted = -(climb * 1.5 * n * 0.5 * (-now.pos.y + kFirstBelow) + kFirstBehind);
     double behind = now.pos.x;
@@ -236,7 +228,7 @@ void Autopilot::slide(const Sim& sim, const Body& b, Command& c, const Vec3& wan
     // Speed of the ship's middle: turning swings the nose, and pushing against that would be a waste
     const double arm = b.totalLength() - b.cg;
     const Vec3 nose = Vec3{0, 1, 0};
-    const Vec3 swing = s.rot.unrotate(b.rot.rotate(cross(b.spin, nose * arm)) - cross(s.rot.rotate({0, 0, -station::rate()}), b.rot.rotate(nose * arm)));
+    const Vec3 swing = s.rot.unrotate(b.rot.rotate(cross(b.spin, nose * arm)) - cross(s.turning(), b.rot.rotate(nose * arm)));
     const Vec3 speed{at.speed.x + swing.z, at.speed.y - swing.y, at.speed.z - swing.x};
     const Vec3 off = wanted - speed;
     const Vec3 need = b.rot.unrotate(s.rot.rotate({off.z, off.y, -off.x}));       // ship's axes
@@ -342,7 +334,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
     c.belly = -up;
     c.maxRate = 0.03;
     c.fine = true;
-    c.follow = s.rot.rotate({0, 0, -n});
+    c.follow = s.turning();
 
     auto level = [&](double below) { return Vec3{1.5 * n * below, 0, 0}; };        // speed that stays on a round orbit that much lower
     // Close in, the nose stays on the station, and the feet towards where it came from. From below
@@ -412,7 +404,7 @@ void Autopilot::flyStation(Sim& sim, const Body& b, Command& c) {
             if (!trip.planned && t > trip.arrive - kReadUp) {
                 Vec3 p = b.pos, v = b.vel;
                 coast(p, v, trip.arrive - t, b.mass);
-                const Station there = later(s, trip.arrive - t);
+                const Station there = station::later(s, trip.arrive - t);
                 const Near end = nearStation(there, p, v);
                 const Vec3 out = normalize(p), right = there.rot.rotate({0, 0, 1}), d = level(-end.pos.y) - end.vel;
                 planBurn(sim, b, name, trip.arrive, normalize(cross(out, right)) * d.x + out * d.y + right * d.z);
@@ -602,9 +594,10 @@ void Autopilot::secure(Sim& sim) {
 
 // The next time after `from` that a ship on the station's orbit comes over the base, close enough to glide there.
 double Autopilot::nextPass(const Sim& sim, double from, double* aside) const {
-    const Station& s = *sim.station();
+    Station a, z = station::later(*sim.station(), from - sim.time());
     for (double t = from; t < from + 40 * 3600; t += 20) {
-        const Station a = later(s, t - sim.time()), z = later(s, t + 20 - sim.time());
+        a = z;
+        z = station::later(a, 20);
         const Vec3 one = normalize(planet::toInertial(planet::kLandingSite, t)), two = normalize(planet::toInertial(planet::kLandingSite, t + 20));
         const double before = dot(one, a.rot.rotate({1, 0, 0})), after = dot(two, z.rot.rotate({1, 0, 0}));
         if (!(before > 0 && after <= 0) || dot(one, a.pos) < 0) continue;

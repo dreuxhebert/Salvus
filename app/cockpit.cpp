@@ -30,6 +30,7 @@ std::vector<Read> readingsOf(AlarmId id) {
         case AlarmId::CabinFalling: case AlarmId::CabinLow: return {Read::CabinPressure};
         case AlarmId::AirSupplyFalling: return {Read::AirSupply};
         case AlarmId::AirFlowHigh: return {Read::CabinAirFlow};
+        case AlarmId::AirStale: return {Read::CarbonDioxide};
         case AlarmId::SuitLow: return {Read::SuitOxygen};
         case AlarmId::CabinHot: return {Read::CabinTemp};
         case AlarmId::ShipOxygenFalling: return {Read::ShipOxygen};
@@ -547,11 +548,12 @@ void Cockpit::cooling(Drawing& d) {
 
 void Cockpit::cabin(Drawing& d) {
     d.row(Read::CabinPressure, 72, 24, 560, "Pressure");
-    d.row(Read::CabinTemp, 130, 24, 560, "Temperature");
-    d.row(Read::CabinAirFlow, 188, 24, 560, "Air going in");
-    d.row(Read::AirSupply, 246, 24, 560, "Air supply left");
-    d.row(Read::SuitPressure, 304, 24, 560, "Suit pressure");
-    d.row(Read::SuitOxygen, 362, 24, 560, "Suit oxygen");
+    d.row(Read::CabinTemp, 122, 24, 560, "Temperature");
+    d.row(Read::CabinAirFlow, 172, 24, 560, "Air going in");
+    d.row(Read::AirSupply, 222, 24, 560, "Air supply left");
+    d.row(Read::CarbonDioxide, 272, 24, 560, "Carbon dioxide");
+    d.row(Read::SuitPressure, 322, 24, 560, "Suit pressure");
+    d.row(Read::SuitOxygen, 372, 24, 560, "Suit oxygen");
     d.trend(Read::CabinPressure, {612, 70, 400, 112}, "PRESSURE", 2);
     d.trend(Read::CabinAirFlow, {612, 188, 400, 112}, "AIR GOING IN", 1);
     d.trend(Read::AirSupply, {612, 306, 400, 112}, "AIR SUPPLY", 0.4);
@@ -560,7 +562,7 @@ void Cockpit::cabin(Drawing& d) {
     // The leak detector, one place after the other. What it hears is all it says
     static const char* const places[] = {"HATCH", "COMMANDER", "PILOT", "ENGINEER", "SPECIALIST"};
     const CheckState &listen = d.p.check(Check::FindHole), &patch = d.p.check(Check::PatchHole);
-    d.text("LEAK DETECTOR, dB", 232, 424, 26, kCyan);
+    d.text("LEAK DETECTOR, dB", 232, 428, 24, kCyan);
     if (patch.running || listen.running) d.text(patch.running ? print("PATCHING, %.0f s", std::ceil(patch.ends - d.sim.time())) : print("LISTENING, %.0f s", std::ceil(listen.ends - d.sim.time())), 1012, 424, 26, kInk, 1);
     else if (patch.done) d.text("PATCH ON AT: " + std::string(places[size_t(std::max(0, patch.place))]), 1012, 424, 26, kDim, 1, false);
     for (int i = 0; i < kSpots; ++i) {
