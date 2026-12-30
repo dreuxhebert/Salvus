@@ -34,7 +34,7 @@ void puncture(Tank& t, double across, Vec3 at) {
 }  // namespace
 
 void Sim::updateDamage(Body& b) {
-    if (b.status != BodyStatus::Flying) return;
+    if (b.status != BodyStatus::Flying && b.status != BodyStatus::Docked) return;
 
     double weakest = 1;
     for (Module& m : b.modules) {
@@ -301,9 +301,9 @@ void Sim::hit(Body& b, const Incoming& in) {
         }
     }
     if (m.hasLegs && local.y < 4) m.legs = std::max(0.0, m.legs - harm(local.y));
-    for (size_t pod = 0; pod * 3 < m.jets.size(); ++pod) {
+    for (size_t pod = 0; pod < 4 && !m.jets.empty(); ++pod) {
         if (harm(std::max(0.0, length(m.jets[pod * 3].pos - local) - 0.5)) < 0.5) continue;
-        for (size_t i = pod * 3; i < pod * 3 + 3; ++i) m.jets[i].health = 0;
+        for (size_t i = 0; i < m.jets.size(); ++i) if (podOf(i) == pod) m.jets[i].health = 0;
         say("Steering jets lost");
     }
     if (rng_.chance(0.08 * reach)) { m.avionics *= 0.4; say("Flight computer damaged"); }
@@ -392,7 +392,7 @@ void Sim::apply(const Hazard& h) {
             break;
         case HazardType::StuckThruster:
             if (m.jets.empty()) break;
-            m.jets[size_t(rng_.index(int(m.jets.size())))].stuck = true;
+            m.jets[size_t(rng_.index(12))].stuck = true;
             say(who + ": attitude thruster stuck open");
             break;
         case HazardType::ShieldDamage:

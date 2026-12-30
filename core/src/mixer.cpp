@@ -54,9 +54,9 @@ Vec3 authority(const Body& b, const FlapSet& flaps, double pressure) {
     double base = -b.cg;
     for (const Module& c : b.modules) {
         const bool idle = c.kind == ModuleKind::Capsule && b.modules.size() > 1;
-        for (size_t i = 0; i < c.jets.size() && !idle; ++i) {
+        for (size_t i = 0; i < std::min<size_t>(12, c.jets.size()) && !idle; ++i) {
             const Jet& j = c.jets[i];
-            if (j.health < 0.5 || c.podClosed[i / 3] || c.rcsProp <= 0) continue;
+            if (j.health < 0.5 || c.podClosed[podOf(i)] || c.rcsProp <= 0) continue;
             const Vec3 one = cross(j.pos + Vec3{0, base, 0}, j.push * j.thrust);
             t += Vec3{std::abs(one.x), std::abs(one.y), std::abs(one.z)} * 0.5;
         }
@@ -65,6 +65,21 @@ Vec3 authority(const Body& b, const FlapSet& flaps, double pressure) {
     Vec3 a = perInertia(b, t);
     for (const Vec3& g : flaps.gain) a += Vec3{std::abs(g.x), std::abs(g.y), std::abs(g.z)} * 0.4;
     return a;
+}
+
+// In free flight every push of the jets costs fuel and nothing slows a turn down. So let the ship
+// drift inside a small window, and at its edge give the shortest push that sends it back.
+Vec3 fineTorque(const Body& b, const Vec3& off, const Vec3& fastest, const Vec3& follow) {
+    constexpr double kWindow = 0.3 * kDeg, kDrift = 0.06 * kDeg, kEase = 0.2;       // rad, rad/s, 1/s
+    const Vec3 turn = b.spin - b.rot.unrotate(follow);
+    auto axis = [&](double angle, double most, double spin) {
+        const double beyond = std::max(0.0, std::abs(angle) - kWindow);
+        const double rate = std::copysign(std::min(beyond * kEase, std::abs(most)), angle);
+        if (beyond <= 0 && std::abs(spin) < kDrift) return 0.0;
+        return (rate - spin) / Sim::kStep;
+    };
+    return {axis(off.x, fastest.x, turn.x) * b.inertiaSide, axis(off.y, fastest.y, turn.y) * b.inertiaRoll,
+            axis(off.z, fastest.z, turn.z) * b.inertiaSide};
 }
 
 Vec3 controlTorque(const Body& b, const Command& cmd, const Vec3& limit) {
@@ -80,6 +95,9 @@ Vec3 controlTorque(const Body& b, const Command& cmd, const Vec3& limit) {
     const Vec3 v{e.x, e.y, e.z};
     const double s = length(v);
     const double angle = 2 * std::atan2(s, e.w);
+    // Flaps move slowly. Correcting faster than they can follow only makes the ship swing.
+    bool burning = false;
+    for (const Engine& e : b.modules[0].engines) burning = burning || e.throttle > 0;
     Vec3 rate;
     if (s > 1e-9) {
         // Never turn faster than the parts can stop again in the angle that is left.
@@ -87,10 +105,8 @@ Vec3 controlTorque(const Body& b, const Command& cmd, const Vec3& limit) {
         const double brake = 1 / std::max({std::abs(axis.x) / std::max(limit.x, 1e-6), std::abs(axis.y) / std::max(limit.y, 1e-6),
                                            std::abs(axis.z) / std::max(limit.z, 1e-6)});
         rate = axis * std::min({angle * 0.9, cmd.maxRate, std::sqrt(brake * angle)});
+        if (cmd.fine && !burning) return fineTorque(b, axis * angle, axis * std::min(cmd.maxRate, std::sqrt(0.3 * brake * angle)), cmd.follow);
     }
-    // Flaps move slowly. Correcting faster than they can follow only makes the ship swing.
-    bool burning = false;
-    for (const Engine& e : b.modules[0].engines) burning = burning || e.throttle > 0;
     const double gain = burning ? 2.2 : 1.1;
     Vec3 t = (rate - b.spin) * gain;
     t = {t.x * b.inertiaSide, t.y * b.inertiaRoll, t.z * b.inertiaSide};
@@ -219,14 +235,20 @@ Vec3 steerFlaps(const FlapSet& set, Vec3 need, Controls& out) {
 // ---- Jets -------------------------------------------------------------------------------
 
 // On or off is all a jet knows. Take the single jet or pair that helps most, until none does.
-void steerJets(const Body& b, const Module& m, double base, Vec3 need, bool* fire) {
-    std::array<Vec3, 12> kick;
+// `need` is rad/s^2 about each axis and `shove` m/s^2 along it. Without a shove the jets that only
+// push along the hull stay quiet, and where the turning ones push the ship does not matter.
+void steerJets(const Body& b, const Module& m, double base, Vec3 need, Vec3 shove, bool still, bool* fire) {
+    constexpr double kArm = 8;                 // m: this much shove counts as much as one rad/s^2
+    std::array<Vec3, 20> kick, slide{};
     std::vector<size_t> ready;
     const double y0 = base - b.cg;
-    for (size_t i = 0; i < m.jets.size(); ++i) {
+    const bool shoving = still || length(shove) > 0;
+    shove = shove / kArm;
+    for (size_t i = 0; i < m.jets.size() && (shoving || i < 12); ++i) {
         const Jet& j = m.jets[i];
         kick[i] = perInertia(b, cross(j.pos + Vec3{0, y0, 0}, j.push * j.thrust));
-        if (j.health >= 0.5 && !m.podClosed[i / 3] && !j.stuck && m.rcsProp > 0) ready.push_back(i);
+        if (shoving) slide[i] = j.push * (j.thrust / b.mass / kArm);
+        if (j.health >= 0.5 && !m.podClosed[podOf(i)] && !j.stuck && m.rcsProp > 0) ready.push_back(i);
     }
     while (!ready.empty()) {
         double best = 0;
@@ -234,11 +256,13 @@ void steerJets(const Body& b, const Module& m, double base, Vec3 need, bool* fir
         bool found = false;
         for (size_t p = 0; p < ready.size(); ++p) for (size_t q = p; q < ready.size(); ++q) {
             const Vec3 push = kick[ready[p]] + (q == p ? Vec3{} : kick[ready[q]]);
-            const double help = 2 * dot(need, push) - 1.2 * dot(push, push);   // less than about half a push is not worth one
+            const Vec3 move = slide[ready[p]] + (q == p ? Vec3{} : slide[ready[q]]);
+            // less than about half a push is not worth one
+            const double help = 2 * (dot(need, push) + dot(shove, move)) - 1.2 * (dot(push, push) + dot(move, move));
             if (help > best) { best = help; a = p; c = q; found = true; }
         }
         if (!found) return;
-        for (size_t k : {a, c}) if (!fire[ready[k]]) { fire[ready[k]] = true; need -= kick[ready[k]]; }
+        for (size_t k : {a, c}) if (!fire[ready[k]]) { fire[ready[k]] = true; need -= kick[ready[k]]; shove -= slide[ready[k]]; }
         ready.erase(ready.begin() + long(c));
         if (a != c) ready.erase(ready.begin() + long(a));
     }
@@ -319,11 +343,12 @@ void mixFlight(const Body& b, const Command* cmd, Rng& rng, Controls& out) {
         const bool ship = c.kind == ModuleKind::Ship;
         if (!c.jets.empty() && cmd) {
             auto& closed = ship ? out.shipPodClosed : out.capsulePodClosed;
-            for (size_t i = 0; i < c.jets.size(); ++i) if (cmd->isolateRcs && c.jets[i].stuck) closed[i / 3] = true;
-            bool fire[12] = {};
+            for (size_t i = 0; i < c.jets.size(); ++i) if (cmd->isolateRcs && c.jets[i].stuck) closed[podOf(i)] = true;
+            bool fire[20] = {};
             // The capsule's own jets stay quiet until it flies alone.
-            if (flying && (ship || b.modules.size() == 1)) steerJets(b, c, base, rest, fire);
-            std::copy(fire, fire + 12, (ship ? out.shipJets : out.capsuleJets).begin());
+            if (flying && (ship || b.modules.size() == 1)) steerJets(b, c, base, rest, ship ? b.rot.unrotate(cmd->shove) : Vec3{}, ship && cmd->fine, fire);
+            if (ship) std::copy(fire, fire + 20, out.shipJets.begin());
+            else std::copy(fire, fire + 12, out.capsuleJets.begin());
         }
         base += c.length;
     }

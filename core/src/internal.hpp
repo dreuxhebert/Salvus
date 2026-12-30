@@ -28,6 +28,8 @@ template <class C> auto engineSlot(C& c, ModuleKind kind, size_t i) -> decltype(
 // Where the throttle will be after one step.
 double nextThrottle(const Module& m, const Engine& e, double wanted);
 
+constexpr double kSupplies = 2000;      // kg for the station, in the ship's hold
+
 // Fastest a nozzle can swing, rad/s.
 constexpr double kGimbalRate = 15 * kDeg;
 

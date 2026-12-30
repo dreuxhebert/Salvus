@@ -319,7 +319,7 @@ Mesh boosterMesh() {
 
 // The steering-jet pods, with a nozzle opposite each push
 void jetPods(MeshBuilder& b, const Module& m, double size) {
-    for (size_t i = 0; i < m.jets.size(); i += 3) {
+    for (size_t i = 0; i < std::min<size_t>(12, m.jets.size()); i += 3) {
         const Vec3 pod = m.jets[i].pos;
         const double a = std::atan2(pod.z, pod.x);
         b.box(pod - ring(a, size * 1.2, 0), {size * 1.4, size * 2.4, size * 2.0}, kDarkSteel, a);

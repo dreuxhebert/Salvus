@@ -237,7 +237,7 @@ void Sim::harm(Body& b, const Harm& h) {
         case Harm::Coolant: y.coolantLeak[w] = h.size; say = std::string("Coolant loop ") + ab + " leaking"; break;
         case Harm::AirBottle: y.airLeak = h.size; say = "The ship's air bottle leaks"; break;
         case Harm::JetStuck: m.jets[w * 3 + size_t(luck_.index(3))].stuck = true; say = std::string("Thruster stuck open in group ") + char('A' + h.which); break;
-        case Harm::PodDead: for (size_t i = w * 3; i < w * 3 + 3; ++i) m.jets[i].health = 0; say = std::string("Thruster group ") + char('A' + h.which) + " dead"; break;
+        case Harm::PodDead: for (size_t i = 0; i < m.jets.size(); ++i) if (podOf(i) == w) m.jets[i].health = 0; say = std::string("Thruster group ") + char('A' + h.which) + " dead"; break;
         case Harm::PodLine: y.podLeak[w] = h.size; say = std::string("Fuel line to thruster group ") + char('A' + h.which) + " cut"; break;
         case Harm::Shield: m.shield = std::max(0.0, m.shield - h.size); say = format("Heat shield: %.0f%% of its strength gone", h.size * 100); break;
         case Harm::Cabin: {

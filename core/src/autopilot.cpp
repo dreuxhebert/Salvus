@@ -22,6 +22,12 @@ double maxThrust(const Module& m, EngineGroup g, double pressure) {
     for (const Engine& e : m.engines) if (e.group == g) t += e.maxThrust(pressure);
     return t;
 }
+// Which way to push to end up in the station's plane: along it, and gently back towards it.
+Vec3 inPlane(const Station& s, const Body& b) {
+    const Vec3 right = s.rot.rotate({0, 0, 1}), up = normalize(b.pos);
+    const double off = dot(b.pos, right), drift = dot(b.vel, right);
+    return normalize(cross(up, right) - right * clamp((drift + off / 120) / 400, -0.12, 0.12));
+}
 // Velocity change left in a module's tanks for a vehicle of the given total mass.
 double deltaV(const Module& m, double totalMass, double isp) {
     return isp * planet::kG0 * std::log(totalMass / std::max(1.0, totalMass - m.prop));
@@ -445,6 +451,10 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
     c.useMain = true;
     c.useLanding = c.useAbort = false;
     c.maxRate = 0.12;
+    c.shove = {};
+    c.fine = false;
+    c.follow = {};
+    sticks_ = {};
     if (givenUp_ && b.has(ModuleKind::Booster)) {
         c.thrust = 0;
         c.nose = b.rot.rotate({0, 1, 0});
@@ -461,7 +471,8 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             break;
 
         case Phase::Ascent: {
-            const Vec3 east = normalize(cross(planet::spinVector(), b.pos));
+            // To the station: stay in the plane it goes round in. Else straight east.
+            const Vec3 east = sim.station() ? inPlane(*sim.station(), b) : normalize(cross(planet::spinVector(), b.pos));
             // Tip over as the air thins, but never point far from where we are going
             // while the air is thick: that is what tears rockets apart.
             const double f = clamp((alt - 400) / 34000, 0, 1);
@@ -519,7 +530,7 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
         }
 
         case Phase::ShipBurn: {
-            const Vec3 east = normalize(reject(horizontal, up));
+            const Vec3 east = sim.station() ? inPlane(*sim.station(), b) : normalize(reject(horizontal, up));
             const double full = maxThrust(first, EngineGroup::Main, 0);
             c.useLanding = full < 600000;
             double avail = full + (c.useLanding ? maxThrust(first, EngineGroup::Landing, 0) : 0);
@@ -544,13 +555,19 @@ void Autopilot::flyStack(Sim& sim, const Body& b, Command& c) {
             c.belly = -up;
             c.thrust = remaining < accel * 1.5 ? std::max(avail * 0.15, b.mass * remaining / 1.5) : avail;
             const Orbit o = orbitOf(b.pos, b.vel);
-            if (remaining <= 0.5 || (o.perigee > kTargetAltitude - 25000)) {
+            if (remaining <= 0.5 || (o.perigee > kTargetAltitude - (sim.station() ? 6000 : 25000))) {
                 c.thrust = 0;
                 decide(sim, "Orbit reached");
-                enter(sim, Phase::Orbit);
+                if (sim.station()) go(sim, Leg::WaitBoost, Phase::Phasing);
+                else enter(sim, Phase::Orbit);
             }
             break;
         }
+
+        case Phase::Phasing: case Phase::Rendezvous: case Phase::Approach: case Phase::Hold: case Phase::FinalApproach:
+        case Phase::Docked: case Phase::Undocking: case Phase::Departing:
+            flyStation(sim, b, c);
+            break;
 
         case Phase::Orbit: {
             c.thrust = 0;

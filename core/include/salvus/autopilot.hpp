@@ -119,6 +119,41 @@ private:
     void aimEntry(const Body& b, double t);
     void decide(const Sim& sim, const std::string& text);
     void catchUp(const Sim& sim);              // make the phase fit what the rocket is really doing
+    // To the station, in rendezvous.cpp. The crew knows where both ships are the way real ones do, from
+    // satellite navigation. From the last kilometre on it flies by what the docking sensors say.
+    enum class Leg {
+        WaitBoost, Climb, WaitTransfer, Transfer, WaitApproach, Approach,       // burns and the coasts between them
+        Below, Around, Ahead, In, Short, Last, BackOut,                         // hold points and the ways between them
+        Secure, Visit, Leave, Clear, Free                                       // docked, and away again
+    };
+    struct Trip {
+        Leg leg = Leg::WaitBoost;
+        double since = 0;                  // mission seconds this leg began
+        double arrive = 0;                 // when the coast ends
+        Vec3 left;                         // m/s the burn still has to give, inertial
+        bool corrected = false, planned = false;
+        double nextPlan = 0, cutAt = 0;
+        double nextStick = 0;              // when the pilot looks at the gauges again
+        Vec3 pulse, pulseEnd;              // m/s^2 along the ship's axes, and until when for each
+        double steadyFor = 0;
+        int tries = 0;
+        double undockAt = 1e18;
+        bool toldWait = false, away = false;
+    };
+    struct Near { Vec3 pos, vel; };        // m along the orbit, up, to the right, measured from the station round the planet
+    static Near nearStation(const Station& s, const Vec3& pos, const Vec3& vel);
+    void flyStation(Sim& sim, const Body& b, Command& c);
+    void go(const Sim& sim, Leg leg, Phase phase);
+    void planBurn(const Sim& sim, const Body& b, const std::string& name, double when, const Vec3& speed);
+    bool flyBurn(const Sim& sim, const Body& b, Command& c);
+    Vec3 aimAt(const Sim& sim, Vec3 pos, Vec3 vel, double t, double arrive, const Vec3& target, Vec3* speedThere = nullptr) const;
+    void planBoost(const Sim& sim, const Body& b);
+    void slide(const Sim& sim, const Body& b, Command& c, const Vec3& wanted, bool byHand);
+    int ask(const Sim& sim, Gate g);       // 1 go, 0 still waiting for the answer, -1 no go
+    bool fit(const Sim& sim, Gate g, std::string& why) const;
+    void secure(Sim& sim);
+    double nextPass(const Sim& sim, double from, double* aside = nullptr) const;
+
     // Trouble in orbit, in procedures.cpp. The crew reads the panel, works through the book step by
     // step like people do, and works out how long everything lasts. It never sees a cause.
     struct Job { AlarmId id; int step = 0; double ready = 0; bool asked = false; };
@@ -166,6 +201,7 @@ private:
     Switch trial_ = Switch::Count;     // the thruster group that is shut to see whether it was the one
     std::string shortOf_;              // what runs out first, once they have said so
 
+    Trip trip_;
     Burn burn_;
     std::vector<Poll> polls_;
     Sticks sticks_;

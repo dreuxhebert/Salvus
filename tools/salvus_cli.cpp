@@ -13,16 +13,18 @@
 using namespace salvus;
 
 static Plan plan = Plan::Judge;
+static bool calm = false;
 
 static double fly(const Scenario& s, uint64_t seed, double logEvery, Outcome& out, std::string* story = nullptr) {
     Sim sim(s, seed);
+    if (calm) sim.spare();
     Autopilot pilot;
     pilot.plan = plan;
     size_t seen = 0, acted = 0;
     std::vector<AlarmId> rang;
     double nextLog = 0;
     std::string said;
-    while (!sim.outcome().finished && sim.time() < 31000) {
+    while (!sim.outcome().finished && sim.time() < 210000) {
         pilot.update(sim);
         sim.step();
         if (logEvery < 0) continue;
@@ -57,6 +59,12 @@ static double fly(const Scenario& s, uint64_t seed, double logEvery, Outcome& ou
                     sim.time(), b == sim.capsule() ? name(pilot.capsulePhase()) : name(pilot.phase()), planet::altitude(b->pos), dot(w, up), length(reject(w, up)),
                     g.x, g.z, b->dynamicPressure, b->angleOfAttack / kDeg, b->gLoad, angleBetween(b->rot.rotate({0, 1, 0}), up) / kDeg, length(b->spin),
                     b->modules[0].prop, b->modules[0].skinTemp, sim.outcome().crewHealth, b->modules.back().cabinPressure, b->modules[0].hull, o.perigee / 1000);
+                if (sim.station() && planet::altitude(b->pos) > 150000) {
+                    const Relative r = station::look(*sim.station(), *b);
+                    const Vec3 up2 = normalize(sim.station()->pos), gap = b->pos - sim.station()->pos;
+                    std::printf("          port %9.1f m %7.2f m/s  ahead %9.1f right %8.2f up %9.2f  off %5.1f %5.1f %5.1f deg  below %7.0f  rcs %6.1f  burn %s %.2f/%.2f in %.0f\n", r.range, r.rate, r.ahead, r.right, r.up,
+                                r.pitch / kDeg, r.yaw / kDeg, r.roll / kDeg, -dot(gap, up2), b->modules[0].rcsProp, pilot.burn().name.c_str(), pilot.burn().done, pilot.burn().wanted, pilot.burn().time - sim.time());
+                }
             }
         }
     }
@@ -92,15 +100,16 @@ int main(int argc, char** argv) {
         else if (a == "--batch" && more) batch = std::atoi(argv[++i]);
         else if (a == "--log" && more) log = std::atof(argv[++i]);
         else if (a == "--plan" && more) { if (!parsePlan(argv[++i], plan)) { std::puts("Plans: judge, carry-on, escape, hold, split"); return 1; } }
+        else if (a == "--no-hit") calm = true;
         else if (a == "--verbose") verbose = true;
         else if (a == "--list") { for (const Scenario& s : scenarios()) std::printf("%-15s %s\n", s.id.c_str(), s.summary.c_str()); return 0; }
         else if (a[0] != '-') id = a;
-        else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]"); return a == "--help" ? 0 : 1; }
+        else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--no-hit] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]"); return a == "--help" ? 0 : 1; }
     }
     if (id != "random" && !findScenario(id)) { std::printf("No scenario called '%s'. Try --list.\n", id.c_str()); return 1; }
 
     if (batch > 0) {
-        int crew[4] = {}, ship[4] = {}, unfinished = 0;
+        int crew[4] = {}, ship[5] = {}, unfinished = 0;
         double score = 0, flown = 0;
         const auto start = std::chrono::steady_clock::now();
         // Flights share nothing, so spread them over every core.
@@ -127,8 +136,8 @@ int main(int argc, char** argv) {
         }
         const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         std::printf("%d flights, %.0f simulated hours in %.1f s (%.0fx real time)\n", batch, flown / 3600, secs, flown / secs);
-        std::printf("Crew: %d safe, %d injured, %d lost\nShip: %d recovered, %d damaged, %d lost\nUnfinished: %d\nMean score: %.1f\n",
-                    crew[1], crew[2], crew[3], ship[1], ship[2], ship[3], unfinished, score / batch);
+        std::printf("Crew: %d safe, %d injured, %d lost\nShip: %d recovered, %d damaged, %d lost, %d left at the station\nUnfinished: %d\nMean score: %.1f\n",
+                    crew[1], crew[2], crew[3], ship[1], ship[2], ship[3], ship[4], unfinished, score / batch);
         return 0;
     }
     const Scenario s = id == "random" ? randomScenario(seed) : *findScenario(id);

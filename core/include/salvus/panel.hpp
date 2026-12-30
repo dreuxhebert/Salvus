@@ -139,7 +139,7 @@ const SwitchInfo& info(Switch s);
 
 // ---- Tests: finding out costs time -----------------------------------------------------------
 
-enum class Check { Engines, Thrusters, Shield, FindHole, PatchHole, Chutes, Sensors, Count };
+enum class Check { Engines, Thrusters, Shield, FindHole, PatchHole, Chutes, Sensors, Seal, Count };
 struct CheckInfo { const char* id; const char* label; const char* about; Page page; double seconds; };
 const CheckInfo& info(Check c);
 struct CheckState {
@@ -172,7 +172,8 @@ public:
     State engine(int i) const { return engines_[size_t(i)]; }             // booster 0-8, mains 9-11, backups 12-15
     State computer(int i) const { return computers_[size_t(i)]; }
     State chute(int i) const { return chutes_[size_t(i)]; }               // 0-1 small, 2-4 large
-    bool jet(int i) const { return jets_[size_t(i)]; }                    // the ship's 12, three to a pod: firing now
+    bool jet(int i) const { return jets_[size_t(i)]; }                    // the ship's 20, order as in Controls: firing now
+    State pod(int i) const { return !isOn(Switch(int(Switch::PodA) + i)) ? State::Off : podFailed_[size_t(i)] ? State::Failed : State::On; }   // the ship's thruster groups, as far as anybody knows
     bool powered(int bus) const { return powered_[size_t(bus)]; }         // screens on that bus are lit. Left and centre on A, right on B; the battery keeps the centre one alive
     bool ship() const { return ship_; }                                    // the ship is still attached
 
@@ -197,7 +198,8 @@ private:
     std::array<State, 16> engines_{};
     std::array<State, 3> computers_{};
     std::array<State, 5> chutes_{};
-    std::array<bool, 12> jets_{};
+    std::array<bool, 20> jets_{};
+    std::array<bool, 4> podFailed_{};
     std::array<bool, 2> powered_{true, true};
     bool ship_ = true;
     std::vector<Alert> alarms_;

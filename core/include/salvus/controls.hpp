@@ -18,7 +18,7 @@ struct Controls {
     std::array<double, 8> escape{};       // throttle only; pairs are 0-1, 2-3, 4-5, 6-7
 
     std::array<double, 4> flaps{};        // -1 folded back .. 1 spread out: aft left, aft right, front left, front right
-    std::array<bool, 12> shipJets{};      // 4 pods of 3
+    std::array<bool, 20> shipJets{};      // 4 pods of 3 that turn the ship, then ahead and back for each pod
     std::array<bool, 12> capsuleJets{};
     std::array<bool, 4> shipPodClosed{}, capsulePodClosed{};  // fuel valve per pod: a closed pod is dead, stuck jets included
 
@@ -37,7 +37,7 @@ struct Gauges {
     std::array<EngineGauge, 4> shipBackup{};
     std::array<EngineGauge, 8> escape{};
     std::array<double, 4> flaps{};                                         // where each flap really is, -1..1
-    std::array<bool, 12> shipJets{}, capsuleJets{};                        // really firing, commanded or not
+    std::array<bool, 20> shipJets{}, capsuleJets{};                        // really firing, commanded or not
     std::array<TankGauge, 2> boosterTanks{}, shipTanks{};                  // oxygen, methane
     double boosterBayTemp = 288, shipBayTemp = 288;                        // K
     double cabinPressure = 1;                                              // 1 = full
