@@ -312,7 +312,7 @@ const char* label(Fix::What f);                                        // for a 
 struct Hung {                          // a branch, worked out
     Report built;                      // one copy: its parts and stages
     int stage = 0, host = -1;          // index of the stage it hangs on, and of the main part in the end
-    struct Seat { Vec3 foot, up; };    // lower end of its axis, and where its nose points. y is up from the bottom of the main stack
+    struct Seat { Vec3 foot, up, in; };    // lower end of its axis, and where its nose points, and towards the hull that holds it. y is up from the bottom of the main stack
     std::vector<Seat> seats;           // every copy, also those that a copied holder brings along
     double struts = 0;                 // kg for one copy
     double use = 0;                    // kg one copy can burn

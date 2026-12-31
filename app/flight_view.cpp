@@ -259,14 +259,18 @@ void FlightView::flames(Frame& f) const {
         const Pose pose = poseOf(i);
         const double origin = R.parts[size_t(p.last)].y0 + b.cg, pressure = planet::atmosphere(heightOf(pose.pos)).pressure / planet::kSeaLevelPressure;
         const double spread = clamp(1 - std::pow(pressure, 0.22), 0, 1);
-        auto at = [&](const Vec3& q) { return pose.pos + pose.rot.rotate(q - Vec3{0, origin, 0}); };
-        for (int part = p.first; part <= p.last; ++part) {      // one flame for each engine bay
+        auto at = [&](const Vec3& q) { return pose.pos + pose.rot.rotate(q - Vec3{0, origin, 0} - p.off); };
+        std::vector<std::pair<int, const TestFlight::Side*>> bays;
+        for (int part = p.first; part <= p.last; ++part) bays.push_back({part, nullptr});
+        for (const TestFlight::Side& s : p.sides) for (int part = s.first; part <= s.last; ++part) bays.push_back({part, &s});
+        for (const auto& [part, side] : bays) {                 // one flame for each engine bay
+            const Vec3 foot = side ? Vec3{side->foot.x, 0, side->foot.z} : Vec3{};
             std::vector<Vector4> jets;
             double lx = 0, lz = 0, thrust = 0, y = 0;
             int leaning = 0;
             const rocket::Engine& e = R.parts[size_t(part)].e;
             for (const TestFlight::Motor& m : p.motors) if (m.part == part && m.throttle > 0.02) {
-                jets.push_back({float(m.pos.x), 0, float(m.pos.z), float(m.throttle)});
+                jets.push_back({float(m.pos.x - foot.x), 0, float(m.pos.z - foot.z), float(m.throttle)});
                 thrust += m.throttle * e.vac; y = m.pos.y;
                 if (!m.fixed) { lx += m.leanX; lz += m.leanZ; ++leaning; }
             }
@@ -278,8 +282,8 @@ void FlightView::flames(Frame& f) const {
             q.size = e.d / 2 * 0.95 * grow;
             q.spread = spread;
             q.length = (14 * std::min(q.size, 2.0) / 0.62 + 49.5 * std::sqrt(thrust / 12.2e6)) * (1 + 1.3 * spread);
-            q.rot = pose.rot * axisAngle({1, 0, 0}, lz) * axisAngle({0, 0, 1}, -lx);
-            q.pos = at({0, y, 0});
+            q.rot = pose.rot * (side ? fromTo({0, 1, 0}, side->up) : Quat{}) * axisAngle({1, 0, 0}, lz) * axisAngle({0, 0, 1}, -lx);
+            q.pos = at(foot + Vec3{0, y, 0});
             q.color = flameColor(e.fuel);
             f.plumes.push_back(q);
         }
@@ -381,7 +385,7 @@ void FlightView::build(Scene& scene, RocketModel& model, double dt, Frame& f) {
         }
         const double glow = b.heatFlux > 60000 && b.active() ? clamp((b.heatFlux - 60000) / 420000, 0, 1) : 0;
         const double warm = 1 - smoothstep(60, 300, flight_->clock());
-        model.add(f, pose, R.parts[size_t(p.last)].y0 + b.cg, p.first, p.last, p.motors, 0, [&](int part, DrawItem& d) {
+        model.add(f, {pose.pos - pose.rot.rotate(p.off), pose.rot}, R.parts[size_t(p.last)].y0 + b.cg, p.first, p.last, p.motors, 0, [&](int part, DrawItem& d) {
             const Part& q = flight_->rocket().parts[size_t(part)];
             const Built& o = R.parts[size_t(part)];
             d.heat = flight_->heat(part);
@@ -391,7 +395,7 @@ void FlightView::build(Scene& scene, RocketModel& model, double dt, Frame& f) {
             const double strain = flight_->strain(part);
             if (loads_) { d.tint = RocketModel::color(1 / std::max(0.05, strain)); d.tinted = 0.85; }
             else if (flight_->ending().part == part && flight_->ending().over && !flight_->ending().ok) { d.tint = {0.7, 0.05, 0.03}; d.tinted = 0.35; }
-        });
+        }, &p.sides);
     }
     flames(f);
     chutes(scene, f);
@@ -446,6 +450,7 @@ FlightView::Wish FlightView::draw(Ui& ui) {
     double most = 0;
     int hard = -1;
     for (int k = p.first; k <= p.last; ++k) if (F.strain(k) > most) { most = F.strain(k); hard = k; }
+    for (const TestFlight::Side& a : p.sides) for (int k = a.first; k <= a.last; ++k) if (F.strain(k) > most) { most = F.strain(k); hard = k; }
     const Color sc = most > 0.92 ? kBad : most > 0.72 ? kWarn : kGood;
     ui.text(hard >= 0 ? ui.cut("Works hardest: " + F.rocket().parts[size_t(hard)].name, 19, 250) : "Walls", 44, 268, 19, kDim);
     ui.text(whole(std::min(9.99, most) * 100) + "%", 356, 267, 20, sc, true, 1);

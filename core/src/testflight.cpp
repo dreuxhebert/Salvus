@@ -24,25 +24,44 @@ double mountHeight(const Report& r) {
     return low + 2.5 + 0.35 * (r.parts.empty() ? 4 : r.parts.back().R * 2);
 }
 
-TestFlight::TestFlight(const Rocket& rocket, const Report& report, uint64_t seed) : r_(rocket), R_(report), rng_(seed * 7919 + 17) {
-    main_ = int(r_.parts.size());
+std::vector<TestFlight::Side> TestFlight::spread(Rocket& r, Report& R) {
     std::vector<Side> sides;
-    for (size_t b = 0; b < R_.branches.size(); ++b) {
-        const Hung& h = R_.branches[b];
-        for (const Hung::Seat& a : h.seats) if (!r_.branches[b].parts.empty()) {
+    for (size_t b = 0; b < R.branches.size(); ++b) {
+        const Hung& h = R.branches[b];
+        for (const Hung::Seat& a : h.seats) if (!r.branches[b].parts.empty()) {
             Side q;
-            q.branch = int(b); q.host = h.host; q.foot = a.foot; q.up = a.up; q.first = int(r_.parts.size());
-            for (size_t k = 0; k < r_.branches[b].parts.size(); ++k) {
-                r_.parts.push_back(r_.branches[b].parts[k]);
-                R_.parts.push_back(h.built.parts[k]);
-                if (R_.parts.back().stage > 1) R_.parts.back().hasEngine = false;       // only its lowest stage burns for now
-                R_.parts.back().stage = h.stage + 1;
+            q.branch = int(b); q.host = h.host; q.foot = a.foot; q.up = a.up; q.in = a.in; q.first = int(r.parts.size());
+            for (size_t k = 0; k < r.branches[b].parts.size(); ++k) {
+                r.parts.push_back(r.branches[b].parts[k]);
+                R.parts.push_back(h.built.parts[k]);
+                if (R.parts.back().stage > 1) R.parts.back().hasEngine = false;       // only its lowest stage burns for now
+                R.parts.back().stage = h.stage + 1;
             }
-            q.last = int(r_.parts.size()) - 1;
-            R_.parts.back().dry += h.struts;                                           // the struts leave with it
+            q.last = int(r.parts.size()) - 1;
+            R.parts.back().dry += h.struts;                                           // the struts leave with it
             sides.push_back(q);
         }
     }
+    return sides;
+}
+std::vector<TestFlight::Motor> TestFlight::engines(const Rocket& r, const Report& R, const Side& q) {
+    std::vector<Motor> v;
+    for (int i = q.first; i <= q.last; ++i) if (R.parts[size_t(i)].hasEngine) {
+        const Part& t = r.parts[size_t(i)];
+        const Quat turn = fromTo({0, 1, 0}, q.up);
+        for (int k = 0; k < int(t.n); ++k) {
+            const Vec3 at = seat(int(t.n), R.parts[size_t(i)].e.d, t.d, k);
+            Motor m;
+            m.part = i; m.side = q.last; m.up = q.up; m.pos = q.foot + turn.rotate({at.x, bellBase(R, i, t.L), at.z});
+            v.push_back(m);
+        }
+    }
+    return v;
+}
+
+TestFlight::TestFlight(const Rocket& rocket, const Report& report, uint64_t seed) : r_(rocket), R_(report), rng_(seed * 7919 + 17) {
+    main_ = int(r_.parts.size());
+    std::vector<Side> sides = spread(r_, R_);
     const size_t n = r_.parts.size();
     skin_.assign(n, 293); strain_.assign(n, 0); loads_.resize(n); flow_.resize(n);
     for (size_t i = 0; i < n; ++i) { prop_.push_back(R_.parts[i].prop); jetFuel_.push_back(R_.parts[i].jetFuel); }
@@ -72,16 +91,7 @@ TestFlight::TestFlight(const Rocket& rocket, const Report& report, uint64_t seed
             p.jets.push_back(j);
         }
     }
-    for (const Side& q : sides) for (int i = q.first; i <= q.last; ++i) if (R_.parts[size_t(i)].hasEngine) {
-        const Part& t = r_.parts[size_t(i)];
-        const Quat turn = fromTo({0, 1, 0}, q.up);
-        for (int k = 0; k < int(t.n); ++k) {
-            const Vec3 at = seat(int(t.n), R_.parts[size_t(i)].e.d, t.d, k);
-            Motor m;
-            m.part = i; m.side = q.last; m.up = q.up; m.pos = q.foot + turn.rotate({at.x, bellBase(R_, i, t.L), at.z});
-            p.motors.push_back(m);
-        }
-    }
+    for (const Side& q : sides) for (const Motor& m : engines(r_, R_, q)) p.motors.push_back(m);
     p.sides = std::move(sides);
     Body b;
     b.id = next_++;

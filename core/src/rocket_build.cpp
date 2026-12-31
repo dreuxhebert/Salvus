@@ -501,7 +501,7 @@ void hang(const Rocket& r, Report& R) {
             const Vec3 out = e * std::cos(lean) - f.up * std::sin(lean);
             n.out = out * std::cos(roll) + cross(n.up, out) * std::sin(roll);
             frames[i].push_back(n);
-            h.seats.push_back({n.foot, n.up});
+            h.seats.push_back({n.foot, n.up, -e});
         }
         // Struts at both ends, slanted by 45 degrees, with feet and bolts that weigh as much again: our own rule
         const double L = std::max(0.1, b.gap) * 1.414;

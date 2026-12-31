@@ -221,6 +221,7 @@ void Builder::build(Scene& scene, const HomeScene& people, double dt, Frame& f) 
     double most = 3;
     for (const Part& p : design_.parts) most = std::max(most, p.d + (p.fins.n > 0 ? 2 * p.fins.span : 0));
     for (const Built& o : report_.parts) most = std::max(most, o.wide * 2);
+    for (const rocket::Hung& h : report_.branches) for (const rocket::Hung::Seat& s : h.seats) for (const Built& o : h.built.parts) most = std::max(most, 2 * (std::hypot(s.foot.x, s.foot.z) + o.wide));
     const double high = std::max(report_.height, n ? 6.0 : 3.0) + mountNow_;
     hall_.fit(high + (held_.on && held_.slot >= 0 ? held_.height : 0), most / 2, n ? model_.stand() : 1.6, n ? design_.parts.back().d / 2 : 1.6, mountNow_);
     hall_.pass(dt);
@@ -261,11 +262,11 @@ void Builder::build(Scene& scene, const HomeScene& people, double dt, Frame& f) 
     const RocketModel::Look look = model_.look();
     const double cut = std::atan2(v.pos.z - Hall::kAt.z, v.pos.x - Hall::kAt.x);
     model_.add(f, {foot(), {}}, 0, 0, n - 1, model_.motors(), cut, [&](int i, DrawItem& d) {
-        d.pos.y += lift(size_t(i));
-        if (look == RocketModel::Look::Strength) { d.tint = report_.climb.any ? RocketModel::color(std::min(9.0, report_.parts[size_t(i)].worst * 1.4)) : Vec3{0.2, 0.2, 0.22}; d.tinted = 0.88; }
+        if (i < n) d.pos.y += lift(size_t(i));
+        if (look == RocketModel::Look::Strength) { d.tint = report_.climb.any ? RocketModel::color(std::min(9.0, model_.report().parts[size_t(i)].worst * 1.4)) : Vec3{0.2, 0.2, 0.22}; d.tinted = 0.88; }
         else if (i == selected_ || (held_.on && i == held_.onto)) { d.tint = {0.16, 0.42, 0.85}; d.tinted = 0.16; }
         else if (i == hovered_) { d.tint = {0.5, 0.6, 0.8}; d.tinted = 0.12; }
-    });
+    }, &model_.sides());
     // What hangs from the crane, and the slings it hangs by
     static const Mesh cord = [] { MeshBuilder b; b.tube({0, 0, 0}, {0, 1, 0}, 1, {{40, 42, 46, 255}, 0.3f, 0.6f, kPlain}, 6); return b.upload(); }();
     double slingTop = -1, slingR = 1;

@@ -36,7 +36,7 @@ public:
     // The copies of the branches come after the main stack in rocket().parts, each as a run of its own that starts again at y = 0
     struct Side {                          // one copy of a branch, still fixed to the rocket
         int branch = 0, first = 0, last = 0, host = 0;               // host: part of the main stack that holds it
-        Vec3 foot, up{0, 1, 0};                                       // rocket axes
+        Vec3 foot, up{0, 1, 0}, in;                                   // rocket axes, see Hung::Seat
         bool empty = false;
         double strut = 0;                  // load over what the struts can take
     };
@@ -63,6 +63,8 @@ public:
     };
 
     TestFlight(const Rocket& rocket, const Report& report, uint64_t seed = 1);
+    static std::vector<Side> spread(Rocket& r, Report& R);              // puts every copy of every branch behind the main stack, in place
+    static std::vector<Motor> engines(const Rocket& r, const Report& R, const Side& s);
     void step();
     void advance(double seconds);
 
