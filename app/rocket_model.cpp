@@ -47,7 +47,9 @@ std::vector<Vector2> dome(double R, double y, double way, double top = 0) {     
 std::vector<Vector2> outline(const Part& p, double R, double top) {
     const double L = p.L;
     std::vector<Vector2> o;
-    if (p.kind == Kind::Nose) {              // the shape with the least drag for its length
+    if (const auto side = sideOf(p); !side.empty()) {
+        for (const auto& [y, r] : side) o.push_back({float(r), float(y)});
+    } else if (p.kind == Kind::Nose) {              // the shape with the least drag for its length
         const double low = L * 0.22;
         o.push_back({float(R), 0});
         for (int i = 0; i <= 22; ++i) {
@@ -97,7 +99,8 @@ const RocketModel::Bell& RocketModel::bell(const rocket::Engine& e) const {
 void RocketModel::build(Piece& q, const Rocket& r) {
     for (Mesh* m : {&q.hull, &q.open, &q.extras, &q.guts}) { if (m->vertexCount) UnloadMesh(*m); *m = {}; }
     const Part& p = q.part;
-    const double R = p.d / 2, L = p.L, top = q.top;
+    const bool drawn = !p.shape.empty();
+    const double R = drawn ? std::max(0.02, q.low) : p.d / 2, L = p.L, top = q.top;
     const Material& mat = materialOf(r, p.wall.mat);
     const Paint bare{rgb(mat.color), metal(mat) ? 0.92f : 0.0f, metal(mat) ? 0.30f : 0.38f, kHull};
     const bool tank = p.kind == Kind::Tank;
@@ -130,7 +133,7 @@ void RocketModel::build(Piece& q, const Rocket& r) {
     }
     if (p.wall.build == Build::Ribbed && p.kind != Kind::Capsule) {       // drawn coarser than they are, or nobody would see them
         const int up = std::min(44, std::max(10, int(kPi * R / 0.45)));
-        for (int i = 0; i <= up; ++i) { const double a = lerp(c0, c1, double(i) / up); b.tube(ring(a, R - thick, L * 0.01), ring(a, top - thick, L * 0.99), 0.014 + 0.004 * R, lining, 4); }
+        for (int i = 0; i <= up; ++i) { const double a = lerp(c0, c1, double(i) / up); if (!drawn) b.tube(ring(a, R - thick, L * 0.01), ring(a, top - thick, L * 0.99), 0.014 + 0.004 * R, lining, 4); else for (size_t k = 0; k + 1 < out.size(); ++k) b.tube(ring(a, std::max(0.0, out[k].x - thick), out[k].y), ring(a, std::max(0.0, out[k + 1].x - thick), out[k + 1].y), 0.014 + 0.004 * R, lining, 4); }
         const int across = std::max(1, std::min(24, int(L / 1.1)));
         for (int k = 1; k <= across; ++k) { const double y = L * k / (across + 1), rr = radiusAt(out, y) - thick; hoop(b, rr - 0.05 - 0.01 * R, y, 0.03, 0.05, lining, c0, c1); }
     }
@@ -150,7 +153,8 @@ void RocketModel::build(Piece& q, const Rocket& r) {
         const double rr = R - thick * 1.6, low = rr * kDome, high = L - top * kDome, end = lerp(low * 0.3, high + top * kDome * 0.9, q.level);
         std::vector<Vector2> body;
         for (int i = 12; i >= 0; --i) { const double a = kPi / 2 * i / 12, y = low * (1 - std::sin(a)); if (y < end) body.push_back({float(rr * std::cos(a)), float(y)}); }
-        if (end > low) body.push_back({float(rr), float(std::min(end, high))});
+        if (end > low && drawn) for (double y = low; y < std::min(end, high); y += L / 40) body.push_back({float(std::max(0.0, radiusAt(out, y) - thick * 1.6)), float(y)});
+        if (end > low) body.push_back({float(drawn ? std::max(0.0, radiusAt(out, std::min(end, high)) - thick * 1.6) : rr), float(std::min(end, high))});
         if (end > high) for (int i = 1; i <= 10; ++i) { const double y = lerp(high, end, i / 10.0), s = (y - high) / (top * kDome); body.push_back({float((top - thick * 1.6) * std::sqrt(std::max(0.0, 1 - s * s))), float(y)}); }
         const double e0 = c0 + 0.02, e1 = c1 - 0.02;
         spin(b, body, wet, e0, e1);
@@ -167,12 +171,12 @@ void RocketModel::build(Piece& q, const Rocket& r) {
         hoop(b, R, 0.0, 0.05 + 0.008 * R, 0.015 + 0.006 * R, q.painted ? kDark : bare);
         hoop(b, top, L, 0.05 + 0.008 * R, 0.015 + 0.006 * R, q.painted ? kDark : bare);
     }
-    if (tank && std::abs(top - R) < 0.02) {                   // cables and the pressure pipe run past the tanks in a duct
+    if (tank && !drawn && std::abs(top - R) < 0.02) {                   // cables and the pressure pipe run past the tanks in a duct
         const double w = clamp(0.06 * R, 0.06, 0.3);
         b.box(ring(0.72, R + w * 0.4, L / 2), {w * 0.6, L / 2, w}, q.painted ? kBlack : kGrey, -0.72);
         b.tube(ring(2.55, R + w * 0.35, 0), ring(2.55, R + w * 0.35, L), w * 0.35, kSteel, 8);
     }
-    if (q.logo && q.painted) {
+    if (q.logo && q.painted && !drawn) {
         const double h = std::min(L * 0.72, 2.1 * p.d * kLogo.aspect * 0.42);
         for (double a : {-0.75, -0.75 + kPi}) b.hullSign(a, R + 0.012, L / 2, h, kLogo, true);
     }
@@ -262,13 +266,17 @@ void RocketModel::build(Piece& q, const Rocket& r) {
     q.made = true;
 }
 
-void RocketModel::make(const Rocket& r, const Report& report, bool pad) {
-    report_ = report;
+void RocketModel::make(const Rocket& design, const Report& given, bool pad) {
+    Rocket r = design;
+    report_ = given;
+    sides_ = TestFlight::spread(r, report_);
+    const Report& report = report_;
+    const size_t main = design.parts.size();
     const size_t n = r.parts.size();
     while (pieces_.size() > n) { for (Mesh* m : {&pieces_.back().hull, &pieces_.back().open, &pieces_.back().extras, &pieces_.back().guts}) if (m->vertexCount) UnloadMesh(*m); pieces_.pop_back(); }
     pieces_.resize(n);
     int longest = -1;
-    for (size_t i = 0; i < n; ++i) if (r.parts[i].kind == Kind::Tank && (longest < 0 || r.parts[i].L * r.parts[i].d > r.parts[size_t(longest)].L * r.parts[size_t(longest)].d)) longest = int(i);
+    for (size_t i = 0; i < main; ++i) if (r.parts[i].kind == Kind::Tank && (longest < 0 || r.parts[i].L * r.parts[i].d > r.parts[size_t(longest)].L * r.parts[size_t(longest)].d)) longest = int(i);
     motors_.clear();
     for (size_t i = 0; i < n; ++i) {
         const Built& o = report.parts[i];
@@ -276,12 +284,12 @@ void RocketModel::make(const Rocket& r, const Report& report, bool pad) {
         const bool painted = look_ != Look::Bare, logo = int(i) == longest;
         const double level = o.cap > 0 ? o.prop / o.cap : 0;
         const Material *a = &materialOf(r, r.parts[i].wall.mat);
-        if (!q.made || !(q.part == r.parts[i]) || q.top != o.top || q.painted != painted || q.logo != logo || std::abs(q.level - level) > 1e-6 || a->made) {
-            q.part = r.parts[i]; q.top = o.top; q.painted = painted; q.logo = logo; q.level = level;
+        if (!q.made || !(q.part == r.parts[i]) || q.top != o.top || q.low != o.low || q.painted != painted || q.logo != logo || std::abs(q.level - level) > 1e-6 || a->made) {
+            q.part = r.parts[i]; q.top = o.top; q.low = o.low; q.painted = painted; q.logo = logo; q.level = level;
             build(q, r);
         }
         q.y0 = o.y0; q.y1 = o.y1;
-        if (o.hasEngine) for (int k = 0; k < int(r.parts[i].n); ++k) {
+        if (o.hasEngine && i < main) for (int k = 0; k < int(r.parts[i].n); ++k) {
             TestFlight::Motor m;
             const Vec3 at = seat(int(r.parts[i].n), o.e.d, r.parts[i].d, k);
             m.part = int(i); m.pos = {at.x, o.y0 + r.parts[i].L * 0.35 - o.e.len, at.z};
@@ -289,18 +297,50 @@ void RocketModel::make(const Rocket& r, const Report& report, bool pad) {
         }
     }
 
+    for (const TestFlight::Side& s : sides_) for (const TestFlight::Motor& m : TestFlight::engines(r, report, s)) motors_.push_back(m);
+    // The struts that hold the branches, slanted like the ones that are weighed
+    for (Mesh& m : struts_) if (m.vertexCount) UnloadMesh(m);
+    struts_.assign(sides_.size(), {});
+    for (size_t k = 0; k < sides_.size(); ++k) {
+        const TestFlight::Side& s = sides_[k];
+        const Branch& br = r.branches[size_t(s.branch)];
+        const Built& topmost = report.parts[size_t(s.first)];
+        MeshBuilder b;
+        double wide = 0;
+        for (int i = s.first; i <= s.last; ++i) wide = std::max(wide, report.parts[size_t(i)].R);
+        const int each = int(std::min(12.0, br.join.n));
+        const double thick = clamp(std::sqrt(br.join.area * 1e-4 / kPi) * 1.6, 0.02, 0.4), slant = std::max(0.1, br.gap);
+        const Vec3 along = normalize(cross(s.up, s.in));
+        for (double h : {0.08, 0.86}) for (int z = 0; z < each; ++z) {
+            const double side = each > 1 ? (double(z) / (each - 1) - 0.5) * wide * 0.9 : 0, y = topmost.y1 * h;
+            const Vec3 from = s.foot + s.up * y + along * side + s.in * (std::sqrt(std::max(0.0, wide * wide - side * side)) * 0.93), to = s.foot + s.up * (y + slant * (z % 2 ? 1 : -0.4)) + along * (side * 0.8) + s.in * (wide + br.gap + 0.12 * wide);
+            b.tube(from, to, thick, kSteel, 8);
+            b.sphere(from, thick * 1.5, kDark, 6);
+        }
+        b.box(s.foot, {0.001, 0.001, 0.001}, kDark);
+        struts_[k] = b.upload();
+    }
+
     // The pad: a table as wide as the rocket, and a tower with an arm to every tank and the crew
     mount_ = mountHeight(report);
-    const double body = n ? r.parts.back().d / 2 : 2;
+    const double body = main ? r.parts[main - 1].d / 2 : 2;
     stand_ = body;
-    for (const TestFlight::Motor& m : motors_) if (m.part == int(n) - 1) stand_ = std::max(stand_, std::hypot(m.pos.x, m.pos.z) + report.parts[size_t(m.part)].e.d / 2 + 0.1);
+    for (const TestFlight::Motor& m : motors_) if (m.part == int(main) - 1) stand_ = std::max(stand_, std::hypot(m.pos.x, m.pos.z) + report.parts[size_t(m.part)].e.d / 2 + 0.1);
+    double outer = 0;                                          // boosters that reach down to the table need room too
+    for (const TestFlight::Side& s : sides_) {
+        double wide = 0;
+        for (int i = s.first; i <= s.last; ++i) wide = std::max(wide, report.parts[size_t(i)].wide);
+        const double far = std::hypot(s.foot.x, s.foot.z) + wide;
+        outer = std::max(outer, far);
+        if (s.foot.y < 1.5) stand_ = std::max(stand_, far + 0.15);
+    }
     if (stand_ < body + 0.25) stand_ = body;
     if (!pad) return;
     const double R = stand_, height = std::max(8.0, report.height);
-    double widest = R;
+    double widest = std::max(R, outer);
     for (const Part& p : r.parts) widest = std::max(widest, p.d / 2);
     std::vector<double> at;
-    for (size_t i = 0; i < n; ++i) if (r.parts[i].kind == Kind::Tank || (r.parts[i].kind == Kind::Capsule && r.parts[i].crew > 0)) {
+    for (size_t i = 0; i < main; ++i) if (r.parts[i].kind == Kind::Tank || (r.parts[i].kind == Kind::Capsule && r.parts[i].crew > 0)) {
         const double y = mount_ + (r.parts[i].kind == Kind::Tank ? report.parts[i].y1 - r.parts[i].L * 0.12 : report.parts[i].y0 + r.parts[i].L * 0.55);
         if (at.empty() || std::abs(at.back() - y) > 3.2) at.push_back(y);
     }
@@ -346,7 +386,7 @@ void RocketModel::make(const Rocket& r, const Report& report, bool pad) {
     pad_ = b.upload();
     // The arms swing about the corner of the tower
     for (double y : at) {
-        const size_t part = [&] { size_t best = 0; double d = 1e9; for (size_t i = 0; i < n; ++i) { const double m = std::abs(mount_ + (report.parts[i].y0 + report.parts[i].y1) / 2 - y) - r.parts[i].L / 2; if (m < d) { d = m; best = i; } } return best; }();
+        const size_t part = [&] { size_t best = 0; double d = 1e9; for (size_t i = 0; i < main; ++i) { const double m = std::abs(mount_ + (report.parts[i].y0 + report.parts[i].y1) / 2 - y) - r.parts[i].L / 2; if (m < d) { d = m; best = i; } } return best; }();
         const double len = reach_ - w / 2 - r.parts[part].d / 2 - 0.12;
         const bool crew = r.parts[part].kind == Kind::Capsule;
         if (crew) { b.box({len / 2, y, 0}, {len / 2, 1.15, 0.85}, kWall); b.box({len / 2, y + 0.25, 0.87}, {len / 2 - 0.3, 0.32, 0.03}, kPaneGlow); b.box({len / 2, y + 0.25, -0.87}, {len / 2 - 0.3, 0.32, 0.03}, kPaneGlow); }
@@ -394,15 +434,15 @@ void RocketModel::addPad(Frame& f, double away) const {
     }
 }
 
-void RocketModel::add(Frame& f, const Pose& pose, double origin, int first, int last, const std::vector<TestFlight::Motor>& motors, double cut, const Touch& touch) const {
+void RocketModel::add(Frame& f, const Pose& pose, double origin, int first, int last, const std::vector<TestFlight::Motor>& motors, double cut, const Touch& touch, const std::vector<TestFlight::Side>* sides) const {
     const bool open = look_ == Look::Inside;
-    for (int i = std::max(0, first); i <= last && i < int(pieces_.size()); ++i) {
+    auto part = [&](const Pose& pose, double origin, int i, double cut) {
         const Piece& p = pieces_[size_t(i)];
         DrawItem d;
         d.pos = pose.pos + pose.rot.rotate({0, p.y0 - origin, 0});
         d.rot = pose.rot;
         if (touch) touch(i, d);
-        if (d.scale.x <= 0) continue;
+        if (d.scale.x <= 0) return;
         d.mesh = &p.extras;
         f.items.push_back(d);
         if (open) {
@@ -412,16 +452,28 @@ void RocketModel::add(Frame& f, const Pose& pose, double origin, int first, int 
             d.mesh = &p.open;
         } else d.mesh = &p.hull;
         f.items.push_back(d);
+    };
+    for (int i = std::max(0, first); i <= last && i < int(pieces_.size()); ++i) part(pose, origin, i, cut);
+    if (sides) for (const TestFlight::Side& s : *sides) if (s.last < int(pieces_.size())) {
+        const Quat turn = fromTo({0, 1, 0}, s.up);
+        const Pose own{pose.pos + pose.rot.rotate(s.foot - Vec3{0, origin, 0}), pose.rot * turn};
+        for (int i = s.first; i <= s.last; ++i) part(own, 0, i, cut);
+        for (size_t k = 0; k < sides_.size(); ++k) if (sides_[k].first == s.first && struts_[k].vertexCount) {
+            DrawItem d;
+            d.pos = pose.pos + pose.rot.rotate({0, -origin, 0}); d.rot = pose.rot; d.mesh = &struts_[k];
+            if (touch) touch(s.first, d);
+            f.items.push_back(d);
+        }
     }
     for (const TestFlight::Motor& m : motors) {
-        if (m.part < first || m.part > last || size_t(m.part) >= report_.parts.size()) continue;
+        if ((m.side < 0 && (m.part < first || m.part > last)) || size_t(m.part) >= report_.parts.size()) continue;
         const rocket::Engine& e = report_.parts[size_t(m.part)].e;
         const int many = std::max(1, e.chambers);              // nozzles that share one set of pumps
         rocket::Engine one = e;
         if (many > 1) one.d = e.d * (many == 2 ? 0.47 : 0.41);
         const Bell& b = bell(one);
-        const Quat swing = axisAngle({1, 0, 0}, m.leanZ) * axisAngle({0, 0, 1}, -m.leanX);
-        const Vec3 pivot = m.pos + Vec3{0, e.len, 0};
+        const Quat swing = fromTo({0, 1, 0}, m.up) * axisAngle({1, 0, 0}, m.leanZ) * axisAngle({0, 0, 1}, -m.leanX);
+        const Vec3 pivot = m.pos + m.up * e.len;
         DrawItem d;
         d.pos = pose.pos + pose.rot.rotate(pivot - Vec3{0, origin, 0}) + (pose.rot * swing).rotate({0, -e.len, 0});
         d.rot = pose.rot * swing;
@@ -441,7 +493,7 @@ void RocketModel::add(Frame& f, const Pose& pose, double origin, int first, int 
 
 std::vector<Seen::Vent> RocketModel::vents() const {
     std::vector<Seen::Vent> v;
-    for (size_t i = 0; i < pieces_.size(); ++i) {
+    for (size_t i = 0; i < (sides_.empty() ? pieces_.size() : size_t(sides_[0].first)); ++i) {
         const Piece& p = pieces_[i];
         if (p.part.kind == Kind::Tank && p.part.fluid != Fluid::Kerosene && p.level > 0 && v.size() < 6) v.push_back({p.y1 - p.part.L * 0.1, 1.9 + 1.7 * double(i), p.top});
     }

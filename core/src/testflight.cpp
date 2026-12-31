@@ -19,10 +19,49 @@ double bellBase(const Report& r, int part, double L) { const Built& o = r.parts[
 double mountHeight(const Report& r) {
     double low = 0;
     if (!r.parts.empty()) { const Built& o = r.parts.back(); if (o.hasEngine) low = std::max(0.0, o.e.len - (o.y1 - o.y0) * 0.35); }
+    for (const Hung& h : r.branches) for (const Hung::Seat& a : h.seats) for (const Built& o : h.built.parts)
+        low = std::max(low, -(a.foot.y + a.up.y * (o.hasEngine ? o.y0 + (o.y1 - o.y0) * 0.35 - o.e.len : o.y0)));
     return low + 2.5 + 0.35 * (r.parts.empty() ? 4 : r.parts.back().R * 2);
 }
 
+std::vector<TestFlight::Side> TestFlight::spread(Rocket& r, Report& R) {
+    std::vector<Side> sides;
+    for (size_t b = 0; b < R.branches.size(); ++b) {
+        const Hung& h = R.branches[b];
+        for (const Hung::Seat& a : h.seats) if (!r.branches[b].parts.empty()) {
+            Side q;
+            q.branch = int(b); q.host = h.host; q.foot = a.foot; q.up = a.up; q.in = a.in; q.first = int(r.parts.size());
+            for (size_t k = 0; k < r.branches[b].parts.size(); ++k) {
+                r.parts.push_back(r.branches[b].parts[k]);
+                R.parts.push_back(h.built.parts[k]);
+                if (R.parts.back().stage > 1) R.parts.back().hasEngine = false;       // only its lowest stage burns for now
+                R.parts.back().stage = h.stage + 1;
+            }
+            q.last = int(r.parts.size()) - 1;
+            R.parts.back().dry += h.struts;                                           // the struts leave with it
+            sides.push_back(q);
+        }
+    }
+    return sides;
+}
+std::vector<TestFlight::Motor> TestFlight::engines(const Rocket& r, const Report& R, const Side& q) {
+    std::vector<Motor> v;
+    for (int i = q.first; i <= q.last; ++i) if (R.parts[size_t(i)].hasEngine) {
+        const Part& t = r.parts[size_t(i)];
+        const Quat turn = fromTo({0, 1, 0}, q.up);
+        for (int k = 0; k < int(t.n); ++k) {
+            const Vec3 at = seat(int(t.n), R.parts[size_t(i)].e.d, t.d, k);
+            Motor m;
+            m.part = i; m.side = q.last; m.up = q.up; m.pos = q.foot + turn.rotate({at.x, bellBase(R, i, t.L), at.z});
+            v.push_back(m);
+        }
+    }
+    return v;
+}
+
 TestFlight::TestFlight(const Rocket& rocket, const Report& report, uint64_t seed) : r_(rocket), R_(report), rng_(seed * 7919 + 17) {
+    main_ = int(r_.parts.size());
+    std::vector<Side> sides = spread(r_, R_);
     const size_t n = r_.parts.size();
     skin_.assign(n, 293); strain_.assign(n, 0); loads_.resize(n); flow_.resize(n);
     for (size_t i = 0; i < n; ++i) { prop_.push_back(R_.parts[i].prop); jetFuel_.push_back(R_.parts[i].jetFuel); }
@@ -31,8 +70,8 @@ TestFlight::TestFlight(const Rocket& rocket, const Report& report, uint64_t seed
     blow_ = {std::cos(way), 0, std::sin(way)};
     for (int i = 0; i < 5; ++i) gusts_[size_t(i)] = rng_.range(3500 + 2000 * i, 5500 + 2000 * i);
     Piece p;
-    p.last = int(n) - 1; p.ours = true;
-    for (int i = 0; i < int(n); ++i) {
+    p.last = main_ - 1; p.ours = true;
+    for (int i = 0; i < main_; ++i) {
         const Part& q = r_.parts[size_t(i)];
         const Built& o = R_.parts[size_t(i)];
         if (o.hasEngine) {
@@ -52,6 +91,8 @@ TestFlight::TestFlight(const Rocket& rocket, const Report& report, uint64_t seed
             p.jets.push_back(j);
         }
     }
+    for (const Side& q : sides) for (const Motor& m : engines(r_, R_, q)) p.motors.push_back(m);
+    p.sides = std::move(sides);
     Body b;
     b.id = next_++;
     b.status = BodyStatus::Clamped;
@@ -70,7 +111,7 @@ TestFlight::TestFlight(const Rocket& rocket, const Report& report, uint64_t seed
 void TestFlight::light(size_t i) {      // get the engines of the next stage in order: which to shut down first when it gets too light
     Piece& p = pieces_[i];
     order_.clear(); shut_ = 0; lit_ = false;
-    for (int k = 0; k < int(p.motors.size()); ++k) if (R_.parts[size_t(p.motors[size_t(k)].part)].stage == stage_ + 1) order_.push_back(k);
+    for (int k = 0; k < int(p.motors.size()); ++k) if (p.motors[size_t(k)].side < 0 && R_.parts[size_t(p.motors[size_t(k)].part)].stage == stage_ + 1) order_.push_back(k);
     // Always the one that leaves the rest best balanced
     for (size_t a = 0; a + 1 < order_.size(); ++a) {
         Vec3 all;
@@ -102,12 +143,21 @@ double TestFlight::middleOf(int k) const {
 double TestFlight::cgOf(const Piece& p) const {
     double m = 0, y = 0;
     for (int k = p.first; k <= p.last; ++k) { const double w = massOf(k); m += w; y += w * middleOf(k); }
+    for (const Side& s : p.sides) { double at = 0; const double w = sideMass(s, &at); m += w; y += w * (s.foot.y + s.up.y * at); }
     return m > 0 ? y / m : 0;
 }
 
+double TestFlight::sideMass(const Side& s, double* y) const {
+    double m = 0, at = 0;
+    for (int k = s.first; k <= s.last; ++k) { const double w = massOf(k); m += w; at += w * middleOf(k); }
+    if (y) *y = m > 0 ? at / m : 0;
+    return m;
+}
+Vec3 TestFlight::middle(size_t i) const { const Piece& p = pieces_[i]; return {p.off.x, R_.parts[size_t(p.last)].y0 + bodies_[i].cg, p.off.z}; }
+
 // Mass, balance, and the stand-in module the pictures and the sound go by
 void TestFlight::weigh(size_t i) {
-    const Piece& p = pieces_[i];
+    Piece& p = pieces_[i];
     Body& b = bodies_[i];
     const double base = R_.parts[size_t(p.last)].y0, cg = cgOf(p);
     double side = 0, roll = 0, m = 0, wide = 0;
@@ -116,6 +166,15 @@ void TestFlight::weigh(size_t i) {
         const double w = massOf(k), L = o.y1 - o.y0;
         m += w; side += w * (L * L / 12 + o.R * o.R / 4 + sq(middleOf(k) - cg)); roll += w * o.R * o.R * 0.7; wide = std::max(wide, o.R);
     }
+    p.off = {};
+    for (const Side& s : p.sides) {
+        double at = 0;
+        const double w = sideMass(s, &at);
+        const Vec3 c = s.foot + s.up * at;
+        const double out2 = c.x * c.x + c.z * c.z, L = R_.parts[size_t(s.first)].y1;
+        m += w; side += w * (L * L / 12 + sq(c.y - cg) + out2 / 2); roll += w * out2; p.off += Vec3{c.x, 0, c.z} * w;
+    }
+    if (!p.sides.empty()) p.off = p.off / m;
     b.mass = m; b.cg = cg - base; b.inertiaSide = std::max(1.0, side); b.inertiaRoll = std::max(1.0, roll);
     if (b.modules.empty()) b.modules.emplace_back();
     Module& q = b.modules[0];
@@ -153,6 +212,25 @@ double TestFlight::take(const Piece& p, int stage, Fluid f, double kg) {
     for (int k = p.first; k <= p.last; ++k) if (R_.parts[size_t(k)].stage == stage + 1 && r_.parts[size_t(k)].kind == Kind::Tank && r_.parts[size_t(k)].fluid == f) prop_[size_t(k)] *= 1 - share;
     return all * share;
 }
+double TestFlight::run(int first, int last, Fluid f) const {
+    double a = 0;
+    for (int k = first; k <= last; ++k) if (r_.parts[size_t(k)].kind == Kind::Tank && r_.parts[size_t(k)].fluid == f) a += prop_[size_t(k)];
+    return a;
+}
+void TestFlight::drain(int first, int last, Fluid f, double kg) {
+    const double all = run(first, last, f), share = all > 0 ? std::min(1.0, kg / all) : 0;
+    for (int k = first; k <= last; ++k) if (r_.parts[size_t(k)].kind == Kind::Tank && r_.parts[size_t(k)].fluid == f) prop_[size_t(k)] *= 1 - share;
+}
+bool TestFlight::feeds(const Piece& p, Fluid fuel, double ox, double kg, bool really) {
+    double o = 0, f = 0;
+    for (const Side& s : p.sides) if (r_.branches[size_t(s.branch)].feed && !s.empty && R_.parts[size_t(s.last)].stage == stage_ + 1) { o += run(s.first, s.last, Fluid::Oxygen); f += run(s.first, s.last, fuel); }
+    if (o < ox || f < kg || o <= 0) return false;
+    if (really) for (const Side& s : p.sides) if (r_.branches[size_t(s.branch)].feed && !s.empty && R_.parts[size_t(s.last)].stage == stage_ + 1) {
+        const double a = run(s.first, s.last, Fluid::Oxygen), b = run(s.first, s.last, fuel);
+        drain(s.first, s.last, Fluid::Oxygen, ox * a / o); drain(s.first, s.last, fuel, kg * b / f);
+    }
+    return true;
+}
 int TestFlight::steered() const {
     for (size_t i = 0; i < pieces_.size(); ++i) if (pieces_[i].home && bodies_[i].status != BodyStatus::Destroyed) return int(i);
     for (size_t i = 0; i < pieces_.size(); ++i) if (pieces_[i].ours && bodies_[i].status != BodyStatus::Destroyed) return int(i);
@@ -168,7 +246,7 @@ void TestFlight::sayAt(EventType type, size_t i, double y, std::string text, dou
     const Body& b = bodies_[i];
     const Quat g = planet::groundRotation(time_);
     const double base = R_.parts[size_t(pieces_[i].last)].y0;
-    say(type, planet::toGround(b.pos + b.rot.rotate({0, y - base - b.cg, 0}), time_), g.unrotate(b.vel - planet::airVelocity(b.pos)), std::move(text), size);
+    say(type, planet::toGround(b.pos + b.rot.rotate(Vec3{0, y - base - b.cg, 0} - pieces_[i].off), time_), g.unrotate(b.vel - planet::airVelocity(b.pos)), std::move(text), size);
 }
 void TestFlight::end(bool ok, std::string title, std::string text, int part, Fix fix) {
     if (ending_.over) return;
@@ -179,8 +257,8 @@ void TestFlight::nothing() {
     int engine = -1, tanks = 0;
     double ox = 0, fuel = 0, other = 0;
     Fluid burns = Fluid::Methane, has = Fluid::Methane;
-    for (int i = 0; i < int(r_.parts.size()); ++i) if (R_.parts[size_t(i)].stage == 1 && R_.parts[size_t(i)].hasEngine) { engine = i; burns = R_.parts[size_t(i)].e.fuel; }
-    for (int i = 0; i < int(r_.parts.size()); ++i) {
+    for (int i = 0; i < main_; ++i) if (R_.parts[size_t(i)].stage == 1 && R_.parts[size_t(i)].hasEngine) { engine = i; burns = R_.parts[size_t(i)].e.fuel; }
+    for (int i = 0; i < main_; ++i) {
         const Part& q = r_.parts[size_t(i)];
         if (q.kind != Kind::Tank || R_.parts[size_t(i)].stage != 1) continue;
         const double kg = R_.parts[size_t(i)].prop;
@@ -188,7 +266,7 @@ void TestFlight::nothing() {
         if (q.fluid == Fluid::Oxygen) ox += kg; else if (q.fluid == burns) fuel += kg; else if (kg > 0) { other += kg; has = q.fluid; }
     }
     auto low = [](Fluid f) { std::string s = info(f).brief; s[0] = char(s[0] - 'A' + 'a'); return s; };
-    if (engine < 0) { end(false, "Nothing happened", R_.stages.size() > 1 ? "The bottom stage has no engine, so nobody pushes. Put engines at the very bottom." : "There is no engine, so it just stands there. Put engines at the very bottom.", int(r_.parts.size()) - 1); return; }
+    if (engine < 0) { end(false, "Nothing happened", R_.stages.size() > 1 ? "The bottom stage has no engine, so nobody pushes. Put engines at the very bottom." : "There is no engine, so it just stands there. Put engines at the very bottom.", main_ - 1); return; }
     const std::string who = "The " + R_.parts[size_t(engine)].e.name;
     std::string why;
     if (!tanks || ox + fuel + other <= 0) why = who + " got nothing to burn. It needs a tank of " + low(burns) + " and one of oxygen above it.";
@@ -213,6 +291,7 @@ void TestFlight::guide(size_t i) {
     const Sky s = sky(h, r_.plan.warm);
     double full = 0;
     for (int k : order_) { const Motor& m = p.motors[size_t(k)]; const rocket::Engine& e = R_.parts[size_t(m.part)].e; if (!m.dead) full += e.vac - (e.vac - e.sea) * s.p / 101325; }
+    for (const Motor& m : p.motors) if (m.side >= 0 && m.throttle > 0) { const rocket::Engine& e = R_.parts[size_t(m.part)].e; full += (e.vac - (e.vac - e.sea) * s.p / 101325) * m.up.y; }
     want_ = 1;
     if (full > 0) want_ = std::min(1.0, r_.plan.gMax * kG * b.mass / full);
     const double q = b.dynamicPressure;
@@ -255,8 +334,10 @@ void TestFlight::drive(size_t i) {
     Piece& p = pieces_[i];
     Body& b = bodies_[i];
     const double press = sky(planet::altitude(b.pos), r_.plan.warm).p, cgY = R_.parts[size_t(p.last)].y0 + b.cg;
+    std::vector<int> all = order_;                                      // engines on the branches lean along
+    for (int k = 0; k < int(p.motors.size()); ++k) if (p.motors[size_t(k)].side >= 0 && R_.parts[size_t(p.motors[size_t(k)].part)].stage == stage_ + 1) all.push_back(k);
     double able = 0, push = 0, arm = 0, jets = 0;                       // Nm from the bells, N, N m, Nm from the thrusters
-    for (int k : order_) {
+    for (int k : all) {
         const Motor& m = p.motors[size_t(k)];
         if (m.dead || m.fixed) continue;
         const rocket::Engine& e = R_.parts[size_t(m.part)].e;
@@ -280,7 +361,7 @@ void TestFlight::drive(size_t i) {
     const double byBells = std::min(1.0, length(ask) > 0 ? able / length(ask) : 1.0);
     // Leaning a bell by d gives the push -F sin(d) sideways at its throat, `arm` below the balance point
     const double wantX = push > 0 && arm > 0.1 ? ask.z * byBells / (push * arm) : 0, wantZ = push > 0 && arm > 0.1 ? -ask.x * byBells / (push * arm) : 0;
-    for (int k : order_) {
+    for (int k : all) {
         Motor& m = p.motors[size_t(k)];
         if (m.fixed) continue;
         const double lim = R_.parts[size_t(m.part)].e.tilt * kDeg, len = std::hypot(wantX, wantZ), cut = len > std::sin(lim) ? std::sin(lim) / len : 1;
@@ -302,8 +383,8 @@ void TestFlight::drive(size_t i) {
 
 void TestFlight::burn(size_t i, double press) {
     Piece& p = pieces_[i];
-    const double cgY = R_.parts[size_t(p.last)].y0 + bodies_[i].cg;
-    auto shove = [&](const Vec3& F, const Vec3& at) { sum_.push += F; sum_.turn += cross(at - Vec3{0, cgY, 0}, F); };
+    const Vec3 mid = middle(i);
+    auto shove = [&](const Vec3& F, const Vec3& at) { sum_.push += F; sum_.turn += cross(at - mid, F); };
     if (p.ours && !order_.empty()) {
         const Stage& st = R_.stages[size_t(stage_)];
         int alive = 0;
@@ -323,12 +404,35 @@ void TestFlight::burn(size_t i, double press) {
             const rocket::Engine& e = R_.parts[size_t(m.part)].e;
             const double kg = m.throttle * e.vac / (e.isp * kG) * kDt, ox = kg * e.mix / (1 + e.mix);
             // The last half percent stays in the pipes
-            const bool dry = spent_ >= st.use || tank(p, stage_, Fluid::Oxygen) < ox || tank(p, stage_, e.fuel) < kg - ox;
+            const bool fed = feeds(p, e.fuel, ox, kg - ox, true);
+            const bool dry = !fed && (spent_ >= st.use || tank(p, stage_, Fluid::Oxygen) < ox || tank(p, stage_, e.fuel) < kg - ox);
             if (dry) { m.throttle = 0; m.on = false; continue; }
-            spent_ += take(p, stage_, Fluid::Oxygen, ox) + take(p, stage_, e.fuel, kg - ox);
+            if (!fed) spent_ += take(p, stage_, Fluid::Oxygen, ox) + take(p, stage_, e.fuel, kg - ox);
             const double F = m.throttle * std::max(0.0, e.vac - (e.vac - e.sea) * press / 101325), sx = std::sin(m.leanX), sz = std::sin(m.leanZ);
             shove(Vec3{sx, std::sqrt(std::max(0.0, 1 - sx * sx - sz * sz)), sz} * F, m.pos);
         }
+    }
+    // Engines on the branches: from their own tanks, or from the stage that holds them when they have none
+    if (p.ours) for (Motor& m : p.motors) if (m.side >= 0) {
+        const Side* q = nullptr;
+        for (const Side& a : p.sides) if (a.last == m.side) q = &a;
+        const rocket::Engine& e = R_.parts[size_t(m.part)].e;
+        const bool now = q && lit_ && phase_ != Phase::Orbit && phase_ != Phase::Falling && phase_ != Phase::Lost && R_.parts[size_t(m.part)].stage == stage_ + 1 && !m.dead && !q->empty;
+        const double to = now ? clamp(want_, e.least, 1) : 0;
+        m.throttle += clamp(to - m.throttle, -kDt / 0.4, kDt / kSpool);
+        m.on = to > 0;
+        if (m.throttle <= 0) { m.throttle = 0; continue; }
+        const double kg = m.throttle * e.vac / (e.isp * kG) * kDt, ox = kg * e.mix / (1 + e.mix);
+        if (q && R_.branches[size_t(q->branch)].borrows) {
+            const Stage& st = R_.stages[size_t(stage_)];
+            if (spent_ >= st.use || tank(p, stage_, Fluid::Oxygen) < ox || tank(p, stage_, e.fuel) < kg - ox) { m.throttle = 0; m.on = false; continue; }
+            spent_ += take(p, stage_, Fluid::Oxygen, ox) + take(p, stage_, e.fuel, kg - ox);
+        } else {
+            if (!q || run(q->first, q->last, Fluid::Oxygen) < ox || run(q->first, q->last, e.fuel) < kg - ox) { m.throttle = 0; m.on = false; if (q) for (Side& a : p.sides) if (a.last == m.side) a.empty = true; continue; }
+            drain(q->first, q->last, Fluid::Oxygen, ox); drain(q->first, q->last, e.fuel, kg - ox);
+        }
+        const double F = m.throttle * std::max(0.0, e.vac - (e.vac - e.sea) * press / 101325), sx = std::sin(m.leanX), sz = std::sin(m.leanZ);
+        shove(fromTo({0, 1, 0}, m.up).rotate(Vec3{sx, std::sqrt(std::max(0.0, 1 - sx * sx - sz * sz)), sz} * F), m.pos);
     }
     for (Puffer& j : p.jets) if (j.use > 0) {
         double& fuel = jetFuel_[size_t(j.part)];
@@ -357,14 +461,16 @@ void TestFlight::air(size_t i, const Sky& s, const Vec3& wind) {
     b.heatFlux = 1.7415e-4 * std::sqrt(s.rho / std::max(0.5, b.modules[0].radius)) * V * V * V;
     for (int k = p.first; k <= p.last; ++k) loads_[size_t(k)] = {};
     if (s.rho <= 0 || V < 0.01) return;
-    const double cgY = R_.parts[size_t(p.last)].y0 + b.cg;
+    const Vec3 mid = middle(i);
     double wide = 0;
-    for (int k = p.first; k <= p.last; ++k) {
+    Vec3 foot, along{0, 1, 0};                                 // of the run of parts at hand
+    int top = p.first;
+    auto feel = [&](int k) {
         const Built& o = R_.parts[size_t(k)];
         const Part& q = r_.parts[size_t(k)];
         wide = std::max(wide, o.wide);
         auto put = [&](double y, auto&& force) {
-            const Vec3 at{0, y - cgY, 0}, v = v0 + cross(b.spin, at);
+            const Vec3 at = foot + along * y - mid, v = v0 + cross(b.spin, at);
             const double side = std::hypot(v.x, v.z), all = length(v);
             if (side < 1e-4) return;
             const double F = force(all, side, v.y) * 0.5 * s.rho;
@@ -372,18 +478,30 @@ void TestFlight::air(size_t i, const Sky& s, const Vec3& wind) {
             loads_[size_t(k)].push += f;
             loads_[size_t(k)].turn += cross(at, f);
         };
-        const double d = kPi * (o.R * o.R - (k > p.first ? o.top * o.top : 0));
+        const double d = kPi * (o.low * o.low - (k > top ? o.top * o.top : 0));
         if (std::abs(d) > 0.01) put(o.y0 + q.L * 0.4, [&](double, double side, double ax) { return ax > 0 ? 2 * d * side * ax : 0.0; });
         put((o.y0 + o.y1) / 2, [&](double, double side, double) { return sideDrag(side / s.a) * (o.R + o.top) * q.L * side * side; });
         if (q.fins.n > 0) {
             const double ar = 2 * sq(q.fins.span) / o.finArea, slope = 2 * kPi * ar / (2 + std::sqrt(4 + ar * ar)), A = o.finArea * 2 * (q.fins.n / 4);
             put(o.y0 + q.fins.root * 0.4, [&](double all, double side, double ax) { const double a = side / all; return (std::min(slope * a, 1.1) * std::abs(ax) / all + 1.1 * a * a) * A * all * all; });      // beyond about 20 degrees the flow lets go
         }
+    };
+    for (int k = p.first; k <= p.last; ++k) feel(k);
+    const double own = wide;
+    for (const Side& a : p.sides) {
+        foot = a.foot; along = a.up; top = a.first; wide = 0;
+        for (int k = a.first; k <= a.last; ++k) { loads_[size_t(k)] = {}; feel(k); air_.push += loads_[size_t(k)].push; air_.turn += loads_[size_t(k)].turn; }
+        const Vec3 D{0, -0.5 * s.rho * (v0.y > 0 ? noseDrag(b.mach) : 1.05) * kPi * wide * wide * std::abs(v0.y) * v0.y, 0};
+        air_.push += D; air_.turn += cross(a.foot - mid, D);
     }
+    wide = own;
     for (int k = p.first; k <= p.last; ++k) { air_.push += loads_[size_t(k)].push; air_.turn += loads_[size_t(k)].turn; }
     const bool blunt = r_.parts[size_t(p.first)].kind != Kind::Nose && r_.parts[size_t(p.first)].kind != Kind::Capsule;
     const double cd = p.home ? 1.3 : v0.y > 0 ? noseDrag(b.mach) + (blunt ? 0.45 : 0) : 1.05, A = kPi * wide * wide;
-    air_.push.y -= 0.5 * s.rho * cd * A * std::abs(v0.y) * v0.y;
+    const double shape = p.first == 0 && !p.home && v0.y > 0 ? std::max(-0.6 * cd * A, R_.shapeDrag * (b.mach < 0.8 ? 0.15 : b.mach < 1.1 ? lerp(0.15, 1, (b.mach - 0.8) / 0.3) : 1)) : 0;
+    const Vec3 D{0, -0.5 * s.rho * (cd * A + shape) * std::abs(v0.y) * v0.y, 0};
+    air_.push += D;
+    if (!p.sides.empty()) air_.turn += cross(Vec3{-mid.x, 0, -mid.z}, D);
     if (p.chute > 0) {
         const Part& q = r_.parts[size_t(p.first)];
         air_.push -= v0 * (0.5 * s.rho * V * 0.85 * q.chutes * kPi / 4 * sq(q.chuteD) * sq(p.chute));
@@ -398,6 +516,24 @@ void TestFlight::check(size_t i, const Sky& s) {
     const double cgY = R_.parts[size_t(p.last)].y0 + b.cg, axial = sum_.push.y / b.mass;
     // What each slice feels sideways, the turning included
     const Vec3 lat = Vec3{sum_.push.x, 0, sum_.push.z} / b.mass, turn = sum_.turn / b.inertiaSide;
+    struct Hang { int host; double m, y, F; Vec3 out; double low, apart; Vec3 below, above; };     // F: its own engines. below, above: what its two rings of struts push the hull sideways with
+    std::vector<Hang> hung;
+    for (const Side& a : p.sides) {
+        Hang g{a.host, 0, 0, 0, {}, 0, 0, {}, {}};
+        double at = 0;
+        g.m = sideMass(a, &at);
+        const Vec3 c = a.foot + a.up * at;
+        g.y = c.y; g.out = {c.x, 0, c.z};
+        for (const Motor& m : p.motors) if (m.side == a.last) { const rocket::Engine& e = R_.parts[size_t(m.part)].e; g.F += m.throttle * std::max(0.0, e.vac - (e.vac - e.sea) * s.p / 101325) * m.up.y; }
+        Vec3 push, bend;
+        for (int k = a.first; k <= a.last; ++k) { push += loads_[size_t(k)].push; bend += loads_[size_t(k)].turn; }
+        g.low = a.foot.y; g.apart = clamp(R_.parts[size_t(a.first)].y1 * 0.9 * a.up.y, 1.0, std::max(1.0, R_.parts[size_t(p.first)].y1 - g.low));
+        const Vec3 drags = (lat + cross(turn, Vec3{0, g.y - cgY, 0})) * -g.m, mid = middle(i);
+        bend += cross(Vec3{0, mid.y - g.low, 0}, push) + cross(Vec3{0, g.y - g.low, 0}, drags);
+        g.above = {-bend.z / g.apart, 0, bend.x / g.apart};
+        g.below = push + drags - g.above;
+        hung.push_back(g);
+    }
     double above = 0;
     int worst = -1;
     Fail how;
@@ -414,9 +550,15 @@ void TestFlight::check(size_t i, const Sky& s) {
             M += cross(arm, loads_[size_t(j)].push);
             M -= cross(arm, (lat + cross(turn, Vec3{0, y - cgY, 0})) * massOf(j));
         }
+        double more = 0;                                      // N that the branches hang on here or above press down with
+        for (const Hang& g : hung) if (g.host <= k) {
+            more += g.m * axial - g.F;
+            M += cross(Vec3{0, g.low - o.y0, 0}, g.below) + cross(g.out, Vec3{0, g.F - g.m * axial, 0});
+        }
+        for (const Hang& g : hung) if (g.low + g.apart > o.y0) M += cross(Vec3{0, g.low + g.apart - o.y0, 0}, g.above);
         Load l{};
         l.t = std::max(0.0, clock());
-        l.F = std::max(0.0, carries * std::abs(axial) + std::abs(std::min(0.0, air_.push.y)) * 0.5);
+        l.F = std::max(0.0, carries * std::abs(axial) + more + std::abs(std::min(0.0, air_.push.y)) * 0.5);
         l.M = std::hypot(M.x, M.z); l.outside = s.p;
         l.head = prop_[size_t(k)] > 0 ? info(q.fluid).rho * std::max(0.0, axial) * std::max(0.0, prop_[size_t(k)] / std::max(1.0, o.cap) * q.L - o.R * 0.7071) : 0;
         // Above its limit a metal goes soft: half its strength 150 degrees further on. The resin of carbon fibre goes much sooner. Our estimate.
@@ -450,8 +592,12 @@ int TestFlight::addPiece(int first, int last, size_t from, double dv) {
     const Piece old = pieces_[from];
     Piece p;
     p.first = first; p.last = last;
-    for (const Motor& m : old.motors) if (m.part >= first && m.part <= last) { p.motors.push_back(m); p.motors.back().throttle = 0; p.motors.back().on = false; }
+    for (const Motor& m : old.motors) if (m.side < 0 && m.part >= first && m.part <= last) { p.motors.push_back(m); p.motors.back().throttle = 0; p.motors.back().on = false; }
     for (const Puffer& j : old.jets) if (j.part >= first && j.part <= last) { p.jets.push_back(j); p.jets.back().use = 0; }
+    for (const Side& a : old.sides) if (a.host >= first && a.host <= last) {
+        p.sides.push_back(a);
+        for (const Motor& m : old.motors) if (m.side == a.last) { p.motors.push_back(m); p.motors.back().throttle = 0; p.motors.back().on = false; }
+    }
     Body b;
     const Body was = bodies_[from];
     b.id = next_++;
@@ -462,11 +608,107 @@ int TestFlight::addPiece(int first, int last, size_t from, double dv) {
     weigh(i);
     Body& n = bodies_[i];
     const double wasBase = R_.parts[size_t(old.last)].y0;
-    const Vec3 at = was.rot.rotate({0, R_.parts[size_t(last)].y0 + n.cg - wasBase - was.cg, 0});
+    const Vec3 at = was.rot.rotate(Vec3{0, R_.parts[size_t(last)].y0 + n.cg - wasBase - was.cg, 0} + pieces_[i].off - old.off);
     n.pos = n.prevPos = was.pos + at;
     n.vel = was.vel + cross(was.rot.rotate(was.spin), at) + rng_.direction() * dv;
     n.spin += rng_.direction() * (dv * 0.12);
     return int(i);
+}
+
+// A branch lets go, on purpose or not, and flies on by itself
+void TestFlight::release(size_t i, size_t side, const char* why, bool torn) {
+    const Side a = pieces_[i].sides[side];
+    const Vec3 was = middle(i);
+    const Body b = bodies_[i];
+    Piece p;
+    p.first = a.first; p.last = a.last;
+    const Quat turn = fromTo({0, 1, 0}, a.up);
+    for (int k = a.first; k <= a.last; ++k) if (R_.parts[size_t(k)].hasEngine) for (int z = 0; z < int(r_.parts[size_t(k)].n); ++z) {
+        const Part& t = r_.parts[size_t(k)];
+        const Vec3 at = seat(int(t.n), R_.parts[size_t(k)].e.d, t.d, z);
+        Motor m;
+        m.part = k; m.pos = {at.x, bellBase(R_, k, t.L), at.z};
+        p.motors.push_back(m);
+    }
+    double left = 0;
+    for (int k = a.first; k <= a.last; ++k) left += prop_[size_t(k)];
+    if (torn && left > 300) p.fuse = rng_.range(0.4, 2.5);
+    Body n;
+    n.id = next_++; n.status = BodyStatus::Flying; n.rot = n.prevRot = b.rot * turn; n.spin = turn.unrotate(b.spin);
+    sayAt(torn ? EventType::Breakup : EventType::Staging, i, a.foot.y, r_.branches[size_t(a.branch)].name + why);
+    // The rest first: without this weight it balances somewhere else, but the hull must not jump
+    Piece& q = pieces_[i];
+    q.sides.erase(q.sides.begin() + long(side));
+    std::vector<Motor> stay;
+    std::vector<int> now(q.motors.size(), -1);
+    for (size_t k = 0; k < q.motors.size(); ++k) if (q.motors[k].side != a.last) { now[k] = int(stay.size()); stay.push_back(q.motors[k]); }
+    q.motors = std::move(stay);
+    for (int& k : order_) k = now[size_t(k)];
+    weigh(i);
+    const Vec3 shift = b.rot.rotate(middle(i) - was);
+    bodies_[i].pos += shift; bodies_[i].prevPos += shift; bodies_[i].vel += cross(b.rot.rotate(b.spin), shift);
+    // Small rockets at both ends push it out at 4 m/s, the nose a little faster (our choice)
+    Vec3 out{a.foot.x, 0, a.foot.z};
+    out = normalize(out, {1, 0, 0});
+    pieces_.push_back(std::move(p));
+    bodies_.push_back(std::move(n));
+    const size_t k = pieces_.size() - 1;
+    weigh(k);
+    Body& f = bodies_[k];
+    const Vec3 at = b.rot.rotate(a.foot + a.up * f.cg - was);
+    f.pos = f.prevPos = b.pos + at;
+    f.vel = b.vel + cross(b.rot.rotate(b.spin), at) + b.rot.rotate(out) * (torn ? 2 : 4);
+    f.spin += turn.unrotate(cross({0, 1, 0}, out)) * 0.03;
+}
+
+void TestFlight::beside(size_t i, const Sky& s) {
+    if (!pieces_[i].ours || bodies_[i].status != BodyStatus::Flying) return;
+    const double axial = sum_.push.y / bodies_[i].mass;
+    for (size_t k = 0; k < pieces_[i].sides.size();) {
+        Side& a = pieces_[i].sides[k];
+        const Branch& br = r_.branches[size_t(a.branch)];
+        const Hung& h = R_.branches[size_t(a.branch)];
+        const std::string name = br.name;
+        if (R_.parts[size_t(a.last)].stage == stage_ + 1 && !a.empty && br.feed && h.built.stages[0].F <= 0 && !order_.empty()) {
+            const rocket::Engine& e = R_.parts[size_t(pieces_[i].motors[size_t(order_[0])].part)].e;
+            double ox = run(a.first, a.last, Fluid::Oxygen), fuel = run(a.first, a.last, e.fuel);
+            a.empty = std::min(ox / e.mix, fuel) * (1 + e.mix) < 0.006 * h.use + e.vac / (e.isp * kG) * kDt * 10;
+        }
+        if ((br.drop == Branch::Empty && a.empty) || (br.drop == Branch::Time && clock() >= br.dropT)) { release(i, k, " drops", false); continue; }
+        // Struts, as in the calculation
+        double F = 0, wide = 0;
+        for (const Motor& m : pieces_[i].motors) if (m.side == a.last) { const rocket::Engine& e = R_.parts[size_t(m.part)].e; F += m.throttle * std::max(0.0, e.vac - (e.vac - e.sea) * s.p / 101325); }
+        for (const Built& o : h.built.parts) wide = std::max(wide, o.R);
+        const double mass = sideMass(a), force = std::abs(mass * axial - F), n = br.join.n, area = br.join.area * 1e-4, apart = std::max(0.5, h.built.height * 0.8);
+        a.strut = (force / (2 * n) * 1.414 + force * (wide + br.gap) / apart / n) / area / (materialOf(r_, br.join.mat).u * 1e6);
+        if (a.strut > 1) {
+            end(false, name + " tore off " + whole(clock()) + " s after liftoff", "Its struts had to hold " + whole(force / 1000) + " kN, " + tenth(a.strut) + " times what they can take. Thicker or more struts, or a smaller gap, would hold it.", a.host);
+            release(i, k, " tears off", true); continue;
+        }
+        // And its own walls
+        const double held = mass * axial - F, joint = h.built.height * 0.9;
+        double above = 0, most = 1;
+        int worst = -1;
+        Fail how;
+        for (int j = a.first; j <= a.last; ++j) {
+            const Built& o = R_.parts[size_t(j)];
+            const Part& q = r_.parts[size_t(j)];
+            Load l{};
+            l.t = std::max(0.0, clock()); l.outside = s.p;
+            l.F = std::max(0.0, (above + o.dry) * std::max(0.0, axial) + bodies_[i].dynamicPressure * kPi * o.wide * o.wide * 0.5 - (o.y0 < joint ? held / 2 : 0));
+            const double level = prop_[size_t(j)] / std::max(1.0, o.cap);
+            l.head = prop_[size_t(j)] > 0 ? info(q.fluid).rho * std::max(0.0, axial) * std::max(0.0, level * q.L - o.low * 0.7071) : 0;
+            above += massOf(j);
+            const Fail f = breaking(r_, q, o, l, 1);
+            strain_[size_t(j)] = f.t < 0 ? 0 : f.load / std::max(1e-9, f.can);
+            if (f.t >= 0 && strain_[size_t(j)] > most) { most = strain_[size_t(j)]; worst = j; how = f; }
+        }
+        if (worst >= 0) {
+            end(false, r_.parts[size_t(worst)].name + (how.burst ? " burst " : " crumpled ") + whole(clock()) + " s after liftoff", "On " + name + ": its wall had to carry " + whole(how.load) + (how.burst ? " MPa" : " kN for every metre around") + ", and it gives way at " + whole(how.can) + ".", worst, Fix{Fix::Size});
+            release(i, k, how.burst ? " bursts" : " crumples", true); continue;
+        }
+        ++k;
+    }
 }
 
 // A wall gave way: what was above and below it go their own ways, and torn tanks do not last long
@@ -495,6 +737,10 @@ void TestFlight::split(size_t i, int part, const char* why) {
     if (!tanks && !lone) tail(part, part);                             // bent metal, still in one lump
     prop_[size_t(part)] = 0;
     tail(part + 1, old.last);
+    for (bool more = tanks || lone; more;) {               // what hung on the broken part is on its own
+        more = false;
+        for (size_t k = 0; k < pieces_[i].sides.size(); ++k) if (pieces_[i].sides[k].host == part) { release(i, k, " breaks loose", true); more = true; break; }
+    }
     bodies_[i].status = BodyStatus::Destroyed;
     pieces_[i].ours = false;
 }
@@ -503,6 +749,7 @@ void TestFlight::blow(size_t i) {
     Piece old = pieces_[i];
     double all = 0;
     for (int k = old.first; k <= old.last; ++k) all += prop_[size_t(k)];
+    for (const Side& a : old.sides) for (int k = a.first; k <= a.last; ++k) { all += prop_[size_t(k)]; prop_[size_t(k)] = 0; }
     const double top = R_.parts[size_t(old.first)].y1, base = R_.parts[size_t(old.last)].y0;
     if (old.ours && r_.parts[0].kind == Kind::Capsule && old.first == 0 && !old.home) { leave(i, "The rocket blew up"); old = pieces_[i]; }
     sayAt(EventType::Explosion, i, (top + base) / 2, "", std::max(2e8, all * kBlast));
@@ -520,11 +767,11 @@ void TestFlight::leave(size_t i, const char* why) {
     const bool power = c.escapePush > 0 && c.escapeFuel > 0 && planet::altitude(bodies_[i].pos) < 60000;
     const int k = p.last == 0 ? int(i) : addPiece(0, 0, i, 0);
     Piece& h = pieces_[size_t(k)];
-    h.home = true; h.ours = false; h.jets.clear(); h.motors.clear();
+    h.home = true; h.ours = false; h.jets.clear(); h.motors.clear(); h.sides.clear();
     h.escape = power ? c.escapeFuel : 0;
     bodies_[size_t(k)].modules.clear();
     weigh(size_t(k));
-    if (k != int(i)) { pieces_[i].first = 1; weigh(i); }
+    if (k != int(i)) { pieces_[i].first = 1; std::erase_if(pieces_[i].sides, [](const Side& a) { return a.host == 0; }); std::erase_if(pieces_[i].motors, [&](const Motor& m) { if (m.side < 0) return false; for (const Side& a : pieces_[i].sides) if (a.last == m.side) return false; return true; }); weigh(i); light(i); }
     if (!power) bodies_[size_t(k)].vel += bodies_[size_t(k)].rot.rotate({0, 3, 0});
     sayAt(EventType::CapsuleSeparation, size_t(k), 0, std::string(why) + (power ? ". Escape engines pull the crew away" : ". The capsule separates"));
     ending_.crew = c.crew > 0 ? "The capsule got away." : "";
@@ -542,11 +789,13 @@ void TestFlight::drop(size_t i) {
     Piece& p = pieces_[i];
     const double wasBase = R_.parts[size_t(p.last)].y0, wasCg = bodies_[i].cg;
     p.last = cut;
-    std::erase_if(p.motors, [&](const Motor& m) { return m.part > cut; });
+    const Vec3 wasOff = p.off;
+    std::erase_if(p.sides, [&](const Side& a) { return a.host > cut; });
+    std::erase_if(p.motors, [&](const Motor& m) { if (m.side < 0) return m.part > cut; for (const Side& a : p.sides) if (a.last == m.side) return false; return true; });
     std::erase_if(p.jets, [&](const Puffer& j) { return j.part > cut; });
     weigh(i);
     Body& b = bodies_[i];
-    const Vec3 at = b.rot.rotate({0, R_.parts[size_t(cut)].y0 + b.cg - wasBase - wasCg, 0});
+    const Vec3 at = b.rot.rotate(Vec3{0, R_.parts[size_t(cut)].y0 + b.cg - wasBase - wasCg, 0} + p.off - wasOff);
     b.pos += at; b.prevPos += at; b.vel += cross(b.rot.rotate(b.spin), at);
     ++stage_; spent_ = 0; wait_ = kStageWait; nudge_ = {};
     phase_ = Phase::Coast;
@@ -577,6 +826,7 @@ void TestFlight::ground(size_t i) {
     if (p.home && r_.parts[0].crew > 0) ending_.crew = "The capsule hit the " + std::string(water ? "water" : "ground") + " at " + whole(speed) + " m/s. The crew is lost.";
     double all = 0;
     for (int k = p.first; k <= p.last; ++k) all += prop_[size_t(k)];
+    for (const Side& a : p.sides) for (int k = a.first; k <= a.last; ++k) all += prop_[size_t(k)];
     if (p.ours) { end(false, "It came back down", "It hit the " + std::string(water ? "water" : "ground") + " " + whole(clock()) + " s after liftoff at " + whole(speed) + " m/s. The engines could not hold it up or could not keep it straight."); phase_ = Phase::Lost; if (r_.parts[0].kind == Kind::Capsule && p.first == 0 && ending_.crew.empty() && r_.parts[0].crew > 0) ending_.crew = "The crew is lost."; }
     say(water ? EventType::Splashdown : EventType::Crash, Vec3{at.x, 1, at.z}, {}, p.ours || p.home ? "Hits the ground" : "", speed);
     if (all > 300) say(EventType::Explosion, Vec3{at.x, 3, at.z}, {0, 4, 0}, "", all * kBlast);
@@ -595,7 +845,7 @@ void TestFlight::step() {
         Body& b = bodies_[i];
         if (phase_ == Phase::Countdown) {
             // Filling them puts the pressure on. A metal that cannot be welded has cracks along every seam
-            if (T >= -5 && T - kDt < -5) for (int k = 0; k < int(r_.parts.size()); ++k) {
+            if (T >= -5 && T - kDt < -5) for (int k = 0; k < main_; ++k) {
                 const Material& m = *R_.parts[size_t(k)].w.m;
                 if (m.welds || r_.parts[size_t(k)].kind != Kind::Tank) continue;
                 end(false, r_.parts[size_t(k)].name + " cracked along its welds", m.name + " cracks when it is welded. The tank came up to pressure and the seams let go before the engines could start. It needs another metal.", k);
@@ -657,7 +907,7 @@ void TestFlight::step() {
         // Engines that fire into their own rocket cut through it like a torch
         if (ours && lit_) {
             int hit = -1;
-            for (const Motor& m : pieces_[i].motors) if (m.throttle > 0.4 && m.part < pieces_[i].last) hit = std::max(hit, m.part + 1);
+            for (const Motor& m : pieces_[i].motors) if (m.side < 0 && m.throttle > 0.4 && m.part < pieces_[i].last) hit = std::max(hit, m.part + 1);
             if (hit >= 0 && (torch_ += kDt) > 1.2) {
                 end(false, r_.parts[size_t(hit)].name + " was burned through", "The " + R_.parts[size_t(hit - 1)].e.name + " above it fires right into it, at more than 3,000 °C. Engines need open space under them: put them at the bottom, or a stage separator in between.", hit);
                 split(i, hit, " burned through");
@@ -704,7 +954,7 @@ void TestFlight::step() {
         b->spin += Vec3{sum_.turn.x / b->inertiaSide, sum_.turn.y / b->inertiaRoll - b->spin.y * 0.2, sum_.turn.z / b->inertiaSide} * kDt;
         const double w = length(b->spin);
         if (w > 1e-9) b->rot = normalize(b->rot * axisAngle(b->spin / w, w * kDt));
-        if (int(std::round(time_ / kDt)) % 5 == 0 && (b->dynamicPressure > 60 || b->gLoad > 0.3)) { check(i, s); if (bodies_[i].status == BodyStatus::Destroyed) continue; }
+        if (int(std::round(time_ / kDt)) % 5 == 0 && (b->dynamicPressure > 60 || b->gLoad > 0.3)) { const size_t held = pieces_[i].sides.size(); beside(i, s); if (pieces_[i].sides.size() == held) check(i, s); if (bodies_[i].status == BodyStatus::Destroyed) continue; }
         if (h < 400) ground(i);
         b = &bodies_[i];
         if (!b->active() || !pieces_[i].ours) continue;

@@ -73,6 +73,13 @@ inline Quat nlerp(const Quat& a, Quat b, double t) {
     if (a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z < 0) b = {-b.w, -b.x, -b.y, -b.z};
     return normalize(Quat{lerp(a.w, b.w, t), lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.z, b.z, t)});
 }
+// The shortest turn that brings unit vector a to unit vector b.
+inline Quat fromTo(const Vec3& a, const Vec3& b) {
+    const double d = dot(a, b);
+    if (d < -0.999999) return axisAngle(anyPerpendicular(a), kPi);
+    const Vec3 c = cross(a, b);
+    return normalize(Quat{1 + d, c.x, c.y, c.z});
+}
 // Orientation whose +Y axis is `nose` and whose +Z axis is as close to `belly` as possible.
 inline Quat lookAlong(const Vec3& nose, const Vec3& belly) {
     const Vec3 Y = normalize(nose);

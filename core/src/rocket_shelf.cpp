@@ -43,9 +43,9 @@ std::function<void(Part&)> jets(double n, const char* kind, bool down, double fu
 // Small engines of our own making, worked out by formula, for rockets that no real one in the list is small enough for
 struct Own { const char *id, *name, *say; OwnEngine e; };
 const Own kOwn[] = {
-    {"own-k", "Small kerosene engine", "A simple engine for a small rocket. Several together lift a lot.", {Fluid::Kerosene, true, 80, 14, 240, 2.4}},
-    {"own-ks", "Small kerosene space engine", "Light and thrifty. Good for pushing a small satellite the last stretch.", {Fluid::Kerosene, true, 100, 100, 90, 2.5}},
-    {"own-ms", "Small methane space engine", "A bit stronger than the small kerosene one, and burns cleaner.", {Fluid::Methane, true, 90, 120, 120, 3.4}},
+    {"own-k", "Small kerosene engine", "A simple engine for a small rocket. Several together lift a lot.", {Fluid::Kerosene, true, 80, 14, 240, 2.4, {}}},
+    {"own-ks", "Small kerosene space engine", "Light and thrifty. Good for pushing a small satellite the last stretch.", {Fluid::Kerosene, true, 100, 100, 90, 2.5, {}}},
+    {"own-ms", "Small methane space engine", "A bit stronger than the small kerosene one, and burns cleaner.", {Fluid::Methane, true, 90, 120, 120, 3.4, {}}},
 };
 struct Say { const char *id, *say; };
 const Say kSay[] = {

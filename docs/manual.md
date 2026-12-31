@@ -66,6 +66,9 @@ Two ways to work, and you can switch at any time:
 
 Click a part and a screen shows everything that could go there, with pictures, weight and push. Its settings are on the right: size, metal, how thick the wall is, how it is stiffened. A red Delete sits right beside the part. Drag a part off onto the shelf to take it away, or press a + to put something in between.
 
+- **Anything can hang on the side.** Pick a part and press "Hang something beside it": a booster, a tank that feeds the engines, a single engine, a pod, or a copy of the part. Drag it up, down and around the hull. The panel on the left sets how many, the angles, the gap, the struts, and when it falls off. If it is uneven, the engines have to push against it, and too uneven tips over.
+- **Any shape.** "Shape it by hand" puts blue points on the side of a part. Pull them. Weight, strength, room inside, drag and heat follow.
+- **Open an engine.** Choose "Design your own" and open it: chamber, cooling channels, injector and pumps. A wall that gets too hot melts, and the window says why.
 - **Real pieces.** Under Real are whole stages of the Saturn V, Atlas V, Delta IV and others, with the weight that was published for them. Change one, and its weight becomes our estimate.
 - **Engines that do not fit** hang on brackets outside, and cost weight and drag.
 - **Nothing is decided beforehand.** A test flight compares every wall with what it carries at that moment, 50 times a second. Where one gives way, the rocket comes apart there, and you read which part it was, what it had to carry and what it could take. If there is a crew, the escape engines try to save it.
@@ -78,13 +81,14 @@ Click a part and a screen shows everything that could go there, with pictures, w
 
 Drag beside the rocket to turn, wheel to zoom, right drag to look higher or lower. Ctrl Z takes anything back. **Sound on** at the top turns the sound of parts locking on off. In a test flight, V changes the view, F the speed, X colours the loads, R flies again and Esc goes back.
 
-What is worked out and how well it fits real rockets is in [docs/physics.md](physics.md). Not in it yet: rockets strapped to the side, stages that land, and flying your own rocket on the missions with a crew.
+What is worked out and how well it fits real rockets is in [docs/physics.md](physics.md). Not in it yet: stages that land, and flying your own rocket on the missions with a crew.
 
 A design is a small text file. **As text** in the builder copies it, and `salvus --build my-rocket.json` opens one. A script or an AI can use the same file without a window:
 
 ```
 salvus_cli rocket small --print > my-rocket.json   # a ready-made design to change
 salvus_cli rocket my-rocket.json --fly 10          # all numbers, every problem and ten test flights, as JSON
+salvus_cli rockets --fly 1 < designs.txt           # many designs, one on each line, one line of JSON back for each
 salvus_cli parts                                   # pieces of real rockets with their published weights and sources
 ```
 

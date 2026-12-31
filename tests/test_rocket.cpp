@@ -123,7 +123,7 @@ TEST_CASE("builder: engines worked out from equations match real ones") {
     struct { const char* id; double bar; } real[] = {{"rd191", 258}, {"f1", 70}, {"be4", 140}, {"rs25", 206}, {"j2", 52.6}};
     for (const auto& k : real) for (const Engine& e : engines()) if (e.id == k.id) {
         Part p = make(Kind::Engines, 4);
-        p.engine = "custom"; p.own = {e.fuel, false, k.bar, e.ratio, 200, e.mix};
+        p.engine = "custom"; p.own = {e.fuel, false, k.bar, e.ratio, 200, e.mix, {}};
         CAPTURE(k.id);
         CHECK(engineOf(p).isp == doctest::Approx(e.isp).epsilon(0.06));
     }
@@ -239,7 +239,7 @@ TEST_CASE("builder: anything goes. Twenty engines, twenty thrusters, a hundred s
 
     Rocket h = ready("salvus");
     Part& bay = part(h, "p9");
-    bay.n = 120; bay.engine = "custom"; bay.own = {Fluid::Methane, false, 200, 20, 60, 3.6}; bay.d = 12;
+    bay.n = 120; bay.engine = "custom"; bay.own = {Fluid::Methane, false, 200, 20, 60, 3.6, {}}; bay.d = 12;
     const Report H = analyze(h);
     CHECK(H.stages[0].count == 120);
     if (H.canFly()) CHECK(fly(h).ending().over);
@@ -292,4 +292,368 @@ TEST_CASE("builder: the same flight twice is the same flight") {
     CHECK(length(a.bodies()[0].pos - b.bodies()[0].pos) == 0);
 }
 
+}  // namespace salvus::rocket
+
+// ---- Branches: stacks that hang beside the main one ----
+
+namespace salvus::rocket {
+namespace {
+// A small stack that can push itself: tanks and engines in the main rocket's own style
+Branch booster(const Rocket& r, std::vector<double> angles) {
+    Branch b;
+    b.id = "b1"; b.on = r.parts.back().id; b.angles = std::move(angles);
+    Part nose = make(Kind::Nose, 3), fuel = make(Kind::Tank, 3, Fluid::Methane), ox = make(Kind::Tank, 3, Fluid::Oxygen), engine = make(Kind::Engines, 3);
+    nose.cargo = 0; fuel.L = 3; ox.L = 4; engine.engine = "sv-b"; engine.n = 1;
+    b.parts = {nose, fuel, ox, engine};
+    return b;
+}
+}  // namespace
+
+TEST_CASE("branches: the file keeps them, and old files stay as they were") {
+    Rocket r = ready("salvus");
+    CHECK(write(r).find("branches") == std::string::npos);
+    CHECK(write(r).find("salvus-rocket/1") != std::string::npos);
+    Branch b = booster(r, {0, 77, 180});
+    b.at = 0.25; b.lean = 3; b.drop = Branch::Time; b.dropT = 60; b.feed = true;
+    r.branches = {b};
+    tidy(r);
+    Rocket back;
+    std::string error;
+    REQUIRE(read(write(r), back, error));
+    CHECK(write(r).find("salvus-rocket/2") != std::string::npos);
+    CHECK(same(r, back));
+    REQUIRE(back.branches.size() == 1);
+}
+
+TEST_CASE("branches: nothing can hang on itself or on nothing") {
+    Rocket r = ready("salvus");
+    Branch a = booster(r, {0}), b = booster(r, {0});
+    tidy(r);
+    a.on = "b2-1"; b.id = "b2"; b.on = "nowhere";
+    r.branches = {a, b};
+    tidy(r);
+    CHECK(r.branches[0].on == r.parts.back().id);
+    CHECK(r.branches[1].on == r.parts.back().id);
+    std::vector<std::string> ids;
+    for (const Part& p : r.parts) ids.push_back(p.id);
+    for (const Branch& q : r.branches) for (const Part& p : q.parts) ids.push_back(p.id);
+    std::sort(ids.begin(), ids.end());
+    CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end());
+}
+
+TEST_CASE("branches: weight and balance point") {
+    Rocket r = ready("salvus");
+    const Report plain = analyze(r);
+    CHECK(length(Vec3{plain.balance.x, 0, plain.balance.z}) < 1e-9);
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    const Report two = analyze(r);
+    CHECK(two.mass == doctest::Approx(plain.mass + 2 * two.branches[0].kg()));
+    CHECK(std::abs(two.balance.x) < 1e-6);
+    CHECK(two.balance.y < plain.balance.y);                    // heavy things low down
+    r.branches[0].angles = {0};
+    const Report one = analyze(r);
+    const double away = 3 + 0.3 + 1.5;                         // both radii and the gap
+    CHECK(one.balance.x == doctest::Approx(away * one.branches[0].kg() / one.mass).epsilon(1e-6));
+    // A branch on a branch comes along with every copy
+    r.branches[0].angles = {0, 120, 240};
+    Branch pod = booster(r, {0, 180});
+    pod.id = "pod"; pod.on = r.branches[0].parts[1].id;
+    r.branches.push_back(pod);
+    tidy(r);
+    CHECK(analyze(r).branches[1].seats.size() == 6);
+}
+
+TEST_CASE("branches: side boosters lift more, drop when empty, and tanks can feed the core") {
+    Rocket r = ready("salvus");
+    const Report plain = analyze(r);
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    const Report boosted = analyze(r);
+    REQUIRE(boosted.climb.any);
+    CHECK(boosted.climb.ok);
+    CHECK(boosted.climb.left > plain.climb.left);              // more fuel spare in orbit
+    REQUIRE(boosted.climb.gone.size() == 1);
+    CHECK(boosted.climb.gone[0] > 20);
+    CHECK(boosted.climb.gone[0] < boosted.climb.drops[0].t);
+    // What stands on the pad, minus everything burnt and dropped, is what arrives: nothing appears or vanishes
+    for (size_t i = 1; i < boosted.climb.track.size(); ++i) CHECK(boosted.climb.track[i].m <= boosted.climb.track[i - 1].m + 1e-6);
+    const Moment &end = boosted.climb.track.back(), &endPlain = plain.climb.track.back();
+    CHECK(end.stage == endPlain.stage);
+    CHECK(end.m + end.used == doctest::Approx(endPlain.m + endPlain.used).epsilon(1e-3));
+    // The same boosters that never let go have to be carried until the stage drops
+    r.branches[0].drop = Branch::Never;
+    CHECK(analyze(r).climb.left < boosted.climb.left);
+    // Tanks without an engine burn only if they may feed the core
+    r.branches[0].drop = Branch::Empty;
+    r.branches[0].parts.pop_back();
+    tidy(r);
+    CHECK(analyze(r).branches[0].use == 0);
+    CHECK(analyze(r).climb.gone[0] == doctest::Approx(analyze(r).climb.drops[0].t).epsilon(0.02));
+    r.branches[0].feed = true;
+    const Report fed = analyze(r);
+    CHECK(fed.branches[0].use > 1000);
+    CHECK(fed.climb.gone[0] > 0);
+    CHECK(fed.climb.gone[0] < fed.climb.drops[0].t);
+}
+
+TEST_CASE("branches: one side only tips it over, and thin struts tear") {
+    Rocket r = ready("salvus");
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    const Report even = analyze(r);
+    CHECK(even.tip < 1e-6);
+    CHECK_FALSE(has(even, "tips over"));
+    r.branches[0].angles = {0, 120, 240};
+    CHECK(analyze(r).tip < 1e-6);
+    // A heavy load on one side: the balance point leaves the middle by more than the engines can lean
+    r.branches[0].angles = {0};
+    r.branches[0].drop = Branch::Never;
+    r.branches[0].gap = 8;
+    r.branches[0].parts.pop_back();
+    r.branches[0].parts[1].L = r.branches[0].parts[2].L = 20;
+    const Report odd = analyze(r);
+    CHECK(odd.tip > 1);
+    CHECK(has(odd, "tips over"));
+    CHECK(odd.state == Report::Stop);
+    // Half the metal, twice the stress
+    r = ready("salvus");
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    const double before = analyze(r).branches[0].strut;
+    r.branches[0].join.area /= 2;
+    CHECK(analyze(r).branches[0].strut == doctest::Approx(2 * before).epsilon(0.02));
+    r.branches[0].join.area = 0.1;
+    CHECK(has(analyze(r), "tears off"));
+}
+
+TEST_CASE("branches: their own walls have to hold too") {
+    Rocket r = ready("salvus");
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    for (Part& p : r.branches[0].parts) p.wall.t = 0.2;
+    const Report thin = analyze(r);
+    CHECK(thin.branches[0].built.breaks >= 0);
+    CHECK(has(thin, "On Side booster"));
+    const Rocket good = lightest(r);                                     // and the builder can size them like all others
+    const Report R = analyze(good);
+    CHECK(R.branches[0].built.breaks < 0);
+    for (const Built& o : R.branches[0].built.parts) for (const Check& c : o.checks) CHECK(c.ratio > 0.97);
+}
+
+namespace {
+size_t dropped(const TestFlight& f, const char* words) { size_t n = 0; for (const Event& e : f.events()) n += e.text.find(words) != std::string::npos; return n; }
+}
+
+TEST_CASE("branches: a test flight with side boosters") {
+    Rocket r = ready("salvus");
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    r = lightest(r);
+    const Report R = analyze(r);
+    const TestFlight f = fly(r);
+    INFO(f.ending().title, " ", f.ending().text);
+    CHECK(f.ending().ok);
+    CHECK(dropped(f, "Side booster drops") == 2);
+    for (const Event& e : f.events()) if (e.text == "Side booster drops") CHECK(e.time - TestFlight::kCountdown == doctest::Approx(R.climb.gone[0]).epsilon(0.08));
+    CHECK(f.pieces().size() == 4);                                        // both boosters, the first stage, and what is in orbit
+}
+
+TEST_CASE("branches: nothing jumps when a booster lets go") {
+    Rocket r = ready("salvus");
+    r.branches = {booster(r, {0})};                                       // one side only, so the balance point moves
+    r.branches[0].drop = Branch::Time; r.branches[0].dropT = 15;
+    tidy(r);
+    r = lightest(r);
+    TestFlight f(r, analyze(r), 1);
+    auto nose = [&] { const Body& b = f.bodies()[0]; return b.pos + b.rot.rotate(Vec3{0, 40 - b.cg, 0} - f.pieces()[0].off); };
+    Vec3 was = nose();
+    while (f.clock() < 17 && !f.ending().over) {
+        f.step();
+        const Vec3 now = nose();
+        CHECK(length(now - was - f.bodies()[0].vel * TestFlight::kStep) < 0.3);
+        was = now;
+    }
+    CHECK(f.pieces().size() == 2);
+}
+
+TEST_CASE("branches: weak struts tear in flight, and wild designs do not crash the program") {
+    Rocket r = ready("salvus");
+    r.branches = {booster(r, {0, 180})};
+    r.branches[0].join.area = 0.3; r.branches[0].join.n = 1;
+    tidy(r);
+    const TestFlight weak = fly(r);
+    CHECK_FALSE(weak.ending().ok);
+    CHECK(dropped(weak, "tears off") >= 1);
+    uint32_t dice = 5;
+    auto roll = [&] { dice = dice * 1664525u + 1013904223u; return (dice >> 8) / double(1 << 24); };
+    for (int k = 0; k < 12; ++k) {
+        r = ready("small");
+        for (int n = 0; n < 3; ++n) {
+            std::vector<double> angles;
+            for (int z = 0; z <= int(roll() * 4); ++z) angles.push_back(roll() * 360);
+            Branch b = booster(r, angles);
+            b.id = "b" + std::to_string(n); b.on = r.parts[size_t(roll() * double(r.parts.size()))].id; b.at = roll(); b.lean = roll() * 180 - 90; b.gap = roll() * 3;
+            b.feed = roll() < 0.4; b.drop = Branch::When(int(roll() * 3)); b.dropT = roll() * 100; b.join.area = roll() * 60;
+            while (b.parts.size() > 1 && roll() < 0.4) b.parts.erase(b.parts.begin() + long(roll() * double(b.parts.size())));
+            r.branches.push_back(b);
+        }
+        tidy(r);
+        const Report R = analyze(r);
+        TestFlight f(r, R, uint64_t(k + 1));
+        for (int z = 0; z < 6000; ++z) f.step();
+        for (const Body& b : f.bodies()) { REQUIRE(std::isfinite(b.pos.x + b.pos.y + b.pos.z)); REQUIRE(std::isfinite(b.spin.x)); REQUIRE(b.mass > 0); }
+    }
+}
+
+// ---- Engines designed from the inside ----
+
+namespace {
+// The Space Shuttle's engine at 109 %. Sizes: JPC2012_b (iris.uniroma1.it) and NTRS 19730023075
+OwnEngine shuttle() {
+    OwnEngine e;
+    e.fuel = Fluid::Hydrogen; e.pc = 225.9; e.ratio = 69; e.throat = 261.75; e.mix = 6.03;
+    auto& in = e.inside;
+    in.on = true; in.cycle = OwnEngine::Staged; in.lstar = 0.9; in.contraction = 2.96; in.channels = 390; in.width = 1.02; in.depth = 2.64; in.wall = 0.71;
+    in.coolShare = 20; in.coolTo = 5; in.rpm = 28000; in.kPump = 0.75; in.helper = true;
+    return e;
+}
+}  // namespace
+
+TEST_CASE("engine inside: the Shuttle engine comes out like the real one") {
+    const InsideReport o = lookInside(shuttle(), 3);
+    CHECK(o.throatHeat == doctest::Approx(160e6).epsilon(0.1));          // W/m2
+    CHECK(o.coolDrop > 60);                                              // bar, published 66 to 88, ours is somewhat high
+    CHECK(o.coolDrop < 115);
+    CHECK(o.wallT > 850);                                                // K, published 850 to 1030
+    CHECK(o.wallT < 1050);
+    CHECK(o.engine.isp == doctest::Approx(452.3).epsilon(0.02));
+    CHECK(o.engine.vac == doctest::Approx(2279000).epsilon(0.05));
+    CHECK(o.engine.mass == doctest::Approx(3177).epsilon(0.25));
+    CHECK(o.fed);
+    for (const Note& n : o.wrong) CHECK_MESSAGE(!n.stop, n.title);
+}
+
+TEST_CASE("engine inside: the RL10 and the F-1 stay whole, like the real ones") {
+    // RL10A-3-3A: tubes, throat, wall and what the jacket does from NTRS 19970010379. How deep the tubes are is not published
+    OwnEngine e;
+    e.fuel = Fluid::Hydrogen; e.pc = 32.7; e.ratio = 61; e.throat = 125.5; e.mix = 5;
+    auto& in = e.inside;
+    in.on = in.tubes = true; in.cycle = OwnEngine::Expander; in.lstar = 0.95; in.contraction = 4.31; in.channels = 180; in.width = 1.53; in.depth = 3; in.wall = 0.33;
+    in.liner = "steel"; in.coolTo = 61; in.rpm = 13000;
+    const InsideReport small = lookInside(e, 3);
+    CHECK(small.heat == doctest::Approx(8.43e6).epsilon(0.2));            // 7994 BTU/s
+    CHECK(small.coolDrop == doctest::Approx(16.7).epsilon(0.2));          // 242 psi
+    CHECK(small.coolantOut - 50 == doctest::Approx(191).epsilon(0.2));    // warms by 344 R
+    CHECK(small.wallT < 1100);                                            // 1042 K predicted at start
+    for (const Note& n : small.wrong) CHECK_MESSAGE(!n.stop, n.title);
+    // F-1: 178 tubes, 70 % of the fuel, down one tube and up the next (enginehistory.org RPE08.12). Tube depth and film are our guess
+    OwnEngine f;
+    f.fuel = Fluid::Kerosene; f.pc = 68; f.ratio = 16; f.throat = 889; f.mix = 2.27;
+    auto& big = f.inside;
+    big.on = big.tubes = true; big.lstar = 1.22; big.contraction = 1.3; big.channels = 178; big.width = 14.8; big.depth = 16; big.wall = 0.46; big.liner = "in718";
+    big.coolShare = 70; big.coolTo = 10; big.passes = 2; big.rpm = 5500; big.film = 3;
+    const InsideReport one = lookInside(f, 4);
+    CHECK(one.throatHeat == doctest::Approx(16.3e6).epsilon(0.15));       // 10 BTU/in2 s, DTIC ADA410860
+    CHECK(one.engine.vac == doctest::Approx(7770000).epsilon(0.05));
+    CHECK(one.engine.isp == doctest::Approx(304).epsilon(0.03));
+    for (const Note& n : one.wrong) CHECK_MESSAGE(!n.stop, n.title);
+}
+
+TEST_CASE("engine inside: bad choices fail for their own reason") {
+    auto fails = [](const OwnEngine& e, const char* words, double bar = 3) { for (const Note& n : lookInside(e, bar).wrong) if (n.title.find(words) != std::string::npos) return true; return false; };
+    OwnEngine e = shuttle();
+    e.inside.cooled = false;                  CHECK(fails(e, "melts"));
+    e = shuttle(); e.inside.liner = "in718";  CHECK(fails(e, "melts"));              // strong, but it does not let the heat through
+    e = shuttle(); e.inside.channels = 900;   CHECK(fails(e, "do not fit"));
+    e = shuttle(); e.inside.width = 1.7; e.inside.wall = 0.3;      CHECK(fails(e, "tears over"));
+    e = shuttle(); e.inside.helper = false;   CHECK(fails(e, "boils inside the pump"));
+    e = shuttle(); e.inside.cycle = OwnEngine::Expander;           CHECK(fails(e, "too weak"));      // no real engine runs this pressure on wall heat alone
+    e = shuttle(); e.inside.cycle = OwnEngine::Pressure;           CHECK(fails(e, "tanks cannot push"));
+    e.pc = 8;                                 CHECK_FALSE(fails(e, "tanks cannot push", 20));
+}
+
+TEST_CASE("engine inside: any numbers give an answer, and the file keeps them") {
+    Rocket r = ready("small");
+    Part& p = part(r, "p4");
+    p.own.inside.on = true; p.own.inside.film = 7; p.own.inside.tubes = true; p.own.inside.cycle = OwnEngine::Expander;
+    tidy(r);
+    Rocket back;
+    std::string error;
+    REQUIRE(read(write(r), back, error));
+    CHECK(part(back, "p4").own == p.own);
+    uint32_t dice = 7;
+    auto roll = [&](double lo, double hi) { dice = dice * 1664525u + 1013904223u; return lo * std::pow(hi / lo, (dice >> 8) / double(1 << 24)); };
+    for (int k = 0; k < 400; ++k) {
+        p.own.fuel = Fluid(1 + k % 3); p.own.pc = roll(5, 400); p.own.ratio = roll(3, 400); p.own.throat = roll(5, 2000); p.own.mix = roll(0.5, 10);
+        auto& in = p.own.inside;
+        in.cycle = OwnEngine::Cycle(k % 4); in.lstar = roll(0.1, 10); in.contraction = roll(1.2, 20); in.bell = roll(40, 150); in.injector = roll(1, 100); in.film = roll(0.1, 40); in.cooled = k % 7; in.tubes = k % 2;
+        in.channels = roll(4, 3000); in.width = roll(0.2, 50); in.depth = roll(0.2, 100); in.wall = roll(0.1, 50); in.coolShare = roll(1, 100); in.coolTo = roll(1.05, 400); in.rpm = roll(500, 200000);
+        tidy(r);
+        const InsideReport o = lookInside(p.own, 3);
+        for (double v : {o.engine.vac, o.engine.isp, o.engine.mass, o.engine.len, o.wallT, o.coolDrop, o.power, o.suction, o.wallStress}) REQUIRE(std::isfinite(v));
+        REQUIRE(o.engine.vac > 0); REQUIRE(o.engine.isp > 0); REQUIRE(o.engine.isp < 500); REQUIRE(o.engine.mass > 0);
+    }
+}
+
+// ---- Shapes drawn by hand ----
+
+TEST_CASE("shapes: volume, wall and the file") {
+    Rocket r = ready("salvus");
+    const Report plain = analyze(r);
+    Part& t = part(r, "p8");
+    t.shape = {{0, 1}, {1, 1}};                                          // a drawn cylinder is the same cylinder
+    tidy(r);
+    const Report same1 = analyze(r);
+    CHECK(same1.mass == doctest::Approx(plain.mass).epsilon(1e-6));
+    CHECK(same1.climb.left == doctest::Approx(plain.climb.left).epsilon(1e-6));
+    CHECK(same1.shapeDrag == doctest::Approx(0).epsilon(1e-9));
+    // A ball: 4/3 pi r3 inside, 4 pi r2 of wall
+    Rocket ball;
+    Part b = make(Kind::Tank, 4, Fluid::Oxygen);
+    b.L = 4;
+    for (int k = 0; k <= 38; ++k) { const double a = kPi * k / 38; b.shape.push_back({(1 - std::cos(a)) / 2, std::sin(a)}); }
+    ball.parts = {b, make(Kind::Engines, 4)};
+    tidy(ball);
+    const Report B = analyze(ball);
+    CHECK(B.parts[0].cap / 1141 / 0.97 == doctest::Approx(4 / 3.0 * kPi * 8).epsilon(0.01));
+    CHECK(B.parts[0].area == doctest::Approx(4 * kPi * 4).epsilon(0.01));
+    CHECK_FALSE(B.parts[0].tooShort);
+    Rocket back;
+    std::string error;
+    REQUIRE(read(write(ball), back, error));
+    CHECK(same(ball, back));
+    CHECK(back.parts[0].shape.size() == ball.parts[0].shape.size());
+}
+
+TEST_CASE("shapes: a thin waist breaks, a blunt nose costs fuel") {
+    Rocket r = ready("salvus");
+    const Report plain = analyze(r);
+    Part& t = part(r, "p8");
+    t.shape = {{0, 1}, {0.5, 0.25}, {1, 1}};
+    tidy(r);
+    const Report waist = analyze(r);
+    CHECK(waist.parts[7].cap < plain.parts[7].cap);
+    CHECK(waist.parts[7].worst < plain.parts[7].worst * 0.7);
+    r = ready("saturn");
+    const Report slim = analyze(r);
+    r.parts[0].shape = {{0, 1}, {0.99, 1}, {1, 0.1}};                    // flat like a coin
+    tidy(r);
+    const Report blunt = analyze(r);
+    CHECK(blunt.shapeDrag > 5);
+    CHECK(blunt.climb.lostDrag > slim.climb.lostDrag * 1.5);
+}
+
+TEST_CASE("shapes: any drawing gives an answer") {
+    Rocket r = ready("salvus");
+    uint32_t dice = 11;
+    auto roll = [&] { dice = dice * 1664525u + 1013904223u; return (dice >> 8) / double(1 << 24); };
+    for (int k = 0; k < 60; ++k) {
+        for (Part& p : r.parts) { p.shape.clear(); p.smooth = k % 2; for (int n = int(roll() * 8); n > 0; --n) p.shape.push_back({roll(), roll() < 0.15 ? 0 : roll()}); }
+        tidy(r);
+        const Report R = analyze(r);
+        REQUIRE(std::isfinite(R.mass)); REQUIRE(std::isfinite(R.climb.left)); REQUIRE(std::isfinite(R.shapeDrag));
+        for (const Built& o : R.parts) { REQUIRE(std::isfinite(o.worst)); REQUIRE(o.dry > 0); REQUIRE(o.R > 0); }
+    }
+}
 }  // namespace salvus::rocket

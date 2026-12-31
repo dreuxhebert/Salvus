@@ -6,6 +6,7 @@
 #pragma once
 #include <array>
 #include <string>
+#include <utility>
 #include <vector>
 #include "salvus/math.hpp"
 
@@ -53,6 +54,7 @@ struct Engine {
 };
 struct Thruster { const char *id, *name; double push, isp, mass, d, len; const char* note; };     // N in space, s, kg, m, m
 
+const std::vector<std::pair<std::string, std::string>>& liners();              // id and name of the metals for a chamber wall
 const std::vector<Material>& materials();
 const std::vector<Shield>& shields();
 const std::vector<Engine>& engines();
@@ -89,6 +91,23 @@ struct OwnEngine {
     Fluid fuel = Fluid::Methane;
     bool simple = false;                               // a gas generator instead of staged pumps
     double pc = 100, ratio = 30, throat = 200, mix = 3.6;      // bar, , mm, 
+    enum Cycle { Pressure, Generator, Staged, Expander };      // what drives the pumps: nothing, a side burner, all the gas, heat from the wall
+    struct Inside {
+        bool on = false;                               // off: the short formula, as in older files
+        Cycle cycle = Generator;
+        double lstar = 1.1, contraction = 2.5;         // m of chamber volume over throat area, chamber over throat area
+        double bell = 80;                              // % of the length of a plain 15 degree cone
+        double injector = 20, film = 0;                // % of the chamber pressure lost there, % of the fuel sprayed along the wall
+        bool cooled = true;
+        bool tubes = false;                            // round tubes side by side instead of channels milled into one wall
+        std::string liner = "copper";                  // see liners()
+        double channels = 200, width = 1.2, depth = 4.5, wall = 0.8;     // mm: size of each channel at the throat, and metal between it and the flame
+        double coolShare = 100, coolTo = 8;            // % of the fuel that goes through them, and how far down the bell, as a nozzle ratio
+        double passes = 1;                             // 2: down through every other channel and back up through the rest
+        double rpm = 15000, kPump = 0.7;               // turns a minute of the pumps, share of their power that ends up as pressure
+        bool helper = false;                           // a slow pump in front, so that the fast one gets enough pressure to start with
+        bool operator==(const Inside&) const = default;
+    } inside;
     bool operator==(const OwnEngine&) const = default;
 };
 enum class Kind { Capsule, Nose, Bay, Tank, Ring, Separator, Engines };
@@ -97,6 +116,9 @@ struct Part {
     std::string id, name;
     std::string real;                                  // piece of a real rocket it was taken from, see realParts()
     double d = 4, L = 4;                               // m
+    struct Point { double at = 0, r = 1; bool operator==(const Point&) const = default; };     // 0: lower end, 1: upper end. Radius as a share of d / 2
+    std::vector<Point> shape;                          // the side of the part, drawn by hand from the bottom up. Empty: the usual form of its kind
+    bool smooth = true;                                // a curve through the points, or straight lines
     Wall wall;
     double cork = 0;                                   // mm of heat layer outside
     // tank
@@ -121,14 +143,34 @@ struct Plan {
     bool warm = false;                                 // the denser air over a tropical coast
     bool operator==(const Plan&) const = default;
 };
+// Anything that hangs beside the main stack: a booster, a tank, one engine. It is a small stack of the same parts.
+struct Branch {
+    std::string id, name = "Side booster";
+    std::string on;                                    // id of the part that holds it, in the main stack or in an earlier branch
+    double at = 0;                                     // where its lower end sits along that part, 0: lower end, 1: upper end
+    std::vector<double> angles{0, 180};                // degrees around the rocket, one copy at each. They need not be even
+    double gap = 0.3, lean = 0, roll = 0;              // m between the hulls, degrees outward, degrees around itself
+    struct Join {
+        std::string mat = "7075";
+        double area = 20, n = 3;                       // cm2 of metal in each strut, struts at each end
+        bool operator==(const Join&) const = default;
+    } join;
+    enum When { Never, Empty, Time } drop = Empty;
+    double dropT = 120;                                // s after liftoff, for Time
+    bool feed = false;                                 // its tanks also feed the engines of the stage that holds it
+    std::vector<Part> parts;                           // from the nose down
+    bool operator==(const Branch&) const = default;
+};
 struct Rocket {
     std::string name = "My rocket", note;
     Plan plan;
     std::vector<Material> own;                         // materials somebody made up
     std::vector<Part> parts;                           // from the nose down
+    std::vector<Branch> branches;                      // what hangs beside them
 };
 bool same(const Rocket& a, const Rocket& b);
 
+std::vector<std::pair<double, double>> sideOf(const Part& p);          // the drawn side as many short lines: m above its lower end, radius in m. Empty without a shape
 Part make(Kind k, double d, Fluid fluid = Fluid::Oxygen);
 struct Ready { const char *id, *name, *note; };
 const std::vector<Ready>& readyMade();
@@ -142,7 +184,7 @@ bool read(const std::string& text, Rocket& out, std::string& error);
 void tidy(Rocket& r);                                  // whole counts, limits, ids that are all different
 
 const Material& materialOf(const Rocket& r, const std::string& id);
-Engine engineOf(const Part& p);
+Engine engineOf(const Part& p, double tankBar = 3);
 const Thruster& thrusterOf(const Part& p);
 const char* name(Kind k);
 std::string about(const Part& p);                      // what it does, in plain words
@@ -169,9 +211,30 @@ struct Check {
     bool broke = false;
 };
 struct Fail { double t = -1; bool burst = false; double load = 0, can = 0; const char* how = ""; };     // MPa or kN/m
+struct Fix { enum What { None, Size, Balance, Foam, Length, Shield, Cork, MoreEngines, Widen } what = None; double value = 0; int stage = 0; };
+struct Note {
+    bool stop = false;                 // it will not work, or only a warning
+    bool blocks = false;               // cannot even be built, so it cannot fly
+    std::string part, title, text;
+    Fix fix;
+};
+struct InsideReport {                  // an own engine, worked out from its inside
+    Engine engine;
+    std::vector<Item> items;                           // what it weighs, piece by piece
+    double burnt = 1;                                  // share of the flame that is done before the throat
+    double throatHeat = 0, heat = 0;                   // W/m2 at the worst place, W in all
+    double wallT = 0, wallLimit = 0, hotAt = 0;        // K, K, m behind the throat
+    double wallStress = 0;                             // load over what the hot wall can take
+    double coolantOut = 0, coolantWall = 0, sootLimit = 0, coolDrop = 0, ribs = 0;     // K, K, K, bar, mm between two channels
+    double power = 0, turbine = 1, pumpFuel = 0, pumpOx = 0, thrown = 0;       // W, pressure ratio, bar, bar, kg/s overboard
+    double suction = 0, needsTank = 0;                 // above 1: the pump boils its oxygen. bar for an engine without pumps
+    bool fed = true;
+    std::vector<Note> wrong;
+};
 struct Built {                         // one part, worked out
     int stage = 1;                                     // 1 is the lowest
-    double y0 = 0, y1 = 0, R = 0, top = 0;             // m, top: radius at the upper end
+    double y0 = 0, y1 = 0, R = 0, top = 0;             // m, R: the widest radius, top: at the upper end
+    double low = 0, waist = 0, steep = 1;              // m at the lower end, m where it is narrowest under load, cosine of its steepest slope
     std::vector<Item> items;
     double dry = 0, prop = 0, cap = 0, cargo = 0, jetFuel = 0;          // kg. jetFuel is part of dry
     double T = 293, area = 0, ends = 0;                // K, m2, m of wall over the round ends
@@ -201,6 +264,8 @@ struct Stage {
 struct Moment {                        // one look at the climb
     double t, h, v, va, vr, vh, q, M, g, F, Dg, m, used, p, T, rho, down, tilt;
     int stage;
+    struct Side { double m, F; bool on; };             // kg and N of all copies of one branch
+    std::vector<Side> sides = {};
 };
 struct Climb {
     bool any = false, ok = false, noLift = false, fell = false;
@@ -209,23 +274,22 @@ struct Climb {
     int stage = 0;
     struct Drop { double t, h, v; };
     std::vector<Drop> drops;
+    std::vector<double> gone;          // s when each branch lets go, -1: it stays
     std::vector<Moment> track;
-};
-struct Fix { enum What { None, Size, Balance, Foam, Length, Shield, Cork, MoreEngines, Widen } what = None; double value = 0; int stage = 0; };
-struct Note {
-    bool stop = false;                 // it will not work, or only a warning
-    bool blocks = false;               // cannot even be built, so it cannot fly
-    std::string part, title, text;
-    Fix fix;
 };
 struct Load { double t, F, M, outside, head; };        // N, Nm, Pa, Pa: what one part carries at one moment
 struct Entry { double heat = 0, g = 0, back = 290, surface = 290, worn = 0; };         // W/m2, , K, K, mm
+struct Hung;
 struct Report {
     std::vector<Built> parts;
+    std::vector<Hung> branches;        // like Rocket::branches
+    Vec3 balance;                      // m, where the whole full rocket balances. x and z: how far beside the middle
     std::vector<Stage> stages;
     double height = 0, mass = 0, dry = 0, cargo = 0, dv = 0;
     Climb climb;
     std::vector<std::vector<Load>> loads;
+    double shapeDrag = 0;              // m2 of extra drag area at supersonic speed because of drawn shapes, below 0: slimmer than usual
+    double tip = 0, tipT = 0;          // share of all steering that uneven weight and push use up, 1: it tips over
     double steer = 99, steerT = 0;     // how much stronger the steering is than the wind
     Entry entry;
     std::vector<Note> notes;           // the worst first
@@ -237,12 +301,26 @@ struct Report {
     bool canStand() const;             // it can be built. A test flight then shows what happens, if anything
 };
 
+InsideReport lookInside(const OwnEngine& e, double tankBar);           // tankBar: pressure in the tanks that feed it
+double tankBar(const std::vector<Part>& stack, int engine);              // the least pressure in the tanks above these engines, in the same stage
 Report analyze(const Rocket& r);
 Rocket lightest(const Rocket& r, const std::string& only = "");        // the thinnest walls that pass, everywhere or for one part
 Rocket balanced(const Rocket& r, int stage);                           // fuel tanks to match the oxygen
 bool apply(Rocket& r, const Note& n);                                  // do what the note proposes
 void fillTo(Rocket& r, size_t tank, double kg);                        // sets the length, or the fill of a tank that cannot get any shorter
 const char* label(Fix::What f);                                        // for a button that does it
+
+struct Hung {                          // a branch, worked out
+    Report built;                      // one copy: its parts and stages
+    int stage = 0, host = -1;          // index of the stage it hangs on, and of the main part in the end
+    struct Seat { Vec3 foot, up, in; };    // lower end of its axis, and where its nose points, and towards the hull that holds it. y is up from the bottom of the main stack
+    std::vector<Seat> seats;           // every copy, also those that a copied holder brings along
+    double struts = 0;                 // kg for one copy
+    double use = 0;                    // kg one copy can burn
+    bool borrows = false;              // engines without tanks: they drink from the stage that holds them
+    double strut = 0, strutCan = 0, strutT = 0;                    // MPa in the worst strut on the way up, what tears it, and when
+    double kg() const { return built.mass + struts; }
+};
 
 struct Sky { double T, p, rho, a; };
 Sheet sheetOf(const Rocket& r, const Wall& w, double R, double T);

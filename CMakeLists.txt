@@ -37,7 +37,7 @@ add_library(salvus_core STATIC
     core/src/planet.cpp core/src/weather.cpp core/src/guesses.cpp core/src/design.cpp core/src/vehicle.cpp core/src/sim.cpp core/src/mixer.cpp core/src/propulsion.cpp
     core/src/aero.cpp core/src/damage.cpp core/src/crew.cpp core/src/gauges.cpp core/src/panel.cpp core/src/sensors.cpp core/src/systems.cpp core/src/strike.cpp core/src/procedures.cpp core/src/autopilot.cpp core/src/scenarios.cpp core/src/station.cpp core/src/rendezvous.cpp core/src/choices.cpp core/src/timeline.cpp core/src/navigation.cpp core/src/flex.cpp
     core/src/worlds.cpp core/src/voyage.cpp
-    core/src/rocket_parts.cpp core/src/rocket_shelf.cpp core/src/rocket_build.cpp core/src/rocket_real.cpp core/src/testflight.cpp)
+    core/src/rocket_parts.cpp core/src/rocket_shelf.cpp core/src/rocket_build.cpp core/src/engine_inside.cpp core/src/rocket_real.cpp core/src/testflight.cpp)
 target_include_directories(salvus_core PUBLIC core/include)
 salvus_warnings(salvus_core)
 
@@ -74,7 +74,7 @@ if(SALVUS_BUILD_APP)
         DEPENDS ${maps} app/embed.cmake VERBATIM)
     target_compile_definitions(raylib PRIVATE SUPPORT_FILEFORMAT_JPG=1)
     add_library(salvus_app OBJECT      # everything but main, so that the tests can use it too
-        app/player.cpp app/talk.cpp app/voices.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/station_model.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/cockpit.cpp app/room.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp app/ground.cpp app/voyage_view.cpp app/rocket_model.cpp app/ui.cpp app/builder.cpp app/workshop.cpp app/hall.cpp app/flight_view.cpp ${generated} ${generated_maps})
+        app/player.cpp app/talk.cpp app/voices.cpp app/menu.cpp app/home.cpp app/renderer.cpp app/models.cpp app/station_model.cpp app/scene.cpp app/particles.cpp app/director.cpp app/cabin.cpp app/cockpit.cpp app/room.cpp app/crew.cpp app/hud.cpp app/synth.cpp app/soundscape.cpp app/speaker.cpp app/ground.cpp app/voyage_view.cpp app/rocket_model.cpp app/ui.cpp app/builder.cpp app/workshop.cpp app/beside.cpp app/hall.cpp app/flight_view.cpp ${generated} ${generated_maps})
     target_include_directories(salvus_app PUBLIC app)
     target_include_directories(salvus_app SYSTEM PUBLIC ${raylib_SOURCE_DIR}/src)  # for the OpenGL loader inside raylib
     target_link_libraries(salvus_app PUBLIC salvus_core raylib Threads::Threads)

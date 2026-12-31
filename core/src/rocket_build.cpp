@@ -33,11 +33,12 @@ double gauge(const std::string& kind) {        // thinnest sheet worth making, m
 
 // ---- Engines -----------------------------------------------------------------------------------
 
-Engine engineOf(const Part& p) {
+Engine engineOf(const Part& p, double tankBar) {
     if (p.engine != "custom") {
         for (const Engine& e : engines()) if (e.id == p.engine) return e;
         return engines()[0];
     }
+    if (p.own.inside.on) return lookInside(p.own, tankBar).engine;
     // Burnt gas of each pair: K, g per mole, gamma. Fitted so that the real engines in the list come out right.
     const OwnEngine& c = p.own;
     const double T = c.fuel == Fluid::Kerosene ? 3650 : c.fuel == Fluid::Hydrogen ? 3500 : 3580;
@@ -219,21 +220,33 @@ double domeKg(const Rocket& r, const Part& p, double R, const Sheet& w, Weld wel
     if (under) return A * (rho * (std::max(kDomeLight * std::max(0.0, pd - under->p * 1e5) * R * kDome / allow, 0.0022 * 2840 / rho) + kPlate) + 4.5);
     return A * rho * (std::max((lower && info(p.fluid).rho > 300 ? kDomeDeep : kDomeLight) * pd * R * kDome / allow, 1.3 * gauge(w.m->kind) / 1000) + kPlate);
 }
+// Radius at one end, for parts with a drawn shape and those without
+double endOf(const Part& p, bool upper) { return p.shape.size() < 2 ? p.d / 2 : (upper ? p.shape.back().r : p.shape.front().r) * p.d / 2; }
 struct Joint { bool up, down; const Part* under; bool first; };
-double capsKg(const Rocket& r, const Part& p, double R, const Sheet& w, Weld weld, const Joint& j) {
-    return (j.up ? 0 : domeKg(r, p, R, w, weld, false, j.first, nullptr)) + domeKg(r, p, R, w, weld, true, j.first, j.under);
+double capsKg(const Rocket& r, const Part& p, const Sheet& w, Weld weld, const Joint& j) {
+    return (j.up ? 0 : domeKg(r, p, endOf(p, true), w, weld, false, j.first, nullptr)) + domeKg(r, p, endOf(p, false), w, weld, true, j.first, j.under);
 }
 Joint jointOf(const Rocket& r, size_t i, int stage) {
     const Part& p = r.parts[i];
     const Part *below = i + 1 < r.parts.size() ? &r.parts[i + 1] : nullptr, *above = i ? &r.parts[i - 1] : nullptr;
-    const bool up = above && above->kind == Kind::Tank && above->share && above->d == p.d;
-    const bool down = p.share && below && below->kind == Kind::Tank && below->d == p.d;
+    const bool up = above && above->kind == Kind::Tank && above->share && endOf(*above, false) == endOf(p, true);
+    const bool down = p.share && below && below->kind == Kind::Tank && endOf(*below, true) == endOf(p, false);
     return {up, down, down ? below : nullptr, stage == 1};
 }
 
+}  // namespace
+
+// The least pressure among the tanks of the same stage above these engines
+double tankBar(const std::vector<Part>& P, int engine) {
+    double bar = 1e9;
+    for (int k = engine - 1; k >= 0 && P[size_t(k)].kind != Kind::Separator; --k) if (P[size_t(k)].kind == Kind::Tank) bar = std::min(bar, P[size_t(k)].p);
+    return bar < 1e8 ? bar : 3;
+}
+
+namespace {
 // ---- Weights and shape -------------------------------------------------------------------------
 
-void weigh(const Rocket& r, Report& R) {
+void weigh(const Rocket& r, Report& R, bool brain = true) {       // brain: its top stage carries the guidance
     const auto& P = r.parts;
     const int n = int(P.size());
     R.parts.assign(P.size(), {});
@@ -249,34 +262,58 @@ void weigh(const Rocket& r, Report& R) {
         const double rad = p.d / 2;
         o.R = o.wide = rad; o.y1 = y; o.y0 = y -= p.L;
         const bool joins = p.kind == Kind::Separator || p.kind == Kind::Ring || p.kind == Kind::Bay;
-        o.top = p.kind == Kind::Capsule ? rad * 0.42 : p.kind == Kind::Nose ? 0.02 : joins && i ? std::min(P[i - 1].d / 2, rad * 3) : rad;
+        o.top = p.kind == Kind::Capsule ? rad * 0.42 : p.kind == Kind::Nose ? 0.02 : joins && i ? std::min(endOf(P[i - 1], false), rad * 3) : rad;
+        o.low = rad;
+        const auto side = sideOf(p);
+        double skin = 0, room = 0;             // m2 of wall and m3 inside a drawn shape
+        if (!side.empty()) {
+            o.R = o.wide = 0; o.low = side.front().second; o.top = side.back().second;
+            for (size_t k = 0; k < side.size(); ++k) {
+                const double r1 = side[k].second;
+                o.R = o.wide = std::max(o.wide, r1);
+                if (k) { const double r0 = side[k - 1].second, dy = side[k].first - side[k - 1].first; skin += kPi * (r0 + r1) * std::hypot(dy, r1 - r0); room += kPi / 3 * dy * (r0 * r0 + r0 * r1 + r1 * r1); }
+            }
+        }
+        o.waist = side.empty() ? rad : std::min(o.low, i ? o.top : o.low);        // the usual tapering parts are only checked at their wide end, as before
+        for (size_t k = 1; k < side.size(); ++k) {
+            const double r0 = side[k - 1].second, r1 = side[k].second, dy = side[k].first - side[k - 1].first;
+            if (i) o.waist = std::min(o.waist, r1);
+            if (std::min(r0, r1) > 0.3 * o.R) o.steep = std::min(o.steep, dy / std::hypot(dy, r1 - r0));       // a pointed end carries nothing, so only the thick part counts
+        }
+        o.waist = std::max(o.waist, 0.005);
         auto put = [&](std::string what, double kg, bool cargo = false) { if (kg > 0) o.items.push_back({std::move(what), kg, cargo}); };
         if (p.kind == Kind::Tank) {
             const FluidInfo& F = info(p.fluid);
             const double h = rad * kDome, bulge = 2.0 / 3 * kPi * rad * rad * h;
             const Joint j = jointOf(r, size_t(i), o.stage);
-            o.w = sheetOf(r, p.wall, rad, F.T);
+            o.w = sheetOf(r, p.wall, o.R, F.T);
             double V = kPi * rad * rad * std::max(0.0, p.L - 2 * h) + 2 * bulge;
             if (j.down) V += 2 * (kPi * rad * rad * h - bulge);
+            if (!side.empty()) {               // the round ends hide inside a drawn shape too
+                auto lost = [](double e) { return e * e * e * kPi * kDome / 3; };        // cylinder around the end, minus what the end holds
+                V = room - lost(o.top) - lost(o.low);
+                if (j.down) V += 2 * lost(o.low);
+            }
             o.cap = std::max(0.0, V) * 0.97 * F.rho; o.prop = o.cap * p.fill / 100;       // 3% stays free for the gas on top
-            o.shared = j.down; o.sharedUp = j.up; o.tooShort = p.L < 2 * h - 1e-9; o.T = F.T; o.area = 2 * kPi * rad * p.L;
+            o.shared = j.down; o.sharedUp = j.up; o.tooShort = p.L < (o.low + o.top) * kDome - 1e-9; o.T = F.T; o.area = side.empty() ? 2 * kPi * rad * p.L : skin;
             // The round ends hide inside the wall. That strip carries the rocket but feels no pressure, so it can be thinner.
-            o.ends = std::min(p.L, h * ((j.up ? 0 : 1) + (j.down ? 0 : 1)));
-            o.skirt = sheetOf(r, skirtOf(p.wall), rad, 293);
-            put("Pressure wall", 2 * kPi * rad * (p.L - o.ends) * o.w.area);
-            put("Skirts around the ends", 2 * kPi * rad * o.ends * o.skirt.area);
-            if (!j.up) put("Upper end", domeKg(r, p, rad, o.w, p.wall.weld, false, j.first, nullptr));
-            put(j.down ? "Shared end" : "Lower end", domeKg(r, p, rad, o.w, p.wall.weld, true, j.first, j.under));
+            o.ends = side.empty() ? std::min(p.L, h * ((j.up ? 0 : 1) + (j.down ? 0 : 1))) : std::min(p.L, kDome * ((j.up ? 0 : o.top * o.top) + (j.down ? 0 : o.low * o.low)) / o.R);
+            o.skirt = sheetOf(r, skirtOf(p.wall), o.R, 293);
+            put("Pressure wall", (side.empty() ? 2 * kPi * rad * (p.L - o.ends) : std::max(0.0, skin - 2 * kPi * o.R * o.ends)) * o.w.area);
+            put("Skirts around the ends", 2 * kPi * o.R * o.ends * o.skirt.area);
+            if (!j.up) put("Upper end", domeKg(r, p, o.top, o.w, p.wall.weld, false, j.first, nullptr));
+            put(j.down ? "Shared end" : "Lower end", domeKg(r, p, o.low, o.w, p.wall.weld, true, j.first, j.under));
             if (F.rho > 300) {       // our own rule: a ring every 0.35 radius keeps the liquid from swinging
                 const double wide = 0.1 * rad, rings = std::max(1.0, std::round(p.L / (0.35 * rad)));
                 put("Slosh rings", rings * 2 * kPi * (rad - wide / 2) * wide * 1.5 * o.w.m->rho * std::max(0.0016, 1.6 * gauge(o.w.m->kind) / 1000));
             }
             const double gas = p.p * o.cap / 0.97 / F.rho;
             put("Pressure system", p.fluid == Fluid::Kerosene ? kBottled * gas : kPressurize * std::pow(gas / 93, 2.0 / 3));
-            if (p.foam) put("Insulation", (p.fluid == Fluid::Hydrogen ? 2.88 : 1.123) * 2 * kPi * rad * p.L);      // Univ. of Maryland
+            if (p.foam) put("Insulation", (p.fluid == Fluid::Hydrogen ? 2.88 : 1.123) * o.area);      // Univ. of Maryland
         } else {
             o.area = kPi * (rad + o.top) * std::hypot(p.L, rad - o.top) * (p.kind == Kind::Nose ? 1.25 : 1);
-            o.w = sheetOf(r, p.wall, rad, 293);
+            if (!side.empty()) o.area = skin;
+            o.w = sheetOf(r, p.wall, o.R, 293);
             put("Shell", o.area * o.w.area + (p.kind == Kind::Capsule ? kPi * rad * rad * o.w.area : 0));
             put("Cork heat layer", o.area * 480 * p.cork / 1000);
         }
@@ -289,7 +326,7 @@ void weigh(const Rocket& r, Report& R) {
         if (p.kind == Kind::Bay) put("Equipment", p.equip);
         if (p.kind == Kind::Separator) put("Release rings and springs", 28 * p.d * 2);
         if (p.kind == Kind::Engines) {
-            const Engine e = engineOf(p);
+            const Engine e = engineOf(p, tankBar(P, i));
             const double F = e.vac * p.n;
             o.hasEngine = true; o.e = e;
             put("Engines", e.mass * p.n);
@@ -349,7 +386,7 @@ void weigh(const Rocket& r, Report& R) {
     for (int k = 1; k <= stages && n; ++k) {
         int host = -1;
         for (int i = 0; i < n; ++i) if (R.parts[i].stage == k && (host < 0 || (k == stages ? P[i].kind == Kind::Bay && P[host].kind != Kind::Bay : P[i].kind == Kind::Engines))) host = i;
-        if (host >= 0) R.parts[host].items.push_back({"Electronics", (k == stages ? kBrain : kNoBrain) * std::pow(from[size_t(k)], 0.361)});
+        if (host >= 0) R.parts[host].items.push_back({"Electronics", (k == stages && brain ? kBrain : kNoBrain) * std::pow(from[size_t(k)], 0.361)});
     }
     // Pieces of real rockets that nobody changed weigh what was published
     for (int i = 0; i < n; ++i) if (!P[i].real.empty()) {
@@ -417,6 +454,142 @@ void weigh(const Rocket& r, Report& R) {
     }
 }
 
+// ---- What hangs beside the main stack ------------------------------------------------------------
+
+double radiusAt(const Part& p, const Built& o, double along) {
+    const auto side = sideOf(p);
+    if (side.empty()) return lerp(o.R, o.top, clamp(along, 0, 1));
+    for (size_t k = 1; k < side.size(); ++k) if (along * p.L <= side[k].first + 1e-9) return lerp(side[k - 1].second, side[k].second, (along * p.L - side[k - 1].first) / (side[k].first - side[k - 1].first));
+    return side.back().second;
+}
+
+// Where a stack balances, m above its lower end
+double balanceOf(const Report& R) {
+    double sum = 0;
+    for (const Built& o : R.parts) {
+        const double full = o.cap > 0 ? o.prop / o.cap : 1;                                       // the liquid lies at the bottom
+        sum += o.dry * (o.y0 + o.y1) / 2 + o.prop * (o.y0 + (o.y1 - o.y0) * full / 2);
+    }
+    return R.mass > 0 ? sum / R.mass : 0;
+}
+
+Rocket aloneOf(const Rocket& r, const Branch& b) { Rocket a; a.plan = r.plan; a.own = r.own; a.parts = b.parts; return a; }
+
+void hang(const Rocket& r, Report& R) {
+    Vec3 sum = Vec3{0, balanceOf(R), 0} * R.mass;
+    double total = R.mass;
+    std::vector<Hung> all(r.branches.size());
+    struct Frame { Vec3 foot, up, out; };                                                         // out: angle 0 of its own hull
+    std::vector<std::vector<Frame>> frames(all.size());
+    for (size_t i = 0; i < all.size(); ++i) {
+        const Branch& b = r.branches[i];
+        Hung& h = all[i];
+        weigh(aloneOf(r, b), h.built, false);
+        double wide = 0;
+        for (const Built& o : h.built.parts) wide = std::max(wide, o.R);
+        // Who holds it: a part of the main stack, or one of an earlier branch
+        const Built* on = nullptr;
+        const Part* holder = nullptr;
+        std::vector<Frame> from{{{0, 0, 0}, {0, 1, 0}, {1, 0, 0}}};
+        for (size_t k = 0; k < r.parts.size(); ++k) if (r.parts[k].id == b.on) { on = &R.parts[k]; holder = &r.parts[k]; h.host = int(k); h.stage = on->stage - 1; }
+        for (size_t q = 0; q < i && !on; ++q) for (size_t k = 0; k < r.branches[q].parts.size(); ++k)
+            if (r.branches[q].parts[k].id == b.on) { on = &all[q].built.parts[k]; holder = &r.branches[q].parts[k]; h.host = all[q].host; h.stage = all[q].stage; from = frames[q]; break; }
+        if (!on) continue;                                                                        // tidy() makes sure there is one
+        const double y = lerp(on->y0, on->y1, b.at), away = radiusAt(*holder, *on, b.at) + b.gap + wide, lean = b.lean * kDeg, roll = b.roll * kDeg;
+        for (const Frame& f : from) for (double angle : b.angles) {
+            const Vec3 side = cross(f.up, f.out), e = f.out * std::cos(angle * kDeg) + side * std::sin(angle * kDeg);
+            Frame n;
+            n.foot = f.foot + f.up * y + e * away;
+            n.up = f.up * std::cos(lean) + e * std::sin(lean);
+            const Vec3 out = e * std::cos(lean) - f.up * std::sin(lean);
+            n.out = out * std::cos(roll) + cross(n.up, out) * std::sin(roll);
+            frames[i].push_back(n);
+            h.seats.push_back({n.foot, n.up, -e});
+        }
+        // Struts at both ends, slanted by 45 degrees, with feet and bolts that weigh as much again: our own rule
+        const double L = std::max(0.1, b.gap) * 1.414;
+        h.struts = b.parts.empty() ? 0 : 2 * b.join.n * b.join.area * 1e-4 * L * materialOf(r, b.join.mat).rho * 2;
+        const double here = balanceOf(h.built);
+        for (const Hung::Seat& s : h.seats) { sum += (s.foot + s.up * here) * h.kg(); total += h.kg(); R.dry += h.built.dry + h.struts; R.cargo += h.built.cargo; }
+        // What it can burn
+        if (!h.built.stages.empty()) {
+            const Stage &s = h.built.stages[0], &core = R.stages[size_t(h.stage)];
+            h.use = s.use;
+            if (s.F > 0 && s.prop <= 0) h.borrows = core.engine >= 0 && R.parts[size_t(core.engine)].e.fuel == h.built.parts[size_t(s.engine)].e.fuel;
+            if (s.F <= 0 && b.feed && core.engine >= 0) {                                         // a tank that only feeds the engines next door
+                const Engine& e = R.parts[size_t(core.engine)].e;
+                double ox = 0, fuel = 0;
+                for (size_t k = 0; k < b.parts.size(); ++k) if (b.parts[k].kind == Kind::Tank) (b.parts[k].fluid == Fluid::Oxygen ? ox : fuel) += b.parts[k].fluid == Fluid::Oxygen || b.parts[k].fluid == e.fuel ? h.built.parts[k].prop : 0;
+                h.use = std::min(ox / e.mix, fuel) * (1 + e.mix) * 0.995;
+            }
+        }
+    }
+    R.mass = total;
+    R.balance = total > 0 ? sum / total : Vec3{};
+    R.branches = std::move(all);
+    if (r.branches.empty()) return;
+    // Speed and push again, with everything that burns side by side. Each stretch lasts until the next one runs dry.
+    double up = 0;
+    R.dv = 0;
+    for (int i = int(R.stages.size()) - 1; i >= 0; --i) {
+        Stage& s = R.stages[size_t(i)];
+        struct Tank { double use, flow, F, off; bool gone; };
+        std::vector<Tank> tanks{{s.use, s.flow, s.F, 0, false}};
+        double m = up + s.dry + s.prop, push = i ? s.F + s.jetF : s.Fs + s.jetF * 0.5, feed = 0;
+        for (size_t k = 0; k < R.branches.size(); ++k) {
+            const Hung& h = R.branches[k];
+            if (h.stage != i || h.built.stages.empty()) continue;
+            const Stage& q = h.built.stages[0];
+            const double n = double(h.seats.size());
+            double along = 0;
+            for (const Hung::Seat& a : h.seats) along += a.up.y;
+            m += n * h.kg();
+            push += along * (i ? q.F : q.Fs);
+            if (h.borrows) { tanks[0].flow += n * q.flow; tanks[0].F += along * q.F; }
+            else if (r.branches[k].feed) { feed += n * h.use; tanks[0].flow += n * q.flow; tanks[0].F += along * q.F; }
+            else if (h.use > 0) tanks.push_back({n * h.use, n * q.flow, along * q.F, r.branches[k].drop == Branch::Empty ? n * (h.kg() - h.use) : 0, false});
+        }
+        tanks[0].use += feed;
+        s.m0 = m; s.twr = push / (m * kG); s.dv = s.burn = 0;
+        for (size_t turn = 0; turn < tanks.size(); ++turn) {
+            double F = 0, flow = 0, t = 1e18;
+            for (const Tank& q : tanks) if (q.use > 1e-6 && q.flow > 0) { F += q.F; flow += q.flow; t = std::min(t, q.use / q.flow); }
+            if (flow <= 0) break;
+            const double burnt = flow * t;
+            s.dv += F / flow * std::log(m / (m - burnt)); s.burn += t; m -= burnt;
+            for (Tank& q : tanks) if (q.flow > 0 && !q.gone) { q.use -= q.use > 1e-6 ? q.flow * t : 0; if (q.use <= 1e-6) { q.gone = true; m -= q.off; } }
+        }
+        s.m1 = m; up = s.m0; R.dv += s.dv;
+    }
+}
+
+// Air pushed aside by every bit of wall that faces forward: 2 sin2 of its slope (Newton), counted from the nose down. Only the
+// difference to the usual shapes is used, times 1.5 because Newton says too little for slim cones below Mach 5 (guess).
+double facing(const Rocket& r, const Report& R, bool drawn) {
+    double sum = 0, before = 0;
+    for (size_t i = 0; i < r.parts.size(); ++i) {
+        const Part& p = r.parts[i];
+        const Built& o = R.parts[i];
+        std::vector<std::pair<double, double>> v;
+        if (drawn) v = sideOf(p);
+        if (v.empty()) {
+            const double top = p.shape.empty() ? o.top : p.kind == Kind::Nose ? 0.02 : p.kind == Kind::Capsule ? p.d * 0.21 : p.d / 2;
+            if (p.kind == Kind::Nose) for (int k = 24; k >= 0; --k) { const double x = k / 24.0, th = std::acos(1 - 2 * x); v.emplace_back((1 - x) * p.L, p.d / 2 * std::sqrt(std::max(0.0, th - std::sin(2 * th) / 2) / kPi)); }
+            else v = {{0, p.d / 2}, {p.L, top}};
+        }
+        auto add = [&](double dy, double r0, double r1) { if (r1 > r0) { const double s2 = sq(r1 - r0) / (sq(r1 - r0) + dy * dy); sum += 2 * s2 * kPi * (r1 * r1 - r0 * r0); } };
+        add(0, before, v.back().second);                                                          // a step out to a wider part stands flat in the wind
+        for (size_t k = v.size() - 1; k > 0; --k) add(v[k].first - v[k - 1].first, v[k].second, v[k - 1].second);
+        before = v.front().second;
+    }
+    return sum;
+}
+void drawnDrag(const Rocket& r, Report& R) {
+    bool any = false;
+    for (const Part& p : r.parts) any |= !p.shape.empty();
+    R.shapeDrag = any ? 1.5 * (facing(r, R, true) - facing(r, R, false)) : 0;
+}
+
 // ---- The climb ---------------------------------------------------------------------------------
 
 struct Flyer {
@@ -428,13 +601,30 @@ struct Flyer {
         double wide = 0;
         for (const Stage& s : S) wide = std::max(wide, s.d);
         const double A = kPi / 4 * wide * wide, target = f.orbit * 1000, rT = kEarth + target, vT = std::sqrt(kMu / rT), dt = 0.5;
-        const double hold = std::min(S[0].use, kHold * S[0].flow);
+        // Each branch: what all its copies together push, drink and hold back
+        struct Side { double use, flow, F, Fs, area, all, used; bool feed, borrows, gone; };
+        std::vector<Side> sides;
+        for (size_t k = 0; k < R.branches.size(); ++k) {
+            const Hung& h = R.branches[k];
+            const double n = double(h.seats.size());
+            double along = 0, wideOne = 0;
+            for (const Hung::Seat& a : h.seats) along += a.up.y;
+            Side s{n * h.use, 0, 0, 0, 0, n * h.kg(), 0, r.branches[k].feed, h.borrows, false};
+            for (const Stage& q : h.built.stages) wideOne = std::max(wideOne, q.d);
+            if (!h.built.stages.empty()) { const Stage& q = h.built.stages[0]; s.flow = n * q.flow; s.F = along * q.F; s.Fs = along * q.Fs; }
+            s.area = n * kPi / 4 * wideOne * wideOne;
+            sides.push_back(s);
+        }
+        double hold = std::min(S[0].use, kHold * S[0].flow);
+        const double coreHold = hold;
+        for (size_t k = 0; k < sides.size(); ++k) if (R.branches[k].stage == 0 && !sides[k].borrows) { sides[k].used = std::min(sides[k].use, kHold * sides[k].flow); hold += sides[k].used; }
         size_t i = 0, last = 0;                      // last: the highest stage with engines. What sits above only rides along
         for (size_t k = 0; k < S.size(); ++k) if (S[k].use > 0) last = k;
-        double m = R.mass - hold, used = hold, x = 0, rr = kEarth, vh = kSpin, vr = 0, t = 0, coast = 0, top = 0, jets = 0;
+        double m = R.mass - hold, used = coreHold, x = 0, rr = kEarth, vh = kSpin, vr = 0, t = 0, coast = 0, top = 0, jets = 0;
         bool kicked = false;
         Climb c;
         c.any = true;
+        c.gone.assign(sides.size(), -1);
         const Stage* st = &S[0];
         auto done = [&](bool ok, double miss) { c.ok = ok; c.t = t; c.vh = vh; c.h = rr - kEarth; c.stage = int(i); c.miss = miss; c.left = ok ? st->use - used : 0; return c; };
         while (t < 1500) {
@@ -444,22 +634,38 @@ struct Flyer {
             top = std::max(top, h);
             if ((h < -50 && t > 5) || (h < top - 9000 && h < 90000) || q > f.qMax * 1600) { c.fell = true; return done(false, vT - vh + 3000 + (q > f.qMax * 1600 ? 4000 : 0)); }
             const double left = st->use - used, p01 = a.p / 101325;
-            double F = 0, th = 0, boost = 0;
+            double F = 0, th = 0, boost = 0, extra = 0, Ab = 0, Fside = 0;                        // extra: kg/s the borrowed engines take from the core
+            double fed = 0;                                                                       // kg that feeding branches still hold
+            for (size_t k = 0; k < sides.size(); ++k) if (!sides[k].gone && R.branches[k].stage >= int(i)) {
+                Ab += sides[k].area;
+                if (sides[k].feed && R.branches[k].stage == int(i)) fed += sides[k].use - sides[k].used;
+            }
             if (coast > 0) coast -= dt;
             else {
-                if (left > 0 && st->F > 0) {
-                    const double full = st->F - (st->F - st->Fs) * p01;
+                double beside = 0;                                                                // N, all branches at full push
+                std::vector<double> each(sides.size(), 0);
+                for (size_t k = 0; k < sides.size(); ++k) {
+                    const Side& s = sides[k];
+                    if (s.gone || R.branches[k].stage != int(i) || !(s.borrows ? left + fed > 0 : s.used < s.use)) continue;
+                    beside += each[k] = std::max(0.0, s.F - (s.F - s.Fs) * p01);
+                }
+                if ((left + fed > 0 && st->F > 0) || beside > 0) {
+                    const double own = left + fed > 0 ? st->F - (st->F - st->Fs) * p01 : 0, full = own + beside;
                     th = 1;
                     const double low = st->least * (st->count > 2 ? std::max(0.2, 1 / st->count) : 1);      // several engines can also be shut down one by one
                     const double over = f.gMax * kG * m / full;
                     if (over < 1) th = std::max(low, over);
                     if (q > f.qMax * 850) th = std::min(th, std::max(low, std::min(1.0, 1 - (q / 1000 - f.qMax * 0.85) / (f.qMax * 0.15) * 0.5)));
                     F = full * th;
+                    for (size_t k = 0; k < sides.size(); ++k) if (each[k] > 0 || (sides[k].flow > 0 && beside > 0 && !sides[k].gone && R.branches[k].stage == int(i))) {
+                        if (sides[k].borrows) extra += sides[k].flow;
+                        Fside += each[k] * th;
+                    }
                 }
                 if (st->jetF > 0 && jets < st->jetUse) { boost = std::min(1.0, (st->jetUse - jets) / (st->jetFlow * dt)); F += st->jetF * boost * (1 - 0.5 * p01); }     // long bells lose about half their push in thick air
             }
             if (q > c.maxQ) { c.maxQ = q; c.tQ = t; c.hQ = h; }
-            const double M = v / a.a, Dg = q * A * noseDrag(M), gl = g - vh * vh / rr;
+            const double M = v / a.a, Dg = q * ((A + Ab) * noseDrag(M) + std::max(-0.6 * A * noseDrag(M), R.shapeDrag * (M < 0.8 ? 0.15 : M < 1.1 ? lerp(0.15, 1, (M - 0.8) / 0.3) : 1))), gl = g - vh * vh / rr;
             double ux = 0, ur = 1;
             if (i == 0 && (last > 0 || h < 45000)) {
                 if (v > 55 || kicked) {
@@ -490,13 +696,38 @@ struct Flyer {
             if (F > 0) c.lostGravity += std::max(0.0, g * vr / std::max(v, 1.0)) * dt;
             c.lostDrag += Dg / m * dt;
             if (rec && (t < 200 || int(t * 2) % 4 == 0)) c.track.push_back({t, h, std::hypot(vh, vr), v, vr, vh, q, M, gs, F, Dg, m, used, a.p, a.T, a.rho, x, std::atan2(ux, ur), int(i)});
+            if (!sides.empty() && !c.track.empty() && c.track.back().t == t) {
+                auto& to = c.track.back().sides;
+                const double pushes = Fside;
+                double all = 0;
+                for (size_t k = 0; k < sides.size(); ++k) if (!sides[k].gone && R.branches[k].stage == int(i) && (sides[k].borrows || sides[k].used < sides[k].use)) all += sides[k].F - (sides[k].F - sides[k].Fs) * p01;
+                for (size_t k = 0; k < sides.size(); ++k) {
+                    const Side& s = sides[k];
+                    const bool burns = !s.gone && R.branches[k].stage == int(i) && (s.borrows || s.used < s.use);
+                    to.push_back({s.gone ? 0 : s.all - s.used, burns && all > 0 ? pushes * (s.F - (s.F - s.Fs) * p01) / all : 0, !s.gone});
+                }
+            }
             if (t < 1 && F < m * g) { c.noLift = true; c.maxQ = c.tQ = c.hQ = c.lostGravity = c.lostDrag = 0; return done(false, 1e5 - F / m); }
             vh += ax * dt; vr += ar * dt; rr += vr * dt; x += (vh - kSpin) * kEarth / rr * dt; t += dt;
-            const double b = th * st->flow * dt, bj = boost * st->jetFlow * dt;
-            used += b; jets += bj; m -= b + bj;
+            double b = left + fed > 0 ? th * (st->flow + extra) * dt : 0;
+            const double bj = boost * st->jetFlow * dt;
+            m -= b + bj; jets += bj;
+            bool burning = false;
+            for (size_t k = 0; k < sides.size(); ++k) {
+                Side& s = sides[k];
+                if (s.gone || R.branches[k].stage != int(i)) continue;
+                if (!s.borrows && s.used < s.use) { const double d = std::min(s.use - s.used, th * s.flow * dt); s.used += d; m -= d; }
+                if (s.feed && fed > 0) { const double d = std::min({s.use - s.used, b, b * (s.use - s.used) / fed * 1.0001}); s.used += d; b -= d; }     // its tanks first, the core's stay full
+                const bool dry = !s.borrows && s.use > 0 && s.used >= s.use - 1e-6;
+                if ((r.branches[k].drop == Branch::Empty && dry) || (r.branches[k].drop == Branch::Time && t >= r.branches[k].dropT)) { s.gone = true; m -= s.all - s.used; c.gone[k] = t; }
+                else burning |= !s.borrows && s.used < s.use && (s.flow > 0 || s.feed);
+            }
+            used += b;
             if (vh >= vT && rr > rT - 25000 && i == last) return done(true, 0);
-            if (used >= st->use && coast <= 0) {
-                if (i < last) { m -= st->dry + st->left - jets; c.drops.push_back({t, rr - kEarth, std::hypot(vh, vr)}); st = &S[++i]; used = jets = 0; coast = 4; }
+            if (used >= st->use && coast <= 0 && !burning) {
+                if (i < last) {
+                    for (size_t k = 0; k < sides.size(); ++k) if (!sides[k].gone && R.branches[k].stage == int(i)) { sides[k].gone = true; m -= sides[k].all - sides[k].used; c.gone[k] = t; }
+                    m -= st->dry + st->left - jets; c.drops.push_back({t, rr - kEarth, std::hypot(vh, vr)}); st = &S[++i]; used = jets = 0; coast = 4; }
                 else return done(false, vT - vh + std::max(0.0, (rT - 20000 - rr) / 200));
             }
         }
@@ -543,12 +774,76 @@ void carry(const Rocket& r, Report& R) {
             base = o.y0; cg += m * list.back().y; M0 += m;
         }
         if (M0 > 0) cg /= M0;
+        // Weight or push on one side only turns the rocket. The tilting engines and thrusters have to hold against it, all the time.
+        Vec3 turn;                                                             // Nm, x and z: towards where the push or the lightness is
+        double can = 0;
+        if (!k.sides.empty() && k.F > 0) {
+            double all = M0, high = cg * M0, tilt = 0, jets = 0;
+            Vec3 off;                                                          // kg m beside the middle
+            struct Seen { Vec3 at, aim; double y; };
+            std::vector<Seen> seen(k.sides.size());
+            for (size_t b = 0; b < k.sides.size(); ++b) {
+                Hung& h = R.branches[b];
+                if (!k.sides[b].on || h.seats.empty()) continue;
+                const double each = k.sides[b].m / double(h.seats.size()), here = balanceOf(h.built);
+                double along = 0;
+                for (const Hung::Seat& s : h.seats) {
+                    const Vec3 mid = s.foot + s.up * here;
+                    off += Vec3{mid.x, 0, mid.z} * each; high += mid.y * each; all += each; along += s.up.y;
+                    seen[b].at += Vec3{s.foot.x, 0, s.foot.z} * s.up.y; seen[b].aim += Vec3{s.up.x, 0, s.up.z}; seen[b].y += s.foot.y / double(h.seats.size());
+                }
+                if (std::abs(along) > 1e-6) { seen[b].at = seen[b].at / along; seen[b].aim = seen[b].aim / along; }
+                if (k.sides[b].F > 0) for (const Built& o : h.built.parts) if (o.hasEngine) tilt = std::max(tilt, o.e.tilt * kDeg);
+                // Struts: the branch hangs or pushes on them, and the lever of that force pulls one end in and the other out
+                const Branch& br = r.branches[b];
+                const double force = std::abs(each * acc - k.sides[b].F / double(h.seats.size())), n = br.join.n, area = br.join.area * 1e-4, apart = std::max(0.5, h.built.height * 0.8);
+                double wide = 0;
+                for (const Built& o : h.built.parts) wide = std::max(wide, o.R);
+                const double stress = (force / (2 * n) * 1.414 + force * (wide + br.gap) / apart / n) / area, u = materialOf(r, br.join.mat).u;
+                if (stress / 1e6 > h.strut) { h.strut = stress / 1e6; h.strutT = k.t; }
+                h.strutCan = u;
+            }
+            const double mid = high / all;
+            turn = off * (-k.F / all);                                         // the push of the middle passes beside the balance point
+            for (size_t b = 0; b < k.sides.size(); ++b) turn += (seen[b].at + seen[b].aim * (mid - seen[b].y)) * k.sides[b].F;
+            for (const Slice& l : list) {
+                const Built& o = R.parts[l.i];
+                if (o.hasEngine && o.stage - 1 == k.stage) tilt = std::max(tilt, o.e.tilt * kDeg);
+                if (P[l.i].jets.n > 0 && !P[l.i].jets.down) jets += P[l.i].jets.n / 4 * thrusterOf(P[l.i]).push * (1 - 0.5 * k.p / 101325) * std::abs((o.y0 + o.y1) / 2 - mid);
+            }
+            can = k.F * std::sin(tilt) * std::max(0.0, mid - base) + jets;
+            const double share = length(turn) / std::max(can, 1.0);
+            if (share > R.tip) { R.tip = share; R.tipT = k.t; }
+        }
+        // What hangs beside: the wind on it goes into the hull through its lower and its upper struts
+        struct Beside { double low, apart, A, turn, m, y; };                     // m, m, N, Nm about the lower struts, kg, m
+        std::vector<Beside> wings;
+        double allM = M0;
+        if (bend) for (size_t b = 0; b < k.sides.size(); ++b) {
+            const Hung& h = R.branches[b];
+            if (!k.sides[b].on || h.seats.empty()) continue;
+            const double n = double(h.seats.size()), each = k.sides[b].m / n, here = balanceOf(h.built);
+            for (const Hung::Seat& s : h.seats) {
+                Beside q{s.foot.y, clamp(h.built.height * 0.9 * s.up.y, 1.0, std::max(1.0, R.height - s.foot.y)), 0, 0, each, s.foot.y + s.up.y * here};
+                auto put = [&](double y, double F) { q.A += F; q.turn += F * s.up.y * y; };
+                for (size_t z = 0; z < h.built.parts.size(); ++z) {
+                    const Part& p = r.branches[b].parts[z];
+                    const Built& o = h.built.parts[z];
+                    const double d = kPi * (o.low * o.low - (z ? o.top * o.top : 0));
+                    if (std::abs(d) > 0.01) put(o.y0 + p.L * 0.4, 2 * d * k.q * al);
+                    else put((o.y0 + o.y1) / 2, 0.7 * 2 * o.R * p.L * k.q * al * al);
+                    if (p.fins.n > 0) { const double ar = 2 * sq(p.fins.span) / o.finArea; put(o.y0 + p.fins.root * 0.4, 2 * kPi * ar / (2 + std::sqrt(4 + ar * ar)) * o.finArea * 2 * (p.fins.n / 4) * k.q * al); }
+                }
+                wings.push_back(q);
+                cg = (cg * allM + each * q.y) / (allM + each); allM += each;
+            }
+        }
         if (bend) {
             double most = 0, jet = 0;
             for (size_t z = 0; z < list.size(); ++z) {
                 const Part& p = P[list[z].i];
                 const Built& o = R.parts[list[z].i];
-                const double d = kPi * (o.R * o.R - (z ? o.top * o.top : 0));
+                const double d = kPi * (o.low * o.low - (z ? o.top * o.top : 0));
                 if (std::abs(d) > 0.01) side.push_back({o.y0 + p.L * 0.4, 2 * d * k.q * al});
                 else side.push_back({(o.y0 + o.y1) / 2, 0.7 * 2 * o.R * p.L * k.q * al * al});
                 if (p.fins.n > 0) { const double ar = 2 * sq(p.fins.span) / o.finArea; side.push_back({o.y0 + p.fins.root * 0.4, 2 * kPi * ar / (2 + std::sqrt(4 + ar * ar)) * o.finArea * 2 * (p.fins.n / 4) * k.q * al}); }
@@ -557,20 +852,24 @@ void carry(const Rocket& r, Report& R) {
             }
             double mom = 0;
             for (const Push& s : side) mom += s.F * (s.y - cg);
-            const double arm = cg - base, ratio = std::abs(mom) > 1 ? (k.F * std::sin(most) * arm + jet) / std::abs(mom) : 99;
+            for (const Beside& q : wings) mom += q.turn + q.A * (q.low - cg);
+            const double arm = cg - base, ratio = std::abs(mom) > 1 ? std::max(0.0, k.F * std::sin(most) * arm + jet - length(turn)) / std::abs(mom) : 99;
             if (ratio < R.steer && k.F > 0) { R.steer = ratio; R.steerT = k.t; }
             side.push_back({base, mom / arm});
         }
-        double lat = 0, above = 0;
-        for (const Push& s : side) lat += s.F / M0;
+        double lat = 0, above = 0, beside = 0;
+        for (const Push& s : side) lat += s.F / allM;
+        for (const Beside& q : wings) lat += q.A / allM;
+        for (const Beside& q : wings) { const double up = (q.turn - q.m * lat * (q.y - q.low)) / q.apart; side.push_back({q.low + q.apart, up}); side.push_back({q.low, q.A - q.m * lat - up}); }
         for (const Slice& l : list) {
             Built& o = R.parts[l.i];
             const double carries = above + o.dry;
             above += l.m;
+            for (size_t b = 0; b < k.sides.size(); ++b) if (R.branches[b].host == l.i && k.sides[b].on) beside += k.sides[b].m * acc - k.sides[b].F;     // what hangs here pulls down with its weight and pushes up with its engines
             double Mo = 0;
             for (const Push& s : side) if (s.y > o.y0) Mo += s.F * (s.y - o.y0);
             for (const Slice& q : list) if (q.y > o.y0) Mo -= q.m * lat * (q.y - o.y0);
-            R.loads[l.i].push_back({k.t, std::max(0.0, carries * acc + k.Dg * 0.5), std::abs(Mo), k.p, l.pr > 0 ? info(P[l.i].fluid).rho * acc * std::max(0.0, l.depth * (o.y1 - o.y0) - o.R * kDome) : 0});
+            R.loads[l.i].push_back({k.t, std::max(0.0, carries * acc + beside + k.Dg * 0.5), std::abs(Mo), k.p, l.pr > 0 ? info(P[l.i].fluid).rho * acc * std::max(0.0, l.depth * (o.y1 - o.y0) - o.R * kDome) : 0});
             if (k.rho > 1e-7 && o.prop <= 0) {      // o.T carries the temperature of the skin for now
                 o.T = warm(P[l.i], o, o.T, {k.T, k.p, k.rho, 0}, k.va, std::max(2.0, R.height - o.y0), false, k.t < 200 ? 1 : 2);
                 o.hot = std::max(o.hot, o.T);
@@ -578,6 +877,31 @@ void carry(const Rocket& r, Report& R) {
         }
     }
     for (int i = 0; i < n; ++i) if (R.parts[i].prop <= 0 && P[i].kind != Kind::Tank) R.parts[i].T = 293;
+}
+
+// What the walls of the branches carry. One copy hangs in struts near its lower end and at 90 % of its height, and both take half.
+void carryBeside(const Rocket& r, Report& R) {
+    for (size_t b = 0; b < R.branches.size(); ++b) {
+        Hung& h = R.branches[b];
+        Report& B = h.built;
+        B.loads.assign(B.parts.size(), {});
+        if (h.seats.empty() || B.parts.empty()) continue;
+        const double n = double(h.seats.size()), joint = B.height * 0.9, along = std::max(0.0, h.seats[0].up.y);
+        for (size_t j = 0; j < R.climb.track.size(); ++j) {
+            const Moment& k = R.climb.track[j];
+            if (b >= k.sides.size() || !k.sides[b].on || (j % 2 && k.t > 3 && k.t < 200)) continue;
+            const double acc = (k.t < 1 ? k.F / k.m : (k.F - k.Dg) / k.m) * along, each = k.sides[b].m / n, fuel = B.mass > B.dry ? clamp((each - h.struts - B.dry) / (B.mass - B.dry), 0, 1) : 0;
+            const double held = each * acc - k.sides[b].F / n, al = k.va > 20 ? std::atan(windAt(r.plan.wind, k.h) / k.va) + 0.017 : 0;
+            double above = 0;
+            for (size_t i = 0; i < B.parts.size(); ++i) {
+                Built& o = B.parts[i];
+                const double pr = o.prop * fuel, F = (above + o.dry) * acc + k.q * kPi * o.wide * o.wide * 0.5 - (o.y0 < joint ? held / 2 : 0);
+                above += o.dry + pr;
+                const double over = std::max(0.0, B.height - std::max(o.y0, joint * 0.5)), M = 2 * kPi * o.wide * o.wide * k.q * al * over * 0.5;      // the wind on its nose bends it over the upper struts. Rough
+                B.loads[i].push_back({k.t, std::max(0.0, F), M, k.p, o.prop > 0 ? info(b < r.branches.size() ? r.branches[b].parts[i].fluid : Fluid::Oxygen).rho * acc * std::max(0.0, fuel * (o.y1 - o.y0) - o.low * kDome) : 0});
+            }
+        }
+    }
 }
 
 // How much of the wall's strength against crumpling is used up, 1: all of it. Pressure inside pulls the wall straight
@@ -589,6 +913,14 @@ double crumple(const Sheet& w, double pressure, double F, double M) {
         dents = w.stiff * (x < 1 ? 0.22 * std::pow(x, 0.393) : std::min(0.26, 0.22 + 0.0249 * std::log(x)));
     }
     return F / (2 * kPi * w.R) / (w.folds + dents + pressure * w.R / 2) + M / (kPi * w.R * w.R) / (w.foldsBent + dents + 0.8 * pressure * w.R);
+}
+// The same at the place where a drawn shape is narrowest: less wall carries the same weight, and a slanted wall gives way earlier (NASA SP-8019)
+double crumpleAt(const Built& o, Sheet w, double pressure, double F, double M) {
+    if (o.waist >= w.R * 0.9999 && o.steep > 0.9999) return crumple(w, pressure, F, M);
+    const double wide = crumple(w, pressure, F, M), grows = w.R / o.waist, lean = o.steep * o.steep;
+    const double crush = (w.m->squash > 0 ? w.m->squash * 1e6 : w.yd) * w.press;
+    w.folds = std::min(w.folds * grows, crush) * lean; w.foldsBent = std::min(w.foldsBent * grows, crush) * lean; w.stiff *= grows; w.R = o.waist;
+    return std::max(wide / lean, crumple(w, pressure, F, M));
 }
 double lineLoad(const Load& e, double R) { return e.F / (2 * kPi * R) + e.M / (kPi * R * R); }
 double inside(const Part& p) { return p.kind == Kind::Tank ? p.p * 1e5 : p.kind == Kind::Capsule ? 101325 : 0; }
@@ -612,8 +944,8 @@ Strength strength(const Rocket& r, const Part& p, const Built& o, const std::vec
         const double help = p.kind == Kind::Tank ? std::max(0.0, in - e.outside) : 0, N = lineLoad(e, R);
         s.crush = true;
         auto look = [&](double can, const char* how) { if (N > 0 && can / N < s.crushReal) { s.crushReal = can / N; s.crushBy = s.crushReal / sf; s.crushT = e.t; s.crushLoad = N / 1000; s.crushCan = can / 1000; s.how = how; s.bend = e.M / (kPi * R * R) / N; } };
-        look(N / std::max(1e-9, crumple(w, help, e.F, e.M)), w.how);
-        if (o.ends > 0) look(N / std::max(1e-9, crumple(skirt, 0, e.F, e.M)), skirt.how);
+        look(N / std::max(1e-9, crumpleAt(o, w, help, e.F, e.M)), w.how);
+        if (o.ends > 0) look(N / std::max(1e-9, crumpleAt(o, skirt, 0, e.F, e.M)), skirt.how);
     }
     return s;
 }
@@ -623,7 +955,7 @@ Fail breaking(const Rocket&, const Part& p, const Built& o, const Load& e, doubl
     Fail f;
     const double R = o.R, in = inside(p), stress = (in + e.head - e.outside) * R / o.w.hoop, N = lineLoad(e, R);
     if (in > 0 && stress > o.w.u * o.w.weld * k) { f.t = e.t; f.burst = true; f.load = stress / 1e6; f.can = o.w.u * o.w.weld * k / 1e6; f.how = "tears open"; return f; }
-    const double wall = crumple(o.w, p.kind == Kind::Tank ? std::max(0.0, in - e.outside) : 0, e.F, e.M), skirt = o.ends > 0 ? crumple(o.skirt, 0, e.F, e.M) : 0;
+    const double wall = crumpleAt(o, o.w, p.kind == Kind::Tank ? std::max(0.0, in - e.outside) : 0, e.F, e.M), skirt = o.ends > 0 ? crumpleAt(o, o.skirt, 0, e.F, e.M) : 0;
     const bool ends = skirt > wall;
     const double can = N / std::max(1e-9, std::max(wall, skirt)) * k;
     if (N > can) { f.t = e.t; f.load = N / 1000; f.can = can / 1000; f.how = ends ? o.skirt.how : o.w.how; }
@@ -639,7 +971,7 @@ bool thinnest(const Rocket& r, const Part& p, const Built& o, const std::vector<
     double pd = 0;
     for (const Load& e : loads) if (in > 0) pd = std::max(pd, in + e.head - e.outside);
     auto stands = [&](const Sheet& s, bool pressed) {
-        for (const Load& e : loads) if (crumple(s, pressed && p.kind == Kind::Tank ? std::max(0.0, in - e.outside) : 0, e.F * sf, e.M * sf) > 0.996) return false;
+        for (const Load& e : loads) if (crumpleAt(o, s, pressed && p.kind == Kind::Tank ? std::max(0.0, in - e.outside) : 0, e.F * sf, e.M * sf) > 0.996) return false;
         return true;
     };
     auto ok = [&](const Wall& w) { const Sheet s = sheetOf(r, w, R, o.T); return stands(s, true) && pd * R / s.hoop <= std::min(s.ud * s.weld / sfu, s.yd * s.weld / bendFactor(sfu)) * 0.996; };
@@ -668,7 +1000,7 @@ bool thinnest(const Rocket& r, const Part& p, const Built& o, const std::vector<
             if (fits(a)) b = a;
             else { if (!fits(b)) b = 80; for (int k = 0; k < 14; ++k) { const double c = (a + b) / 2; (fits(c) ? b : a) = c; } b = up(b); }
             fits(b); w.skirt = b;
-            kg += 2 * kPi * R * o.ends * sk.area + capsKg(r, p, R, s, w.weld, joint);
+            kg += 2 * kPi * R * o.ends * sk.area + capsKg(r, p, s, w.weld, joint);
         }
         if (kg < best) { best = kg; out = w; }
     }
@@ -738,6 +1070,8 @@ Report analyze(const Rocket& r) {
     };
     if (P.empty()) { say(true, -1, "Nothing here yet", "Add an engine bay to begin, then stack tanks on top of it."); return R; }
     weigh(r, R);
+    hang(r, R);
+    drawnDrag(r, R);
     const auto& S = R.stages;
     for (const Part& p : P) for (const std::string& id : {p.wall.mat, p.fins.n > 0 ? p.fins.mat : p.wall.mat}) {
         const Material& m = materialOf(r, id);
@@ -767,10 +1101,16 @@ Report analyze(const Rocket& r) {
                 "The engine burns " + two(s.mix) + " kg of oxygen per kg of fuel, so " + (ox ? "the fuel" : "the oxygen") + " runs out first.", {Fix::Balance, 0, int(i)});
         }
     }
+    auto insides = [&](const std::vector<Part>& all, int main) {
+        for (int i = 0; i < int(all.size()); ++i) if (all[size_t(i)].kind == Kind::Engines && all[size_t(i)].engine == "custom" && all[size_t(i)].own.inside.on)
+            for (const Note& n : lookInside(all[size_t(i)].own, tankBar(all, i)).wrong) say(n.stop, main < 0 ? i : main, n.title, n.text);
+    };
+    insides(P, -1);
+    for (size_t k = 0; k < r.branches.size(); ++k) insides(r.branches[k].parts, R.branches[k].host);
     for (int i = 0; i < int(P.size()); ++i) {
         const Part& p = P[i];
         const Built& o = R.parts[i];
-        if (o.tooShort) say(true, i, p.name + " is too short", "Its two round ends alone need " + tenth(p.d * kDome) + " m.", {Fix::Length, std::ceil(p.d * kDome * 10) / 10 + 0.1}).blocks = true;
+        if (o.tooShort) say(true, i, p.name + " is too short", "Its two round ends alone need " + tenth((o.low + o.top) * kDome) + " m.", {Fix::Length, std::ceil((o.low + o.top) * kDome * 10) / 10 + 0.1}).blocks = true;
         if (p.kind == Kind::Tank && p.fluid == Fluid::Hydrogen && !p.foam) say(false, i, p.name + " has no insulation", "At -253 °C the air itself turns liquid on bare metal. Hydrogen tanks are always insulated.", {Fix::Foam});
         if (o.hasEngine) {
             if (o.outside) say(false, i, whole(o.outside) + (o.outside == 1 ? " engine sticks out" : " engines stick out"), (p.n > o.outside ? "Only " + whole(p.n - o.outside) + " fit under a " : "They do not fit under a ") + tenth(p.d) + " m rocket. The others hang on brackets around it, which adds weight and meets more air. " + tenth(o.fitNeed) + " m would hide them all.", {Fix::Widen, std::ceil(o.fitNeed * 10) / 10});
@@ -782,8 +1122,19 @@ Report analyze(const Rocket& r) {
         }
         if (inside(p) > 0 && !o.w.m->welds) say(true, i, o.w.m->name + " cannot be welded", "It cracks when welded, so it cannot hold pressure. Pick another material.");
     }
+    for (size_t k = 0; k < r.branches.size(); ++k) {
+        const Branch& b = r.branches[k];
+        const Hung& h = R.branches[k];
+        if (b.parts.empty()) { say(false, h.host, b.name + " is empty", "It has no parts yet."); continue; }
+        for (size_t i = 0; i < b.parts.size(); ++i) if (h.built.parts[i].tooShort) say(true, h.host, b.parts[i].name + " is too short", "Its two round ends alone need " + tenth(b.parts[i].d * kDome) + " m.").blocks = true;
+        const Stage& s = h.built.stages[0];
+        if (h.built.stages.size() > 1) say(false, h.host, b.name + " has stages of its own", "Only its lowest stage burns for now, the rest rides along.");
+        if (s.F > 0 && h.use <= 0 && !h.borrows) say(true, h.host, b.name + ": the engines get no fuel", "It has no matching tanks of its own, and the stage that holds it burns something else.");
+        if (s.F <= 0 && s.prop > 0 && h.use <= 0) say(true, h.host, b.name + " carries fuel nobody can use", b.feed ? "The engines of the stage that holds it need both of its liquids, oxygen and their own fuel." : "It has no engine. Let it feed the stage that holds it.");
+    }
     R.climb = Flyer{r, R}.best();
     carry(r, R);
+    carryBeside(r, R);
     auto at = [](double t) { return t < 2 ? std::string("at liftoff") : whole(t) + " s after liftoff"; };
     for (int i = 0; i < int(P.size()); ++i) {
         const Part& p = P[i];
@@ -836,7 +1187,26 @@ Report analyze(const Rocket& r) {
             say(c.broke || (!wall && c.what != Check::Heat && c.ratio < 0.8), i, p.name + " " + (c.broke || !wall ? bad[c.what] : close[c.what]), text, wall ? Fix{Fix::Size} : c.what == Check::Shield ? Fix{Fix::Shield} : c.what == Check::Heat ? Fix{Fix::Cork} : Fix{});
         }
     }
+    for (size_t b = 0; b < R.branches.size(); ++b) for (size_t i = 0; i < r.branches[b].parts.size(); ++i) {
+        const Part& p = r.branches[b].parts[i];
+        Report& B = R.branches[b].built;
+        Built& o = B.parts[i];
+        for (const Load& l : B.loads[i]) if (o.fail.t < 0) { o.fail = breaking(r, p, o, l); if (o.fail.t >= 0 && (B.breaks < 0 || o.fail.t < B.breaksAt)) { B.breaks = int(i); B.breaksAt = o.fail.t; } }
+        const Strength s = strength(r, p, o, B.loads[i], o.w, o.skirt);
+        auto check = [&](bool any, Check::What what, const char* bad, const char* close, double by, double real, double load, double can, double t, const char* unit) {
+            if (!any) return;
+            Check k; k.what = what; k.ratio = by; k.real = real; k.load = load; k.can = can; k.when = at(t); k.unit = unit; k.broke = real < 1; o.checks.push_back(k);
+            o.worst = std::min(o.worst, by);
+            if (by < 0.995) say(k.broke, R.branches[b].host, p.name + " " + (k.broke ? bad : close), "On " + r.branches[b].name + ", " + k.when + ": the load is " + whole(load) + " " + unit + ", the wall can take " + whole(can) + ".");
+        };
+        check(s.burst, Check::Burst, "would burst", "is close to bursting", s.burstBy, s.burstReal, s.burstLoad, s.burstCan, s.burstT, "MPa");
+        check(s.crush && s.crushReal < 98, Check::Crush, "would crumple", "is close to crumpling", s.crushBy, s.crushReal, s.crushLoad, s.crushCan, s.crushT, "kN/m");
+    }
     const Climb& c = R.climb;
+    if (c.any && R.tip > 0.5) say(R.tip >= 1, -1, R.tip >= 1 ? "It tips over" : "It leans hard to one side",
+        "Weight and push are not even around the middle. " + std::string(R.tip >= 1 ? "Holding it straight would take " + tenth(R.tip) + " times the steering it has, " : "That uses up " + whole(R.tip * 100) + "% of its steering, ") + at(R.tipT) + ". Put as much on the other side, or use engines that tilt further.");
+    for (size_t k = 0; k < R.branches.size(); ++k) if (const Hung& h = R.branches[k]; h.strut * r.plan.sf > h.strutCan && h.strutCan > 0)
+        say(h.strut > h.strutCan, h.host, r.branches[k].name + (h.strut > h.strutCan ? " tears off" : " hangs on weak struts"), "Its struts carry " + whole(h.strut) + " MPa " + at(h.strutT) + ", and the metal tears at " + whole(h.strutCan) + ". Use thicker or more struts, or a smaller gap.");
     if (c.any) {
         const Stage& s = S[0];
         const double push = s.Fs + s.jetF * 0.5;
@@ -866,16 +1236,20 @@ Rocket lightest(const Rocket& r, const std::string& only) {
     Report R = analyze(d);
     for (int k = 0; k < 4; ++k) {
         bool changed = false;
-        for (size_t i = 0; i < d.parts.size(); ++i) {
-            Part& p = d.parts[i];
-            if (only.empty() ? R.parts[i].published : p.id != only) continue;        // a real piece stays as it is, unless somebody asks for this very part
-            Wall w;
-            if (R.loads.empty() || R.loads[i].empty() || !thinnest(d, p, R.parts[i], R.loads[i], jointOf(d, i, R.parts[i].stage), w)) continue;
-            bool passes = true;
-            for (const Check& c : R.parts[i].checks) if (c.what == Check::Burst || c.what == Check::Crush) passes &= c.ratio >= 0.995;
-            if ((k == 3 && passes) || w == p.wall) continue;
-            p.wall = w; changed = true;
-        }
+        auto size = [&](Rocket& all, const Report& B) {
+            for (size_t i = 0; i < all.parts.size(); ++i) {
+                Part& p = all.parts[i];
+                if (only.empty() ? B.parts[i].published : p.id != only) continue;        // a real piece stays as it is, unless somebody asks for this very part
+                Wall w;
+                if (B.loads.empty() || B.loads[i].empty() || !thinnest(all, p, B.parts[i], B.loads[i], jointOf(all, i, B.parts[i].stage), w)) continue;
+                bool passes = true;
+                for (const Check& c : B.parts[i].checks) if (c.what == Check::Burst || c.what == Check::Crush) passes &= c.ratio >= 0.995;
+                if ((k == 3 && passes) || w == p.wall) continue;
+                p.wall = w; changed = true;
+            }
+        };
+        size(d, R);
+        for (size_t b = 0; b < d.branches.size(); ++b) { Rocket all = aloneOf(d, d.branches[b]); size(all, R.branches[b].built); d.branches[b].parts = all.parts; }
         if (!changed) break;
         R = analyze(d);
     }
@@ -923,10 +1297,10 @@ bool apply(Rocket& r, const Note& n) {
     size_t at = r.parts.size();
     for (size_t i = 0; i < r.parts.size(); ++i) if (r.parts[i].id == n.part) at = i;
     if (n.fix.what == Fix::Balance) { r = balanced(r, n.fix.stage); return true; }
+    if (n.fix.what == Fix::Size) { r = lightest(r, n.part); return true; }     // also for a part that hangs beside
     if (at == r.parts.size()) return false;
     Part& p = r.parts[at];
     switch (n.fix.what) {
-        case Fix::Size: r = lightest(r, n.part); return true;
         case Fix::Foam: p.foam = true; return true;
         case Fix::Length: p.L = n.fix.value; return true;
         case Fix::MoreEngines: p.n = n.fix.value; return true;

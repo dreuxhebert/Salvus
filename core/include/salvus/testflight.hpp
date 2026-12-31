@@ -25,16 +25,27 @@ public:
         Vec3 pos;                          // rocket axes, y above the bottom of the whole rocket
         double throttle = 0, leanX = 0, leanZ = 0;     // rad
         bool on = false, dead = false, fixed = false;
+        int side = -1;                     // part number of the lowest part of the branch it sits on, -1: main stack
+        Vec3 up{0, 1, 0};                  // where it pushes when it does not lean
     };
     struct Puffer {                        // one small thruster
         int part = 0;
         Vec3 pos, push;                    // rocket axes
         double use = 0;                    // 0..1 of the time it is firing now
     };
+    // The copies of the branches come after the main stack in rocket().parts, each as a run of its own that starts again at y = 0
+    struct Side {                          // one copy of a branch, still fixed to the rocket
+        int branch = 0, first = 0, last = 0, host = 0;               // host: part of the main stack that holds it
+        Vec3 foot, up{0, 1, 0}, in;                                   // rocket axes, see Hung::Seat
+        bool empty = false;
+        double strut = 0;                  // load over what the struts can take
+    };
     struct Piece {                         // what still hangs together, a run of parts
         int first = 0, last = 0;           // first is the highest
         std::vector<Motor> motors;
         std::vector<Puffer> jets;
+        std::vector<Side> sides;
+        Vec3 off;                          // m, x and z: how far beside the middle it balances
         double retro = 0;                  // s left of the small rockets that pull it away
         double fuse = -1;                  // s until its broken tanks go up
         double chute = 0;                  // 0..1 open
@@ -52,6 +63,8 @@ public:
     };
 
     TestFlight(const Rocket& rocket, const Report& report, uint64_t seed = 1);
+    static std::vector<Side> spread(Rocket& r, Report& R);              // puts every copy of every branch behind the main stack, in place
+    static std::vector<Motor> engines(const Rocket& r, const Report& R, const Side& s);
     void step();
     void advance(double seconds);
 
@@ -93,6 +106,13 @@ private:
     void light(size_t i);
     double tank(const Piece& p, int stage, Fluid f) const;
     double take(const Piece& p, int stage, Fluid f, double kg);
+    bool feeds(const Piece& p, Fluid fuel, double ox, double kg, bool really);         // the core drinks from branches that may feed it
+    double run(int first, int last, Fluid f) const;                                     // kg of one liquid in a run of parts
+    void drain(int first, int last, Fluid f, double kg);
+    double sideMass(const Side& s, double* y = nullptr) const;                          // kg, and where it balances along its own axis
+    void release(size_t i, size_t side, const char* why, bool torn);
+    void beside(size_t i, const Sky& s);                                                // drops what is empty, tears off what is too weak
+    Vec3 middle(size_t i) const;                                                        // balance point in rocket axes
     double massOf(int part) const;
     double middleOf(int part) const;                   // its centre of mass, y in rocket axes
     int addPiece(int first, int last, size_t from, double dv);
@@ -102,6 +122,7 @@ private:
     double time_ = 0;
     Phase phase_ = Phase::Countdown;
     int stage_ = 0;
+    int main_ = 0;                                     // parts in the main stack
     std::vector<double> prop_, jetFuel_, skin_, strain_;
     std::vector<Body> bodies_;
     std::vector<Piece> pieces_;
