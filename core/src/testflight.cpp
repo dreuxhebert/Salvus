@@ -516,16 +516,22 @@ void TestFlight::check(size_t i, const Sky& s) {
     const double cgY = R_.parts[size_t(p.last)].y0 + b.cg, axial = sum_.push.y / b.mass;
     // What each slice feels sideways, the turning included
     const Vec3 lat = Vec3{sum_.push.x, 0, sum_.push.z} / b.mass, turn = sum_.turn / b.inertiaSide;
-    struct Hang { int host; double m, y, F; Vec3 out, air; };                                   // F: its own engines
+    struct Hang { int host; double m, y, F; Vec3 out; double low, apart; Vec3 below, above; };     // F: its own engines. below, above: what its two rings of struts push the hull sideways with
     std::vector<Hang> hung;
     for (const Side& a : p.sides) {
-        Hang g{a.host, 0, 0, 0, {}, {}};
+        Hang g{a.host, 0, 0, 0, {}, 0, 0, {}, {}};
         double at = 0;
         g.m = sideMass(a, &at);
         const Vec3 c = a.foot + a.up * at;
         g.y = c.y; g.out = {c.x, 0, c.z};
         for (const Motor& m : p.motors) if (m.side == a.last) { const rocket::Engine& e = R_.parts[size_t(m.part)].e; g.F += m.throttle * std::max(0.0, e.vac - (e.vac - e.sea) * s.p / 101325) * m.up.y; }
-        for (int k = a.first; k <= a.last; ++k) g.air += loads_[size_t(k)].push;
+        Vec3 push, bend;
+        for (int k = a.first; k <= a.last; ++k) { push += loads_[size_t(k)].push; bend += loads_[size_t(k)].turn; }
+        g.low = a.foot.y; g.apart = clamp(R_.parts[size_t(a.first)].y1 * 0.9 * a.up.y, 1.0, std::max(1.0, R_.parts[size_t(p.first)].y1 - g.low));
+        const Vec3 drags = (lat + cross(turn, Vec3{0, g.y - cgY, 0})) * -g.m, mid = middle(i);
+        bend += cross(Vec3{0, mid.y - g.low, 0}, push) + cross(Vec3{0, g.y - g.low, 0}, drags);
+        g.above = {-bend.z / g.apart, 0, bend.x / g.apart};
+        g.below = push + drags - g.above;
         hung.push_back(g);
     }
     double above = 0;
@@ -546,10 +552,10 @@ void TestFlight::check(size_t i, const Sky& s) {
         }
         double more = 0;                                      // N that the branches hang on here or above press down with
         for (const Hang& g : hung) if (g.host <= k) {
-            const Vec3 arm{0, g.y - o.y0, 0};
             more += g.m * axial - g.F;
-            M += cross(arm, g.air) - cross(arm, (lat + cross(turn, Vec3{0, g.y - cgY, 0})) * g.m) + cross(g.out, Vec3{0, g.F - g.m * axial, 0});
+            M += cross(Vec3{0, g.low - o.y0, 0}, g.below) + cross(g.out, Vec3{0, g.F - g.m * axial, 0});
         }
+        for (const Hang& g : hung) if (g.low + g.apart > o.y0) M += cross(Vec3{0, g.low + g.apart - o.y0, 0}, g.above);
         Load l{};
         l.t = std::max(0.0, clock());
         l.F = std::max(0.0, carries * std::abs(axial) + more + std::abs(std::min(0.0, air_.push.y)) * 0.5);

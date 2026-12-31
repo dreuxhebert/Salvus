@@ -628,6 +628,23 @@ const Text kReady[] = {
 {"id":"p12","type":"ring","name":"Intertank","d":10.06,"L":2,"wall":{"mat":"7075","t":4.6,"build":"isogrid","weld":"lands","rib":50,"ribW":6,"cell":220}},
 {"id":"p13","type":"tank","name":"S-IC kerosene tank","fluid":"rp1","d":10.06,"L":12.72,"fill":100,"p":1.9,"wall":{"mat":"2219","t":2.8,"build":"isogrid","weld":"lands","rib":50,"ribW":4,"cell":150,"skirt":4.1},"foam":false,"share":false},
 {"id":"p14","type":"engines","name":"Five F-1 engines","d":10.06,"L":6,"engine":"f1","n":5,"wall":{"mat":"7075","t":5.6,"build":"isogrid","weld":"lands","rib":70,"ribW":6,"cell":300},"fins":{"n":4,"root":5,"tip":2.5,"span":2.6,"t":120,"mat":"2219"}}]})json"},
+    {"heavy", R"json({"format":"salvus-rocket/2","name":"Delta IV Heavy","note":"A Delta IV with two more first stages at its sides","flight":{"orbit":185,"wind":75,"gMax":5,"qMax":30,"sf":1.25},"materials":[],"parts":[
+{"id":"p1","type":"nose","name":"Cargo nose","d":4,"L":11.7,"wall":{"mat":"cfrp","t":0.5,"build":"sandwich","weld":"lands","core":10},"cork":12,"cargo":23000},
+{"id":"r1","type":"bay","name":"Equipment ring","d":4,"L":0.6,"wall":{"mat":"2219","t":1.2,"build":"isogrid","weld":"lands","rib":12,"ribW":1.5,"cell":100},"cork":12,"equip":0,"label":"Batteries, computers, tools"},
+{"id":"r2","type":"tank","name":"Hydrogen tank","d":4,"L":4.53,"wall":{"mat":"2219","t":1.4,"build":"isogrid","weld":"lands","rib":12,"ribW":1.5,"cell":100,"skirt":1.3},"fluid":"lh2","fill":100,"p":2.5,"foam":true,"share":false},
+{"id":"r3","type":"ring","name":"Between the tanks","d":3.2,"L":1,"wall":{"mat":"cfrp","t":0.5,"build":"sandwich","weld":"lands","core":15},"cork":12},
+{"id":"r4","type":"tank","name":"Oxygen tank","d":3.2,"L":2.8,"wall":{"mat":"2219","t":1.9,"build":"smooth","weld":"lands","skirt":1.1},"fluid":"lox","fill":100,"p":3,"foam":false,"share":false},
+{"id":"r5","type":"engines","name":"Engines","d":3.2,"L":1,"wall":{"mat":"2219","t":1.5,"build":"isogrid","weld":"lands","rib":12,"ribW":2.5,"cell":100},"cork":12,"engine":"rl10b","n":1},
+{"id":"r6","type":"sep","name":"Interstage","d":5.13,"L":5,"wall":{"mat":"cfrp","t":0.5,"build":"sandwich","weld":"lands","core":15},"cork":12},
+{"id":"r7","type":"tank","name":"Oxygen tank","d":5.13,"L":8.69,"wall":{"mat":"2219","t":2.7,"build":"isogrid","weld":"lands","rib":18,"ribW":1.5,"cell":150,"skirt":1.9},"fluid":"lox","fill":100,"p":3,"foam":true,"share":false},
+{"id":"r8","type":"ring","name":"Between the tanks","d":5.13,"L":4,"wall":{"mat":"cfrp","t":0.6,"build":"sandwich","weld":"lands","core":20},"cork":12},
+{"id":"r9","type":"tank","name":"Hydrogen tank","d":5.13,"L":21.29,"wall":{"mat":"2219","t":1.9,"build":"isogrid","weld":"lands","rib":18,"ribW":1.5,"cell":150,"skirt":2.7},"fluid":"lh2","fill":100,"p":2.5,"foam":true,"share":false},
+{"id":"r10","type":"engines","name":"Engines","d":5.13,"L":4,"wall":{"mat":"2219","t":1.5,"build":"isogrid","weld":"lands","rib":18,"ribW":1.5,"cell":100},"cork":12,"engine":"rs68","n":1}],"branches":[{"id":"side","name":"Side booster","on":"r10","at":0,"angles":[0,180],"gap":0.3,"lean":0,"roll":0,"join":{"mat":"7075","area":60,"n":3},"drop":{"when":"empty"},"feed":false,"parts":[
+{"id":"h1","type":"nose","name":"Booster nose","d":5.13,"L":8,"wall":{"mat":"cfrp","t":0.5,"build":"sandwich","weld":"lands","core":10},"cork":12,"cargo":0},
+{"id":"h2","type":"tank","name":"Booster oxygen tank","d":5.13,"L":8.69,"wall":{"mat":"2219","t":2.7,"build":"isogrid","weld":"lands","rib":18,"ribW":1.5,"cell":150,"skirt":1.7},"fluid":"lox","fill":100,"p":3,"foam":true,"share":false},
+{"id":"h3","type":"ring","name":"Booster between the tanks","d":5.13,"L":4,"wall":{"mat":"cfrp","t":0.6,"build":"sandwich","weld":"lands","core":20}},
+{"id":"h4","type":"tank","name":"Booster hydrogen tank","d":5.13,"L":21.29,"wall":{"mat":"2219","t":1.9,"build":"isogrid","weld":"lands","rib":18,"ribW":2.5,"cell":300,"skirt":3.8},"fluid":"lh2","fill":100,"p":2.5,"foam":true,"share":false},
+{"id":"h5","type":"engines","name":"Booster engines","d":5.13,"L":4,"wall":{"mat":"2219","t":2.1,"build":"isogrid","weld":"lands","rib":18,"ribW":2.5,"cell":100},"engine":"rs68","n":1}]}]})json"},
     {"small", R"json({"format":"salvus-rocket/1","name":"First small rocket","note":"A simple two stage cargo rocket to learn on","flight":{"orbit":200,"wind":75,"gMax":6,"qMax":35,"sf":1.4},"materials":[],"parts":[
 {"id":"p1","type":"nose","name":"Cargo nose","d":2.5,"L":5.5,"wall":{"mat":"cfrp","t":0.5,"build":"sandwich","weld":"lands","core":10},"cork":14,"cargo":1500},
 {"id":"p2","type":"tank","name":"Upper kerosene tank","fluid":"rp1","d":2.5,"L":1.77,"fill":82,"p":2.5,"wall":{"mat":"2219","t":1.3,"build":"smooth","weld":"lands","skirt":2.7},"foam":false,"share":true},
@@ -654,6 +671,7 @@ const std::vector<Ready>& readyMade() {
         {"saturn", "Saturn V", "The Moon rocket. Every stage weighs what the real one did."},
         {"atlas", "Atlas V", "A real rocket with one engine per stage and a steel upper stage as thin as paper. Published weights."},
         {"delta", "Delta IV", "A real rocket that burns hydrogen in both stages. Published weights."},
+        {"heavy", "Delta IV Heavy", "Three first stages side by side. The two outer ones fall off when they are empty. The walls and weights are worked out here."},
         {"zenit", "Zenit", "A real rocket from Ukraine with the strongest liquid engine ever flown. Published weights."}};
     return all;
 }

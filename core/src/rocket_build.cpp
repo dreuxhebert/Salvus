@@ -815,6 +815,29 @@ void carry(const Rocket& r, Report& R) {
             const double share = length(turn) / std::max(can, 1.0);
             if (share > R.tip) { R.tip = share; R.tipT = k.t; }
         }
+        // What hangs beside: the wind on it goes into the hull through its lower and its upper struts
+        struct Beside { double low, apart, A, turn, m, y; };                     // m, m, N, Nm about the lower struts, kg, m
+        std::vector<Beside> wings;
+        double allM = M0;
+        if (bend) for (size_t b = 0; b < k.sides.size(); ++b) {
+            const Hung& h = R.branches[b];
+            if (!k.sides[b].on || h.seats.empty()) continue;
+            const double n = double(h.seats.size()), each = k.sides[b].m / n, here = balanceOf(h.built);
+            for (const Hung::Seat& s : h.seats) {
+                Beside q{s.foot.y, clamp(h.built.height * 0.9 * s.up.y, 1.0, std::max(1.0, R.height - s.foot.y)), 0, 0, each, s.foot.y + s.up.y * here};
+                auto put = [&](double y, double F) { q.A += F; q.turn += F * s.up.y * y; };
+                for (size_t z = 0; z < h.built.parts.size(); ++z) {
+                    const Part& p = r.branches[b].parts[z];
+                    const Built& o = h.built.parts[z];
+                    const double d = kPi * (o.low * o.low - (z ? o.top * o.top : 0));
+                    if (std::abs(d) > 0.01) put(o.y0 + p.L * 0.4, 2 * d * k.q * al);
+                    else put((o.y0 + o.y1) / 2, 0.7 * 2 * o.R * p.L * k.q * al * al);
+                    if (p.fins.n > 0) { const double ar = 2 * sq(p.fins.span) / o.finArea; put(o.y0 + p.fins.root * 0.4, 2 * kPi * ar / (2 + std::sqrt(4 + ar * ar)) * o.finArea * 2 * (p.fins.n / 4) * k.q * al); }
+                }
+                wings.push_back(q);
+                cg = (cg * allM + each * q.y) / (allM + each); allM += each;
+            }
+        }
         if (bend) {
             double most = 0, jet = 0;
             for (size_t z = 0; z < list.size(); ++z) {
@@ -829,12 +852,15 @@ void carry(const Rocket& r, Report& R) {
             }
             double mom = 0;
             for (const Push& s : side) mom += s.F * (s.y - cg);
+            for (const Beside& q : wings) mom += q.turn + q.A * (q.low - cg);
             const double arm = cg - base, ratio = std::abs(mom) > 1 ? std::max(0.0, k.F * std::sin(most) * arm + jet - length(turn)) / std::abs(mom) : 99;
             if (ratio < R.steer && k.F > 0) { R.steer = ratio; R.steerT = k.t; }
             side.push_back({base, mom / arm});
         }
         double lat = 0, above = 0, beside = 0;
-        for (const Push& s : side) lat += s.F / M0;
+        for (const Push& s : side) lat += s.F / allM;
+        for (const Beside& q : wings) lat += q.A / allM;
+        for (const Beside& q : wings) { const double up = (q.turn - q.m * lat * (q.y - q.low)) / q.apart; side.push_back({q.low + q.apart, up}); side.push_back({q.low, q.A - q.m * lat - up}); }
         for (const Slice& l : list) {
             Built& o = R.parts[l.i];
             const double carries = above + o.dry;

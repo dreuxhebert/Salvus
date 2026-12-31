@@ -93,6 +93,102 @@ static std::string describe(const Scenario& s) {
     return out;
 }
 
+// Everything the builder knows about one design, as JSON
+static std::string reportOf(const salvus::rocket::Rocket& r, int flights, uint64_t seed) {
+    using namespace salvus::rocket;
+    std::string out;
+    auto say = [&out]<class... T>(const char* form, T... v) {
+        if constexpr (sizeof...(v) == 0) out += form;
+        else {
+            const size_t was = out.size(), n = size_t(std::snprintf(nullptr, 0, form, v...));
+            out.resize(was + n + 1);
+            std::snprintf(out.data() + was, n + 1, form, v...);
+            out.pop_back();
+        }
+    };
+    auto quote = [](const std::string& s) { std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if (static_cast<unsigned char>(c) >= 32) o += c; } return o + "\""; };
+    const Report R = analyze(r);
+    bool held = true;
+    for (const Hung& h : R.branches) held &= h.strut <= h.strutCan && h.built.breaks < 0;
+    const char* states[] = {"good", "warning", "fails"};
+    say("{\n \"name\": %s,\n \"canFly\": %s,\n \"verdict\": \"%s\",\n \"reachesOrbit\": %s,\n", quote(r.name).c_str(), R.canFly() ? "true" : "false", states[int(R.state)], R.climb.ok && R.breaks < 0 && R.tip < 1 && held ? "true" : "false");
+    say(" \"liftoffKg\": %.0f, \"emptyKg\": %.0f, \"cargoKg\": %.0f, \"cargoToSpareKg\": %.0f, \"heightM\": %.2f, \"speedItCanGain\": %.0f,\n", R.mass, R.dry, R.cargo, R.climb.ok ? R.climb.left : 0.0, R.height, R.dv);
+    say(" \"maxG\": %.2f, \"maxAirPushKPa\": %.1f, \"steeringOverWind\": %.2f,\n \"stages\": [", R.climb.maxG, R.climb.maxQ / 1000, R.steer);
+    for (size_t i = 0; i < R.stages.size(); ++i) say("%s{\"stage\": %d, \"emptyKg\": %.0f, \"fuelKg\": %.0f, \"engines\": %d, \"pushOverWeight\": %.3f, \"speed\": %.0f}", i ? ", " : "", R.stages[i].no, R.stages[i].dry, R.stages[i].use, int(R.stages[i].count), R.stages[i].twr, R.stages[i].dv);
+    say("],\n \"parts\": [");
+    for (size_t i = 0; i < R.parts.size(); ++i) {
+        const Built& b = R.parts[i];
+        say("%s\n  {\"id\": %s, \"name\": %s, \"kg\": %.1f, \"fuelKg\": %.0f, \"overSafetyRule\": %.3f, \"weight\": %s}", i ? "," : "", quote(r.parts[i].id).c_str(), quote(r.parts[i].name).c_str(), b.dry, b.prop, std::min(99.0, b.worst), quote(weightNote(b)).c_str());
+    }
+    if (!R.branches.empty()) {
+        say("],\n \"balance\": [%.3f, %.3f, %.3f], \"tipOverSteering\": %.3f,\n \"branches\": [", R.balance.x, R.balance.y, R.balance.z, R.tip);
+        for (size_t i = 0; i < R.branches.size(); ++i) {
+            const Hung& h = R.branches[i];
+            say("%s\n  {\"id\": %s, \"copies\": %d, \"kgEach\": %.0f, \"emptyKgEach\": %.0f, \"strutsKgEach\": %.1f, \"burnsKgEach\": %.0f, \"letsGoAt\": %.1f, \"strutMPa\": %.0f, \"strutTearsAt\": %.0f}", i ? "," : "", quote(r.branches[i].id).c_str(), int(h.seats.size()), h.kg(), h.built.dry, h.struts, h.use, i < R.climb.gone.size() ? R.climb.gone[i] : -1.0, h.strut, h.strutCan);
+        }
+    }
+    say("],\n \"problems\": [");
+    for (size_t i = 0; i < R.notes.size(); ++i) {
+        const rocket::Note& n = R.notes[i];
+        say("%s\n  {\"part\": %s, \"stopsIt\": %s, \"title\": %s, \"why\": %s, \"fix\": %s}", i ? "," : "", quote(n.part).c_str(), n.stop ? "true" : "false", quote(n.title).c_str(), quote(n.text).c_str(), quote(label(n.fix.what)).c_str());
+    }
+    say("],\n \"flights\": [");
+    for (int k = 0; k < flights && R.canFly(); ++k) {
+        TestFlight f(r, R, seed + uint64_t(k));
+        for (double after = 0; f.time() < 6000 && after < (f.ending().crew.empty() ? 1 : 900); f.step()) if (f.ending().over) after += TestFlight::kStep;
+        const TestFlight::Ending& e = f.ending();
+        say("%s\n  {\"seed\": %llu, \"orbit\": %s, \"title\": %s, \"why\": %s, \"crew\": %s, \"part\": %s, \"time\": %.1f}", k ? "," : "", (unsigned long long)(seed + uint64_t(k)), e.ok ? "true" : "false", quote(e.title).c_str(), quote(e.text).c_str(), quote(e.crew).c_str(), e.part >= 0 ? quote(r.parts[size_t(e.part)].id).c_str() : "\"\"", e.time);
+    }
+    out += "]\n}";
+    return out;
+}
+
+// Many designs in one run: one on each line of standard input, one answer on each line back, in the same order
+static int rocketsMode(int argc, char** argv) {
+    using namespace salvus::rocket;
+    int flights = 0;
+    uint64_t seed = 1;
+    bool light = false;
+    unsigned jobs = std::max(1u, std::thread::hardware_concurrency());
+    for (int i = 2; i < argc; ++i) {
+        const std::string a = argv[i];
+        const bool more = i + 1 < argc;
+        if (a == "--fly" && more) flights = std::max(0, std::atoi(argv[++i]));
+        else if (a == "--seed" && more) seed = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--jobs" && more) jobs = unsigned(std::max(1, std::atoi(argv[++i])));
+        else if (a == "--lightest") light = true;
+        else {
+            std::puts("salvus_cli rockets [--lightest] [--fly N] [--seed N] [--jobs N]  < designs\n"
+                      "  Reads one design on each line and answers with one line of JSON for each, in the same order.\n"
+                      "  A line that is no design gives {\"error\": ...}. --jobs: how many at the same time, usually all cores");
+            return 1;
+        }
+    }
+    engines(); materials(); realParts();                 // made once, before the threads start
+    auto one = [&](const std::string& text) {
+        Rocket r;
+        std::string error;
+        if (!read(text, r, error)) { std::string o = "{\"error\": \""; for (char c : error) { if (c == '"' || c == '\\') o += '\\'; o += c; } return o + "\"}"; }
+        tidy(r);
+        if (light) r = lightest(r);
+        std::string s = reportOf(r, flights, seed), flat;
+        for (char c : s) if (c != '\n') flat += c;
+        return flat;
+    };
+    for (bool more = true; more;) {                      // a batch at a time, so that a program can keep feeding it
+        std::vector<std::string> in, out;
+        for (std::string l; in.size() < size_t(jobs) * 8 && (more = bool(std::getline(std::cin, l)));) if (l.find_first_not_of(" \r\t") != std::string::npos) in.push_back(std::move(l));
+        out.resize(in.size());
+        std::atomic<size_t> next{0};
+        std::vector<std::thread> crew;
+        for (unsigned k = 0; k < std::min<size_t>(jobs, in.size()); ++k) crew.emplace_back([&] { for (size_t i; (i = next++) < in.size();) out[i] = one(in[i]); });
+        for (std::thread& t : crew) t.join();
+        for (const std::string& l : out) std::puts(l.c_str());
+        std::fflush(stdout);
+    }
+    return 0;
+}
+
 // The rocket builder without a window, for scripts and for an AI: a design goes in as text, everything the builder
 // would show comes out as JSON, and with --fly also what happened in test flights.
 static int rocketMode(int argc, char** argv) {
@@ -113,7 +209,7 @@ static int rocketMode(int argc, char** argv) {
     }
     if (from.empty()) {
         std::puts("salvus_cli rocket DESIGN [--print] [--lightest] [--fly [N]] [--seed N]\n"
-                  "  DESIGN      a file, - for standard input, or a ready-made rocket: small, salvus, saturn, atlas, delta, zenit\n"
+                  "  DESIGN      a file, - for standard input, or a ready-made rocket: small, salvus, saturn, atlas, delta, heavy, zenit\n"
                   "  --print     write the design itself, to change and hand back in\n"
                   "  --lightest  first make every wall as thin as is safe\n"
                   "  --fly N     N test flights, each with other gusts");
@@ -133,40 +229,7 @@ static int rocketMode(int argc, char** argv) {
     tidy(r);
     if (light) r = lightest(r);
     if (print) { std::puts(write(r).c_str()); return 0; }
-    auto quote = [](const std::string& s) { std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if (static_cast<unsigned char>(c) >= 32) o += c; } return o + "\""; };
-    const Report R = analyze(r);
-    bool held = true;
-    for (const Hung& h : R.branches) held &= h.strut <= h.strutCan && h.built.breaks < 0;
-    const char* states[] = {"good", "warning", "fails"};
-    std::printf("{\n \"name\": %s,\n \"canFly\": %s,\n \"verdict\": \"%s\",\n \"reachesOrbit\": %s,\n", quote(r.name).c_str(), R.canFly() ? "true" : "false", states[int(R.state)], R.climb.ok && R.breaks < 0 && R.tip < 1 && held ? "true" : "false");
-    std::printf(" \"liftoffKg\": %.0f, \"emptyKg\": %.0f, \"cargoKg\": %.0f, \"cargoToSpareKg\": %.0f, \"heightM\": %.2f, \"speedItCanGain\": %.0f,\n", R.mass, R.dry, R.cargo, R.climb.ok ? R.climb.left : 0.0, R.height, R.dv);
-    std::printf(" \"maxG\": %.2f, \"maxAirPushKPa\": %.1f, \"steeringOverWind\": %.2f,\n \"stages\": [", R.climb.maxG, R.climb.maxQ / 1000, R.steer);
-    for (size_t i = 0; i < R.stages.size(); ++i) std::printf("%s{\"stage\": %d, \"emptyKg\": %.0f, \"fuelKg\": %.0f, \"engines\": %d, \"pushOverWeight\": %.3f, \"speed\": %.0f}", i ? ", " : "", R.stages[i].no, R.stages[i].dry, R.stages[i].use, int(R.stages[i].count), R.stages[i].twr, R.stages[i].dv);
-    std::printf("],\n \"parts\": [");
-    for (size_t i = 0; i < R.parts.size(); ++i) {
-        const Built& b = R.parts[i];
-        std::printf("%s\n  {\"id\": %s, \"name\": %s, \"kg\": %.1f, \"fuelKg\": %.0f, \"overSafetyRule\": %.3f, \"weight\": %s}", i ? "," : "", quote(r.parts[i].id).c_str(), quote(r.parts[i].name).c_str(), b.dry, b.prop, std::min(99.0, b.worst), quote(weightNote(b)).c_str());
-    }
-    if (!R.branches.empty()) {
-        std::printf("],\n \"balance\": [%.3f, %.3f, %.3f], \"tipOverSteering\": %.3f,\n \"branches\": [", R.balance.x, R.balance.y, R.balance.z, R.tip);
-        for (size_t i = 0; i < R.branches.size(); ++i) {
-            const Hung& h = R.branches[i];
-            std::printf("%s\n  {\"id\": %s, \"copies\": %d, \"kgEach\": %.0f, \"emptyKgEach\": %.0f, \"strutsKgEach\": %.1f, \"burnsKgEach\": %.0f, \"letsGoAt\": %.1f, \"strutMPa\": %.0f, \"strutTearsAt\": %.0f}", i ? "," : "", quote(r.branches[i].id).c_str(), int(h.seats.size()), h.kg(), h.built.dry, h.struts, h.use, i < R.climb.gone.size() ? R.climb.gone[i] : -1.0, h.strut, h.strutCan);
-        }
-    }
-    std::printf("],\n \"problems\": [");
-    for (size_t i = 0; i < R.notes.size(); ++i) {
-        const rocket::Note& n = R.notes[i];
-        std::printf("%s\n  {\"part\": %s, \"stopsIt\": %s, \"title\": %s, \"why\": %s, \"fix\": %s}", i ? "," : "", quote(n.part).c_str(), n.stop ? "true" : "false", quote(n.title).c_str(), quote(n.text).c_str(), quote(label(n.fix.what)).c_str());
-    }
-    std::printf("],\n \"flights\": [");
-    for (int k = 0; k < flights && R.canFly(); ++k) {
-        TestFlight f(r, R, seed + uint64_t(k));
-        for (double after = 0; f.time() < 6000 && after < (f.ending().crew.empty() ? 1 : 900); f.step()) if (f.ending().over) after += TestFlight::kStep;
-        const TestFlight::Ending& e = f.ending();
-        std::printf("%s\n  {\"seed\": %llu, \"orbit\": %s, \"title\": %s, \"why\": %s, \"crew\": %s, \"part\": %s, \"time\": %.1f}", k ? "," : "", (unsigned long long)(seed + uint64_t(k)), e.ok ? "true" : "false", quote(e.title).c_str(), quote(e.text).c_str(), quote(e.crew).c_str(), e.part >= 0 ? quote(r.parts[size_t(e.part)].id).c_str() : "\"\"", e.time);
-    }
-    std::puts("]\n}");
+    std::puts(reportOf(r, flights, seed).c_str());
     return 0;
 }
 
@@ -205,6 +268,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "parts") return partsMode();
     if (argc > 1 && std::string(argv[1]) == "weights") return weightsMode(argc > 2 && std::string(argv[2]) == "--parts");
     if (argc > 1 && std::string(argv[1]) == "rocket") return rocketMode(argc, argv);
+    if (argc > 1 && std::string(argv[1]) == "rockets") return rocketsMode(argc, argv);
     std::string id = "nominal";
     uint64_t seed = 1;
     int batch = 0;
@@ -224,6 +288,7 @@ int main(int argc, char** argv) {
         else if (a[0] != '-') id = a;
         else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--no-hit] [--vary] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]\n"
                          "salvus_cli rocket DESIGN ...     checks and flies a design from the rocket builder\n"
+                         "salvus_cli rockets < designs     the same for many designs at once, one on each line\n"
                          "salvus_cli parts                 pieces of real rockets with their published weights\n"
                          "salvus_cli weights [--parts]     the builder's empty weights against real stages"); return a == "--help" ? 0 : 1; }
     }
