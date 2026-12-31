@@ -251,6 +251,7 @@ struct Report {
     double height = 0, mass = 0, dry = 0, cargo = 0, dv = 0;
     Climb climb;
     std::vector<std::vector<Load>> loads;
+    double tip = 0, tipT = 0;          // share of all steering that uneven weight and push use up, 1: it tips over
     double steer = 99, steerT = 0;     // how much stronger the steering is than the wind
     Entry entry;
     std::vector<Note> notes;           // the worst first
@@ -277,6 +278,7 @@ struct Hung {                          // a branch, worked out
     double struts = 0;                 // kg for one copy
     double use = 0;                    // kg one copy can burn
     bool borrows = false;              // engines without tanks: they drink from the stage that holds them
+    double strut = 0, strutCan = 0, strutT = 0;                    // MPa in the worst strut on the way up, what tears it, and when
     double kg() const { return built.mass + struts; }
 };
 

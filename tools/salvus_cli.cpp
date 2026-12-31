@@ -135,8 +135,10 @@ static int rocketMode(int argc, char** argv) {
     if (print) { std::puts(write(r).c_str()); return 0; }
     auto quote = [](const std::string& s) { std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if (static_cast<unsigned char>(c) >= 32) o += c; } return o + "\""; };
     const Report R = analyze(r);
+    bool held = true;
+    for (const Hung& h : R.branches) held &= h.strut <= h.strutCan;
     const char* states[] = {"good", "warning", "fails"};
-    std::printf("{\n \"name\": %s,\n \"canFly\": %s,\n \"verdict\": \"%s\",\n \"reachesOrbit\": %s,\n", quote(r.name).c_str(), R.canFly() ? "true" : "false", states[int(R.state)], R.climb.ok && R.breaks < 0 ? "true" : "false");
+    std::printf("{\n \"name\": %s,\n \"canFly\": %s,\n \"verdict\": \"%s\",\n \"reachesOrbit\": %s,\n", quote(r.name).c_str(), R.canFly() ? "true" : "false", states[int(R.state)], R.climb.ok && R.breaks < 0 && R.tip < 1 && held ? "true" : "false");
     std::printf(" \"liftoffKg\": %.0f, \"emptyKg\": %.0f, \"cargoKg\": %.0f, \"cargoToSpareKg\": %.0f, \"heightM\": %.2f, \"speedItCanGain\": %.0f,\n", R.mass, R.dry, R.cargo, R.climb.ok ? R.climb.left : 0.0, R.height, R.dv);
     std::printf(" \"maxG\": %.2f, \"maxAirPushKPa\": %.1f, \"steeringOverWind\": %.2f,\n \"stages\": [", R.climb.maxG, R.climb.maxQ / 1000, R.steer);
     for (size_t i = 0; i < R.stages.size(); ++i) std::printf("%s{\"stage\": %d, \"emptyKg\": %.0f, \"fuelKg\": %.0f, \"engines\": %d, \"pushOverWeight\": %.3f, \"speed\": %.0f}", i ? ", " : "", R.stages[i].no, R.stages[i].dry, R.stages[i].use, int(R.stages[i].count), R.stages[i].twr, R.stages[i].dv);
@@ -146,10 +148,10 @@ static int rocketMode(int argc, char** argv) {
         std::printf("%s\n  {\"id\": %s, \"name\": %s, \"kg\": %.1f, \"fuelKg\": %.0f, \"overSafetyRule\": %.3f, \"weight\": %s}", i ? "," : "", quote(r.parts[i].id).c_str(), quote(r.parts[i].name).c_str(), b.dry, b.prop, std::min(99.0, b.worst), quote(weightNote(b)).c_str());
     }
     if (!R.branches.empty()) {
-        std::printf("],\n \"balance\": [%.3f, %.3f, %.3f],\n \"branches\": [", R.balance.x, R.balance.y, R.balance.z);
+        std::printf("],\n \"balance\": [%.3f, %.3f, %.3f], \"tipOverSteering\": %.3f,\n \"branches\": [", R.balance.x, R.balance.y, R.balance.z, R.tip);
         for (size_t i = 0; i < R.branches.size(); ++i) {
             const Hung& h = R.branches[i];
-            std::printf("%s\n  {\"id\": %s, \"copies\": %d, \"kgEach\": %.0f, \"emptyKgEach\": %.0f, \"strutsKgEach\": %.1f, \"burnsKgEach\": %.0f, \"letsGoAt\": %.1f}", i ? "," : "", quote(r.branches[i].id).c_str(), int(h.seats.size()), h.kg(), h.built.dry, h.struts, h.use, i < R.climb.gone.size() ? R.climb.gone[i] : -1.0);
+            std::printf("%s\n  {\"id\": %s, \"copies\": %d, \"kgEach\": %.0f, \"emptyKgEach\": %.0f, \"strutsKgEach\": %.1f, \"burnsKgEach\": %.0f, \"letsGoAt\": %.1f, \"strutMPa\": %.0f, \"strutTearsAt\": %.0f}", i ? "," : "", quote(r.branches[i].id).c_str(), int(h.seats.size()), h.kg(), h.built.dry, h.struts, h.use, i < R.climb.gone.size() ? R.climb.gone[i] : -1.0, h.strut, h.strutCan);
         }
     }
     std::printf("],\n \"problems\": [");

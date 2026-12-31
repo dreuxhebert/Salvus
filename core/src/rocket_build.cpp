@@ -704,6 +704,47 @@ void carry(const Rocket& r, Report& R) {
             base = o.y0; cg += m * list.back().y; M0 += m;
         }
         if (M0 > 0) cg /= M0;
+        // Weight or push on one side only turns the rocket. The tilting engines and thrusters have to hold against it, all the time.
+        Vec3 turn;                                                             // Nm, x and z: towards where the push or the lightness is
+        double can = 0;
+        if (!k.sides.empty() && k.F > 0) {
+            double all = M0, high = cg * M0, tilt = 0, jets = 0;
+            Vec3 off;                                                          // kg m beside the middle
+            struct Seen { Vec3 at, aim; double y; };
+            std::vector<Seen> seen(k.sides.size());
+            for (size_t b = 0; b < k.sides.size(); ++b) {
+                Hung& h = R.branches[b];
+                if (!k.sides[b].on || h.seats.empty()) continue;
+                const double each = k.sides[b].m / double(h.seats.size()), here = balanceOf(h.built);
+                double along = 0;
+                for (const Hung::Seat& s : h.seats) {
+                    const Vec3 mid = s.foot + s.up * here;
+                    off += Vec3{mid.x, 0, mid.z} * each; high += mid.y * each; all += each; along += s.up.y;
+                    seen[b].at += Vec3{s.foot.x, 0, s.foot.z} * s.up.y; seen[b].aim += Vec3{s.up.x, 0, s.up.z}; seen[b].y += s.foot.y / double(h.seats.size());
+                }
+                if (std::abs(along) > 1e-6) { seen[b].at = seen[b].at / along; seen[b].aim = seen[b].aim / along; }
+                if (k.sides[b].F > 0) for (const Built& o : h.built.parts) if (o.hasEngine) tilt = std::max(tilt, o.e.tilt * kDeg);
+                // Struts: the branch hangs or pushes on them, and the lever of that force pulls one end in and the other out
+                const Branch& br = r.branches[b];
+                const double force = std::abs(each * acc - k.sides[b].F / double(h.seats.size())), n = br.join.n, area = br.join.area * 1e-4, apart = std::max(0.5, h.built.height * 0.8);
+                double wide = 0;
+                for (const Built& o : h.built.parts) wide = std::max(wide, o.R);
+                const double stress = (force / (2 * n) * 1.414 + force * (wide + br.gap) / apart / n) / area, u = materialOf(r, br.join.mat).u;
+                if (stress / 1e6 > h.strut) { h.strut = stress / 1e6; h.strutT = k.t; }
+                h.strutCan = u;
+            }
+            const double mid = high / all;
+            turn = off * (-k.F / all);                                         // the push of the middle passes beside the balance point
+            for (size_t b = 0; b < k.sides.size(); ++b) turn += (seen[b].at + seen[b].aim * (mid - seen[b].y)) * k.sides[b].F;
+            for (const Slice& l : list) {
+                const Built& o = R.parts[l.i];
+                if (o.hasEngine && o.stage - 1 == k.stage) tilt = std::max(tilt, o.e.tilt * kDeg);
+                if (P[l.i].jets.n > 0 && !P[l.i].jets.down) jets += P[l.i].jets.n / 4 * thrusterOf(P[l.i]).push * (1 - 0.5 * k.p / 101325) * std::abs((o.y0 + o.y1) / 2 - mid);
+            }
+            can = k.F * std::sin(tilt) * std::max(0.0, mid - base) + jets;
+            const double share = length(turn) / std::max(can, 1.0);
+            if (share > R.tip) { R.tip = share; R.tipT = k.t; }
+        }
         if (bend) {
             double most = 0, jet = 0;
             for (size_t z = 0; z < list.size(); ++z) {
@@ -718,7 +759,7 @@ void carry(const Rocket& r, Report& R) {
             }
             double mom = 0;
             for (const Push& s : side) mom += s.F * (s.y - cg);
-            const double arm = cg - base, ratio = std::abs(mom) > 1 ? (k.F * std::sin(most) * arm + jet) / std::abs(mom) : 99;
+            const double arm = cg - base, ratio = std::abs(mom) > 1 ? std::max(0.0, k.F * std::sin(most) * arm + jet - length(turn)) / std::abs(mom) : 99;
             if (ratio < R.steer && k.F > 0) { R.steer = ratio; R.steerT = k.t; }
             side.push_back({base, mom / arm});
         }
@@ -956,7 +997,7 @@ Report analyze(const Rocket& r) {
         if (s.F > 0 && h.use <= 0 && !h.borrows) say(true, h.host, b.name + ": the engines get no fuel", "It has no matching tanks of its own, and the stage that holds it burns something else.");
         if (s.F <= 0 && s.prop > 0 && h.use <= 0) say(true, h.host, b.name + " carries fuel nobody can use", b.feed ? "The engines of the stage that holds it need both of its liquids, oxygen and their own fuel." : "It has no engine. Let it feed the stage that holds it.");
     }
-    if (!r.branches.empty()) say(false, -1, "Side parts are only partly checked", "Their weight, push and fuel count. Whether their own walls and struts hold, and whether the rocket tips over, is not worked out yet.");
+    if (!r.branches.empty()) say(false, -1, "Side parts are only partly checked", "Their weight, push, fuel, balance and struts count. Whether their own walls hold, and the dent a strut makes in the hull, is not worked out yet.");
     R.climb = Flyer{r, R}.best();
     carry(r, R);
     auto at = [](double t) { return t < 2 ? std::string("at liftoff") : whole(t) + " s after liftoff"; };
@@ -1012,6 +1053,10 @@ Report analyze(const Rocket& r) {
         }
     }
     const Climb& c = R.climb;
+    if (c.any && R.tip > 0.5) say(R.tip >= 1, -1, R.tip >= 1 ? "It tips over" : "It leans hard to one side",
+        "Weight and push are not even around the middle. " + std::string(R.tip >= 1 ? "Holding it straight would take " + tenth(R.tip) + " times the steering it has, " : "That uses up " + whole(R.tip * 100) + "% of its steering, ") + at(R.tipT) + ". Put as much on the other side, or use engines that tilt further.");
+    for (size_t k = 0; k < R.branches.size(); ++k) if (const Hung& h = R.branches[k]; h.strut * r.plan.sf > h.strutCan && h.strutCan > 0)
+        say(h.strut > h.strutCan, h.host, r.branches[k].name + (h.strut > h.strutCan ? " tears off" : " hangs on weak struts"), "Its struts carry " + whole(h.strut) + " MPa " + at(h.strutT) + ", and the metal tears at " + whole(h.strutCan) + ". Use thicker or more struts, or a smaller gap.");
     if (c.any) {
         const Stage& s = S[0];
         const double push = s.Fs + s.jetF * 0.5;

@@ -396,4 +396,34 @@ TEST_CASE("branches: side boosters lift more, drop when empty, and tanks can fee
     CHECK(fed.climb.gone[0] > 0);
     CHECK(fed.climb.gone[0] < fed.climb.drops[0].t);
 }
+
+TEST_CASE("branches: one side only tips it over, and thin struts tear") {
+    Rocket r = ready("salvus");
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    const Report even = analyze(r);
+    CHECK(even.tip < 1e-6);
+    CHECK_FALSE(has(even, "tips over"));
+    r.branches[0].angles = {0, 120, 240};
+    CHECK(analyze(r).tip < 1e-6);
+    // A heavy load on one side: the balance point leaves the middle by more than the engines can lean
+    r.branches[0].angles = {0};
+    r.branches[0].drop = Branch::Never;
+    r.branches[0].gap = 8;
+    r.branches[0].parts.pop_back();
+    r.branches[0].parts[1].L = r.branches[0].parts[2].L = 20;
+    const Report odd = analyze(r);
+    CHECK(odd.tip > 1);
+    CHECK(has(odd, "tips over"));
+    CHECK(odd.state == Report::Stop);
+    // Half the metal, twice the stress
+    r = ready("salvus");
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    const double before = analyze(r).branches[0].strut;
+    r.branches[0].join.area /= 2;
+    CHECK(analyze(r).branches[0].strut == doctest::Approx(2 * before).epsilon(0.02));
+    r.branches[0].join.area = 0.1;
+    CHECK(has(analyze(r), "tears off"));
+}
 }  // namespace salvus::rocket
