@@ -308,7 +308,7 @@ Wall wallFrom(const Json& j, Wall w) {
 }
 }  // namespace
 
-namespace { const char* const kWhens[] = {"never", "empty", "time"}; }
+namespace { const char *const kWhens[] = {"never", "empty", "time"}, *const kCycles[] = {"none", "generator", "staged", "expander"}; }
 
 void tidy(Rocket& r) {
     if (r.parts.size() > 60) r.parts.resize(60);
@@ -346,6 +346,13 @@ void tidy(Rocket& r) {
         OwnEngine& o = p.own;
         if (o.fuel == Fluid::Oxygen) o.fuel = Fluid::Methane;
         fit(o.pc, 5, 400); fit(o.ratio, 3, 400); fit(o.throat, 5, 2000); fit(o.mix, 0.5, 10);
+        OwnEngine::Inside& in = o.inside;
+        fit(in.lstar, 0.1, 10); fit(in.contraction, 1.2, 20); fit(in.bell, 40, 150); fit(in.injector, 1, 100); fit(in.film, 0, 40);
+        in.channels = std::round(in.channels); fit(in.channels, 4, 3000); fit(in.width, 0.2, 50); fit(in.depth, 0.2, 100); fit(in.wall, 0.1, 50);
+        fit(in.coolShare, 1, 100); fit(in.coolTo, 1.05, 400); fit(in.rpm, 500, 200000); fit(in.kPump, 0.2, 0.9);
+        bool metal = false;
+        for (const auto& l : liners()) metal |= l.first == in.liner;
+        if (!metal) in.liner = "copper";
         Fins& f = p.fins;
         f.n = std::round(f.n); fit(f.n, 0, 40); fit(f.root, 0.1, 30); fit(f.tip, 0.05, 30); fit(f.span, 0.05, 20); fit(f.t, 2, 600); known(f.mat);
         Jets& j = p.jets;
@@ -411,6 +418,14 @@ bool read(const std::string& text, Rocket& out, std::string& error) {
         const Json& c = q["custom"];
         p.own.fuel = fluidOf(c["fuel"], Fluid::Methane); p.own.simple = c["cycle"].text == "simple";
         p.own.pc = num(c["pc"], 0, 1e4, 100); p.own.ratio = num(c["eps"], 0, 1e4, 30); p.own.throat = num(c["throat"], 0, 1e4, 200); p.own.mix = num(c["of"], 0, 1e4, 3.6);
+        if (const Json& a = c["inside"]; a.type == Json::Object) {
+            OwnEngine::Inside& in = p.own.inside;
+            in.on = true; in.cycle = OwnEngine::Cycle(pick(a["pumps"], kCycles, int(in.cycle)));
+            in.lstar = num(a["lstar"], 0, 1e4, in.lstar); in.contraction = num(a["contraction"], 0, 1e4, in.contraction); in.bell = num(a["bell"], 0, 1e4, in.bell);
+            in.injector = num(a["injector"], 0, 1e4, in.injector); in.film = num(a["film"], 0, 1e4, in.film); in.cooled = yes(a["cooled"], true); in.liner = word(a["liner"], in.liner, 20);
+            in.channels = num(a["channels"], 0, 1e4, in.channels); in.width = num(a["width"], 0, 1e4, in.width); in.depth = num(a["depth"], 0, 1e4, in.depth); in.wall = num(a["wall"], 0, 1e4, in.wall);
+            in.coolShare = num(a["coolShare"], 0, 1e4, in.coolShare); in.coolTo = num(a["coolTo"], 0, 1e4, in.coolTo); in.rpm = num(a["rpm"], 0, 1e6, in.rpm); in.kPump = num(a["pumpShare"], 0, 1, in.kPump); in.helper = yes(a["helper"], false); in.tubes = yes(a["tubes"], false);
+        }
         if (const Json& a = q["fins"]; a.type == Json::Object) {
             p.fins.n = num(a["n"], 0, 1e4, 4); p.fins.root = num(a["root"], 0, 1e4, 3); p.fins.tip = num(a["tip"], 0, 1e4, 1.5);
             p.fins.span = num(a["span"], 0, 1e4, 1.5); p.fins.t = num(a["t"], 0, 1e4, 60); p.fins.mat = word(a["mat"], "2219", 40);
@@ -506,7 +521,14 @@ std::string write(const Rocket& r) {
         if (p.kind == Kind::Bay) l.add("equip", p.equip).add("label", p.label);
         if (p.kind == Kind::Engines) {
             l.add("engine", p.engine).add("n", p.n);
-            if (p.engine == "custom") l.raw("custom", Line().add("fuel", info(p.own.fuel).id).add("cycle", p.own.simple ? "simple" : "full").add("pc", p.own.pc).add("eps", p.own.ratio).add("throat", p.own.throat).add("of", p.own.mix).end());
+            if (p.engine == "custom") {
+                const OwnEngine::Inside& in = p.own.inside;
+                Line c;
+                c.add("fuel", info(p.own.fuel).id).add("cycle", p.own.simple ? "simple" : "full").add("pc", p.own.pc).add("eps", p.own.ratio).add("throat", p.own.throat).add("of", p.own.mix);
+                if (in.on) c.raw("inside", Line().add("pumps", kCycles[int(in.cycle)]).add("lstar", in.lstar).add("contraction", in.contraction).add("bell", in.bell).add("injector", in.injector).add("film", in.film).is("cooled", in.cooled).add("liner", in.liner)
+                    .add("channels", in.channels).add("width", in.width).add("depth", in.depth).add("wall", in.wall).add("coolShare", in.coolShare).add("coolTo", in.coolTo).add("rpm", in.rpm).add("pumpShare", in.kPump).is("helper", in.helper).is("tubes", in.tubes).end());
+                l.raw("custom", c.end());
+            }
         }
         if (p.fins.n > 0) l.raw("fins", Line().add("n", p.fins.n).add("root", p.fins.root).add("tip", p.fins.tip).add("span", p.fins.span).add("t", p.fins.t).add("mat", p.fins.mat).end());
         if (p.jets.n > 0) l.raw("thrusters", Line().add("n", p.jets.n).add("kind", p.jets.kind).add("aim", p.jets.down ? "down" : "sideways").add("fuel", p.jets.fuel).end());

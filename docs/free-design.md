@@ -53,8 +53,16 @@ batteries, computers, valves, pipes, backups. Each has a weight, a place, a job 
       Rules of ours: struts slant 45 degrees, feet weigh as much as the struts, both ends share the push evenly. Struts
       that buckle and drag on one side only are left out.
 - [ ] 3b. Loads on the walls of the branches themselves, the dent a strut makes in the hull, side parts in the wind bending
-- [ ] 4. Shapes: volume, area, drag, stress
-- [ ] 5. Engine from inside (**being worked on next**, it stands on its own)
+- [ ] 4. **Next, with 3b.** Shapes: volume, area, drag, stress
+- [x] 5. Engine from inside: `lookInside()` in core/src/engine_inside.cpp, `"custom": {..., "inside": {...}}` in the file
+      Against the Shuttle's engine at 109 %: heat at the throat 164 MW/m2 (published 160), wall 1027 K (850 to 1030),
+      lost in the channels 108 bar (66 to 88, so ours is too high), 445 s (452), 2323 kN (2279), 3.3 t (3.2).
+      Two guesses (extra gas heat, stirring at the bend) were set with this engine, so it is no fair test. The F-1 and the
+      RL10 were tried with guessed tube sizes: push within about 25 % and weight within about 30 %, but the F-1's fuel
+      cokes and the RL10's wall melts, which the real ones do not do. Real tube sizes are needed before kerosene and small
+      hydrogen engines can be trusted.
+      Found on the way: the old short formula gives the "simple" cycle 4 % MORE from its fuel than the full one, which is
+      the wrong way round. Left alone so that old designs keep their numbers; to be decided.
 - [ ] 6. Test flight: branches drop, break off, hit the hull (until then `canFly()` says no to a rocket with branches)
 - [ ] 7. CLI: every result as JSON, a batch mode for many designs in one run
 - [ ] 8. Hall: draw, place, turn, drag branches; pull shapes by hand; engine screen

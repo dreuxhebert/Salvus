@@ -123,7 +123,7 @@ TEST_CASE("builder: engines worked out from equations match real ones") {
     struct { const char* id; double bar; } real[] = {{"rd191", 258}, {"f1", 70}, {"be4", 140}, {"rs25", 206}, {"j2", 52.6}};
     for (const auto& k : real) for (const Engine& e : engines()) if (e.id == k.id) {
         Part p = make(Kind::Engines, 4);
-        p.engine = "custom"; p.own = {e.fuel, false, k.bar, e.ratio, 200, e.mix};
+        p.engine = "custom"; p.own = {e.fuel, false, k.bar, e.ratio, 200, e.mix, {}};
         CAPTURE(k.id);
         CHECK(engineOf(p).isp == doctest::Approx(e.isp).epsilon(0.06));
     }
@@ -239,7 +239,7 @@ TEST_CASE("builder: anything goes. Twenty engines, twenty thrusters, a hundred s
 
     Rocket h = ready("salvus");
     Part& bay = part(h, "p9");
-    bay.n = 120; bay.engine = "custom"; bay.own = {Fluid::Methane, false, 200, 20, 60, 3.6}; bay.d = 12;
+    bay.n = 120; bay.engine = "custom"; bay.own = {Fluid::Methane, false, 200, 20, 60, 3.6, {}}; bay.d = 12;
     const Report H = analyze(h);
     CHECK(H.stages[0].count == 120);
     if (H.canFly()) CHECK(fly(h).ending().over);
@@ -425,5 +425,69 @@ TEST_CASE("branches: one side only tips it over, and thin struts tear") {
     CHECK(analyze(r).branches[0].strut == doctest::Approx(2 * before).epsilon(0.02));
     r.branches[0].join.area = 0.1;
     CHECK(has(analyze(r), "tears off"));
+}
+
+// ---- Engines designed from the inside ----
+
+namespace {
+// The Space Shuttle's engine at 109 %. Sizes: JPC2012_b (iris.uniroma1.it) and NTRS 19730023075
+OwnEngine shuttle() {
+    OwnEngine e;
+    e.fuel = Fluid::Hydrogen; e.pc = 225.9; e.ratio = 69; e.throat = 261.75; e.mix = 6.03;
+    auto& in = e.inside;
+    in.on = true; in.cycle = OwnEngine::Staged; in.lstar = 0.9; in.contraction = 2.96; in.channels = 390; in.width = 1.02; in.depth = 2.64; in.wall = 0.71;
+    in.coolShare = 20; in.coolTo = 5; in.rpm = 28000; in.kPump = 0.75; in.helper = true;
+    return e;
+}
+}  // namespace
+
+TEST_CASE("engine inside: the Shuttle engine comes out like the real one") {
+    const InsideReport o = lookInside(shuttle(), 3);
+    CHECK(o.throatHeat == doctest::Approx(160e6).epsilon(0.1));          // W/m2
+    CHECK(o.coolDrop > 60);                                              // bar, published 66 to 88, ours is somewhat high
+    CHECK(o.coolDrop < 115);
+    CHECK(o.wallT > 850);                                                // K, published 850 to 1030
+    CHECK(o.wallT < 1050);
+    CHECK(o.engine.isp == doctest::Approx(452.3).epsilon(0.02));
+    CHECK(o.engine.vac == doctest::Approx(2279000).epsilon(0.05));
+    CHECK(o.engine.mass == doctest::Approx(3177).epsilon(0.25));
+    CHECK(o.fed);
+    for (const Note& n : o.wrong) CHECK_MESSAGE(!n.stop, n.title);
+}
+
+TEST_CASE("engine inside: bad choices fail for their own reason") {
+    auto fails = [](const OwnEngine& e, const char* words, double bar = 3) { for (const Note& n : lookInside(e, bar).wrong) if (n.title.find(words) != std::string::npos) return true; return false; };
+    OwnEngine e = shuttle();
+    e.inside.cooled = false;                  CHECK(fails(e, "melts"));
+    e = shuttle(); e.inside.liner = "in718";  CHECK(fails(e, "melts"));              // strong, but it does not let the heat through
+    e = shuttle(); e.inside.channels = 900;   CHECK(fails(e, "do not fit"));
+    e = shuttle(); e.inside.width = 1.7; e.inside.wall = 0.3;      CHECK(fails(e, "tears over"));
+    e = shuttle(); e.inside.helper = false;   CHECK(fails(e, "boils inside the pump"));
+    e = shuttle(); e.inside.cycle = OwnEngine::Expander;           CHECK(fails(e, "too weak"));      // no real engine runs this pressure on wall heat alone
+    e = shuttle(); e.inside.cycle = OwnEngine::Pressure;           CHECK(fails(e, "tanks cannot push"));
+    e.pc = 8;                                 CHECK_FALSE(fails(e, "tanks cannot push", 20));
+}
+
+TEST_CASE("engine inside: any numbers give an answer, and the file keeps them") {
+    Rocket r = ready("small");
+    Part& p = part(r, "p4");
+    p.own.inside.on = true; p.own.inside.film = 7; p.own.inside.tubes = true; p.own.inside.cycle = OwnEngine::Expander;
+    tidy(r);
+    Rocket back;
+    std::string error;
+    REQUIRE(read(write(r), back, error));
+    CHECK(part(back, "p4").own == p.own);
+    uint32_t dice = 7;
+    auto roll = [&](double lo, double hi) { dice = dice * 1664525u + 1013904223u; return lo * std::pow(hi / lo, (dice >> 8) / double(1 << 24)); };
+    for (int k = 0; k < 400; ++k) {
+        p.own.fuel = Fluid(1 + k % 3); p.own.pc = roll(5, 400); p.own.ratio = roll(3, 400); p.own.throat = roll(5, 2000); p.own.mix = roll(0.5, 10);
+        auto& in = p.own.inside;
+        in.cycle = OwnEngine::Cycle(k % 4); in.lstar = roll(0.1, 10); in.contraction = roll(1.2, 20); in.bell = roll(40, 150); in.injector = roll(1, 100); in.film = roll(0.1, 40); in.cooled = k % 7; in.tubes = k % 2;
+        in.channels = roll(4, 3000); in.width = roll(0.2, 50); in.depth = roll(0.2, 100); in.wall = roll(0.1, 50); in.coolShare = roll(1, 100); in.coolTo = roll(1.05, 400); in.rpm = roll(500, 200000);
+        tidy(r);
+        const InsideReport o = lookInside(p.own, 3);
+        for (double v : {o.engine.vac, o.engine.isp, o.engine.mass, o.engine.len, o.wallT, o.coolDrop, o.power, o.suction, o.wallStress}) REQUIRE(std::isfinite(v));
+        REQUIRE(o.engine.vac > 0); REQUIRE(o.engine.isp > 0); REQUIRE(o.engine.isp < 500); REQUIRE(o.engine.mass > 0);
+    }
 }
 }  // namespace salvus::rocket

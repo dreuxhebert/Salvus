@@ -33,11 +33,12 @@ double gauge(const std::string& kind) {        // thinnest sheet worth making, m
 
 // ---- Engines -----------------------------------------------------------------------------------
 
-Engine engineOf(const Part& p) {
+Engine engineOf(const Part& p, double tankBar) {
     if (p.engine != "custom") {
         for (const Engine& e : engines()) if (e.id == p.engine) return e;
         return engines()[0];
     }
+    if (p.own.inside.on) return lookInside(p.own, tankBar).engine;
     // Burnt gas of each pair: K, g per mole, gamma. Fitted so that the real engines in the list come out right.
     const OwnEngine& c = p.own;
     const double T = c.fuel == Fluid::Kerosene ? 3650 : c.fuel == Fluid::Hydrogen ? 3500 : 3580;
@@ -231,6 +232,13 @@ Joint jointOf(const Rocket& r, size_t i, int stage) {
     return {up, down, down ? below : nullptr, stage == 1};
 }
 
+// The least pressure among the tanks of the same stage above these engines
+double tankBar(const std::vector<Part>& P, int engine) {
+    double bar = 1e9;
+    for (int k = engine - 1; k >= 0 && P[size_t(k)].kind != Kind::Separator; --k) if (P[size_t(k)].kind == Kind::Tank) bar = std::min(bar, P[size_t(k)].p);
+    return bar < 1e8 ? bar : 3;
+}
+
 // ---- Weights and shape -------------------------------------------------------------------------
 
 void weigh(const Rocket& r, Report& R, bool brain = true) {       // brain: its top stage carries the guidance
@@ -289,7 +297,7 @@ void weigh(const Rocket& r, Report& R, bool brain = true) {       // brain: its 
         if (p.kind == Kind::Bay) put("Equipment", p.equip);
         if (p.kind == Kind::Separator) put("Release rings and springs", 28 * p.d * 2);
         if (p.kind == Kind::Engines) {
-            const Engine e = engineOf(p);
+            const Engine e = engineOf(p, tankBar(P, i));
             const double F = e.vac * p.n;
             o.hasEngine = true; o.e = e;
             put("Engines", e.mass * p.n);
@@ -972,6 +980,12 @@ Report analyze(const Rocket& r) {
                 "The engine burns " + two(s.mix) + " kg of oxygen per kg of fuel, so " + (ox ? "the fuel" : "the oxygen") + " runs out first.", {Fix::Balance, 0, int(i)});
         }
     }
+    auto insides = [&](const std::vector<Part>& all, int main) {
+        for (int i = 0; i < int(all.size()); ++i) if (all[size_t(i)].kind == Kind::Engines && all[size_t(i)].engine == "custom" && all[size_t(i)].own.inside.on)
+            for (const Note& n : lookInside(all[size_t(i)].own, tankBar(all, i)).wrong) say(n.stop, main < 0 ? i : main, n.title, n.text);
+    };
+    insides(P, -1);
+    for (size_t k = 0; k < r.branches.size(); ++k) insides(r.branches[k].parts, R.branches[k].host);
     for (int i = 0; i < int(P.size()); ++i) {
         const Part& p = P[i];
         const Built& o = R.parts[i];
