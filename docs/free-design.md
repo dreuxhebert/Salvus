@@ -1,0 +1,60 @@
+# Building any rocket: the plan
+
+Goal: starting from nothing, designing a rocket here is as hard as in real life, minus welding and buying parts.
+Nothing says "good match". You choose, and physics answers. Guided mode, the ready-made rockets, the real pieces and
+every old design file keep working. The design stays one readable JSON file, and `salvus_cli rocket` judges it without
+graphics, so an AI can try hundreds of thousands.
+
+## Why a new format
+
+`salvus-rocket/1` is one list of parts from the nose down. Every part is round, sits on the axis and is as wide at the
+top as at the bottom. Weight, climb, wall loads, test flight and drawing all assume that.
+
+## `salvus-rocket/2`
+
+A file without the new keys means exactly what it meant before. `write()` says `/1` as long as none of them is used.
+
+**1. Branches: anything anywhere.** The main stack stays `parts`. Next to it:
+
+    "branches": [{
+      "id": "b1", "name": "Side booster",
+      "on": "p8",              part it is fixed to, in the main stack or in another branch
+      "at": 0.1,               where on that part, 0 lower end, 1 upper end: the lower end of the branch sits there
+      "angles": [0, 180],      one copy at each angle in degrees, any angles
+      "gap": 0.3,              m between the two hulls
+      "lean": 0, "roll": 0,    degrees outward, and around its own axis
+      "join": {"mat": "7075", "area": 40, "n": 2},   struts: metal, cm2 each, how many at each end
+      "drop": {"when": "empty", "t": 0, "push": 15}, never, empty, or time (s); how hard it is pushed away
+      "feed": false,           its tanks also feed the engines of what it hangs on
+      "parts": [ ...the same parts as in the main stack, from the nose down... ]
+    }]
+
+A branch can be a whole rocket, one tank, one engine or one thruster. Uneven angles are allowed: the balance point then
+leaves the axis, and the engines must lean to hold it or the rocket tips over.
+
+**2. Shapes.** `"shape": [[0, 3], [0.4, 3], [1, 1.2]]` on any part: height (0 to 1) and radius in m, straight or
+`"curve": "smooth"` between them. Volume, wall area, drag and pressure stress come from the drawn line.
+
+**3. Engines from inside.** `"custom"` grows: chamber length and contraction, cooling channels (count, width, depth,
+wall, metal), pumps (speed, pressure), cycle (pressure-fed, gas generator, staged, expander), nozzle length and share of
+the bell that is cooled. Worked out: wall temperature, pressure drops, pump power against turbine power, weight from
+the metal. What can go wrong: wall melts, coolant boils, pumps suck gas, turbine too weak, flow tears off the bell.
+
+**4. Insides, after the first playable piece.** `"inside": [{"kind": "battery", "at": [x, y, z], ...}]` on any part:
+batteries, computers, valves, pipes, backups. Each has a weight, a place, a job and links to what it serves.
+
+## Order, core before screens
+
+- [ ] 1. Branches: data, read, write, limits, weights, balance point
+- [ ] 2. Climb with branches: thrust, burning side by side, dropping, feed, drag
+- [ ] 3. Off-axis balance, turning inertia, strut and hull loads at the joints
+- [ ] 4. Shapes: volume, area, drag, stress
+- [ ] 5. Engine from inside
+- [ ] 6. Test flight: branches drop, break off, hit the hull
+- [ ] 7. CLI: every result as JSON, a batch mode for many designs in one run
+- [ ] 8. Hall: draw, place, turn, drag branches; pull shapes by hand; engine screen
+- [ ] 9. Guided and ready-made rockets checked again; one ready-made rocket with side boosters
+- [ ] 10. Insides
+
+Rules: only what cannot exist is refused, everything else flies and shows what happens. Every number has a source or is
+called a guess. Old designs must give the same numbers as before (a test compares them).
