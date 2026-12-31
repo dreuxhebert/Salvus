@@ -50,7 +50,7 @@ public:
 
 private:
     struct Step { rocket::Rocket design; std::string label; };
-    enum class Dialog { None, Materials, Invent, Text, Real, Before };
+    enum class Dialog { None, Engine, Materials, Invent, Text, Real, Before };
     enum class Mode { Welcome, Guided, Free };
     // What hangs from the crane
     struct Held {
@@ -96,6 +96,7 @@ private:
     double metres(const Vec3& at) const;
     void dragSide();
     void handles();
+    void engineDialog(const Ui::Box& b);
     void shapeSettings(rocket::Part& p, float& y);
     bool holding() const { return ui_.dragging() || handle_ >= 0 || sideHeld_; }
     void remove(int i, bool whole = false);                // whole: everything of the real piece it belongs to
@@ -194,6 +195,9 @@ private:
     Hit over_;                                             // what is under the mouse
     bool sideHeld_ = false, hanging_ = false, uneven_ = false;
     int handle_ = -1, point_ = 0;                          // a point of the shape that is being pulled, and the one in the panel
+    rocket::OwnEngine lookedAt_;                           // the engine of the window, and what came out of it
+    double lookedBar_ = -1;
+    rocket::InsideReport engineSeen_;
     float sideScroll_ = 0, column_ = -1;                   // column_: where the settings go, below 0: on the right
 
     Hall hall_;

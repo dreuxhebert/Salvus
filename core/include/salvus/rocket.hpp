@@ -302,6 +302,7 @@ struct Report {
 };
 
 InsideReport lookInside(const OwnEngine& e, double tankBar);           // tankBar: pressure in the tanks that feed it
+double tankBar(const std::vector<Part>& stack, int engine);              // the least pressure in the tanks above these engines, in the same stage
 Report analyze(const Rocket& r);
 Rocket lightest(const Rocket& r, const std::string& only = "");        // the thinnest walls that pass, everywhere or for one part
 Rocket balanced(const Rocket& r, int stage);                           // fuel tanks to match the oxygen

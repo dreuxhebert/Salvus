@@ -73,8 +73,8 @@ batteries, computers, valves, pipes, backups. Each has a weight, a place, a job 
       copy of a branch as its own run of parts (`Piece::sides` says where each hangs).
       Left out: a dropped booster never hits the rocket, sideways strut loads, thrusters on branches.
 - [ ] 7. CLI: every result as JSON, a batch mode for many designs in one run
-- [ ] 8. **Next.** Hall: draw, place, turn, drag branches; pull shapes by hand; engine screen
-- [ ] 9. Guided and ready-made rockets checked again; one ready-made rocket with side boosters
+- [x] 8. Hall: draw, place, turn, drag branches; pull shapes by hand; engine screen (`app/beside.cpp`). Not in yet: the shelf's cards for parts of a branch, picking up a main part and dropping it beside the rocket
+- [ ] 9. **Next.** Guided and ready-made rockets checked again; one ready-made rocket with side boosters
 - [ ] 10. Insides
 
 Rules: only what cannot exist is refused, everything else flies and shows what happens. Every number has a source or is

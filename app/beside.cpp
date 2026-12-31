@@ -438,4 +438,137 @@ void Builder::shapeSettings(Part& p, float& y) {
     y += 48;
 }
 
+
+// ---- The inside of an engine ----------------------------------------------------------------------------
+
+void Builder::engineDialog(const Ui::Box& b) {
+    Part* p = part();
+    if (!p || p->kind != Kind::Engines || p->engine != "custom") { dialog_ = Dialog::None; return; }
+    OwnEngine& e = p->own;
+    OwnEngine::Inside& in = e.inside;
+    const double bar = tankBar(side_ >= 0 ? side()->parts : design_.parts, side_ >= 0 ? sideNo_ : selected_);
+    if (!(lookedAt_ == e) || lookedBar_ != bar) { engineSeen_ = lookInside(e, bar); lookedAt_ = e; lookedBar_ = bar; }
+    const InsideReport r = engineSeen_;                      // as it was before this picture's changes
+    ui_.text("Inside of " + ui_.cut(p->name, 32, 600, true), b.x + 28, b.y + 18, 32, kText, true);
+    auto pickList = [&](const std::string& id, float& y, const std::string& label, const std::vector<std::string>& options, int now, const std::function<void(int)>& set) {
+        if (ui_.list(id, {column_ + 18, y, 336, 62}, label, options, now)) edit(label, [&] { set(now); });
+        y += 70;
+    };
+    // Left: flame and pumps
+    column_ = b.x + 8;
+    float y = b.y + 70;
+    pickList("e-fuel", y, "Burns oxygen with", {"Methane", "Kerosene", "Hydrogen"}, int(e.fuel) - 1, [&](int k) { e.fuel = Fluid(k + 1); e.mix = k == 2 ? 6 : k == 1 ? 2.6 : 3.6; });
+    number("e-pc", y, "Chamber pressure", e.pc, 5, 330, 1, "bar", "How hard the gas is squeezed. Heat on the wall grows almost as fast.");
+    number("e-throat", y, "Throat width", e.throat, 10, 900, 1, "mm", "The narrowest place. It sets how much gas gets through.");
+    number("e-ratio", y, "Nozzle end over throat", e.ratio, 3, 250, 1, "times", "A big bell is better in space. Near the ground the flow tears off if it is too big.");
+    number("e-mix", y, "Oxygen for each kg of fuel", e.mix, 1, 8, 0.05, "kg", "Less oxygen makes a cooler flame.", 2);
+    number("e-lstar", y, "Chamber volume over throat", in.lstar, 0.3, 3, 0.01, "m", "Room for the flame to finish. Too little and fuel leaves unburnt, too much and there is more wall to cool.", 2);
+    number("e-contr", y, "Chamber width over throat", in.contraction, 1.3, 8, 0.1, "times", "By area. A narrow chamber loses pressure.", 1);
+    number("e-bell", y, "Bell length", in.bell, 50, 120, 1, "%", "Compared with a plain cone. Shorter is lighter and wastes a little.");
+    number("e-inj", y, "Pressure lost in the injector", in.injector, 2, 50, 1, "%", "It keeps the flame from shaking the pipes. Below about 15 % the engine can start to pulse.");
+    pickList("e-cycle", y, "Pumps are driven by", {"Nothing, the tanks push|heavy tanks", "A side burner|simple", "All of the gas|most efficient", "Heat from the wall|small engines"}, int(in.cycle), [&](int k) { in.cycle = OwnEngine::Cycle(k); });
+    if (in.cycle != OwnEngine::Pressure) {
+        number("e-rpm", y, "Pump speed", in.rpm, 2000, 100000, 500, "rpm", "Faster pumps are lighter, but they tear bubbles into the oxygen.");
+        number("e-kpump", y, "Pump efficiency", in.kPump, 0.4, 0.85, 0.01, "", "Good big pumps reach about 0.75 to 0.8, small ones less.", 2);
+        bool helper = in.helper;
+        if (ui_.check({column_ + 18, y, 336, 30}, "A slow helper pump in front", helper)) edit("Helper pump", [&] { in.helper = helper; });
+    }
+    // Middle: what keeps the wall from melting
+    column_ = b.x + 378;
+    y = b.y + 70;
+    bool cooled = in.cooled;
+    if (ui_.check({column_ + 18, y, 336, 30}, "Fuel runs through the wall and cools it", cooled)) edit("Cooling", [&] { in.cooled = cooled; });
+    y += 40;
+    if (in.cooled) {
+        std::vector<std::string> names;
+        int now = 0;
+        for (size_t k = 0; k < liners().size(); ++k) { names.push_back(liners()[k].second); if (liners()[k].first == in.liner) now = int(k); }
+        pickList("e-liner", y, "Metal of the wall", names, now, [&](int k) { in.liner = liners()[size_t(k)].first; });
+        const int tubes = ui_.choice({column_ + 18, y, 336, 38}, {"Milled channels", "Round tubes"}, in.tubes ? 1 : 0, 18);
+        if ((tubes == 1) != in.tubes) edit("Channels or tubes", [&] { in.tubes = tubes == 1; });
+        y += 48;
+        number("e-n", y, "How many", in.channels, 10, 1200, 1, "", "They have to fit around the throat.", 0);
+        number("e-w", y, "Width at the throat", in.width, 0.3, 10, 0.05, "mm", "Narrow channels make the fuel fast, and fast fuel cools better but loses pressure.", 2);
+        number("e-h", y, "Depth", in.depth, 0.3, 25, 0.05, "mm", "Shallow cools better and costs more pressure.", 2);
+        number("e-t", y, "Metal to the flame", in.wall, 0.2, 5, 0.05, "mm", "Thin stays cooler. Too thin and the fuel pressure bends it.", 2);
+        const int back = ui_.choice({column_ + 18, y, 336, 38}, {"One way", "Down and back up"}, in.passes > 1.5 ? 1 : 0, 18);
+        if ((back == 1) != (in.passes > 1.5)) edit("Way of the fuel", [&] { in.passes = back + 1; });
+        y += 48;
+        number("e-share", y, "Share of the fuel that cools", in.coolShare, 5, 100, 1, "%", "");
+        number("e-to", y, "Cooled down to", in.coolTo, 1.1, std::max(20.0, e.ratio), 0.5, "x throat", "How far down the bell the channels reach.", 1);
+    }
+    number("e-film", y, "Fuel sprayed along the wall", in.film, 0, 20, 0.5, "%", "A cold film protects the wall. That fuel burns badly.", 1);
+    if (ui_.button({column_ + 18, y + 6, 336, 40}, "Back to the short formula", Ui::Style::Quiet, true, 19)) { edit("Closed the engine", [&] { in.on = false; }); dialog_ = Dialog::None; }
+    column_ = -1;
+
+    // Right: a cut through it, to scale
+    const float x = b.x + 760, w = b.w - 760 - 24;
+    const Ui::Box pic{x, b.y + 70, w, 300};
+    ui_.rect(pic, kDeep, 8);
+    const double Dt = e.throat / 1000, De = Dt * std::sqrt(e.ratio), Dc = Dt * std::sqrt(in.contraction), At = kPi / 4 * Dt * Dt, Ac = At * in.contraction;
+    const double cone = (Dc - Dt) / 2 / std::tan(35 * kDeg), pot = std::max(0.05 * Dc, (in.lstar * At - cone * (Ac + At + std::sqrt(Ac * At)) / 3) / Ac), bell = (De - Dt) / 2 / std::tan(15 * kDeg) * in.bell / 100, all = pot + cone + bell;
+    auto wide = [&](double s) { return s < pot ? Dc : s < pot + cone ? lerp(Dc, Dt, (s - pot) / cone) : Dt + (De - Dt) * std::pow((s - pot - cone) / std::max(bell, 1e-6), 0.7); };
+    const double k = std::min((pic.w - 60) / all, 250 / std::max(De, Dc));
+    const float left = pic.x + (pic.w - float(all * k)) / 2, mid = pic.y + 146;
+    const int columns = std::max(20, int(all * k));
+    const bool melts = r.wallT > r.wallLimit;
+    for (int i = 0; i < columns; ++i) {
+        const double s = all * (i + 0.5) / columns, D = wide(s), hot = s < pot + cone ? 1 : std::pow(clamp(Dt / D, 0.0, 1.0), 1.1);
+        const float half = float(D * k / 2), px = left + float(i);
+        ui_.rect({px, mid - half, 1.6f, 2 * half}, {(unsigned char)(70 + 185 * hot), (unsigned char)(40 + 150 * hot * hot), (unsigned char)(60 + 50 * hot), 255});
+        const bool cool = in.cooled && (s < pot + cone || D * D / (Dt * Dt) <= in.coolTo);
+        const float thick = std::max(3.0f, cool ? float((in.wall * 2 + in.depth) / 1000 * k) : 2.0f);
+        const Color c = std::abs(s - pot - cone - r.hotAt) < all * 0.02 && melts ? kBad : cool ? kBlue : Color{140, 148, 158, 255};
+        ui_.rect({px, mid - half - thick, 1.6f, thick}, c); ui_.rect({px, mid + half, 1.6f, thick}, c);
+    }
+    ui_.rect({left - 8, mid - float(Dc * k / 2) - 6, 8, float(Dc * k) + 12}, {120, 128, 138, 255}, 2);
+    ui_.text(tenth(all) + " m long, " + tenth(De) + " m wide at the end", pic.x + 14, pic.y + 270, 18, kDim);
+    ui_.text(in.cooled ? "Blue: fuel in the wall" : "No cooling", pic.x + pic.w - 14, pic.y + 270, 18, in.cooled ? kBlue : kWarn, false, 1);
+    // A piece of the wall at the throat, much larger
+    if (in.cooled) {
+        const Ui::Box cut{x, b.y + 380, w, 96};
+        ui_.rect(cut, kDeep, 8);
+        const double pitch = kPi * (e.throat + 2 * in.wall) / in.channels, deep = in.wall * 2 + in.depth;
+        const float z = float(std::min(56 / deep, double(cut.w) / (3 * pitch)));
+        ui_.rect({cut.x + 10, cut.y + 8, cut.w - 20, float(deep) * z}, {186, 116, 74, 255});
+        for (float q = cut.x + 12; q + float(in.width) * z < cut.x + cut.w - 12; q += std::max(2.0f, float(pitch) * z)) ui_.rect({q, cut.y + 8 + float(in.wall) * z, float(in.width) * z, float(in.depth) * z}, {50, 96, 150, 255}, in.tubes ? float(in.width) * z / 2 : 0);
+        ui_.text("The wall at the throat, flame below. " + (r.ribs > 0 ? tenth(r.ribs) + " mm of metal between two channels" : std::string("The channels do not fit around it")), cut.x + 14, cut.y + 70, 17, r.ribs > 0 ? kDim : kBad);
+    }
+    // What comes out
+    y = b.y + 488;
+    const float half = (w - 24) / 2;
+    int cell = 0;
+    auto fact = [&](const std::string& a, const std::string& v, Color c) {
+        const float fx = x + float(cell % 2) * (half + 24), fy = y + float(cell / 2) * 28;
+        ui_.text(a, fx, fy, 19, kDim); ui_.text(v, fx + half, fy, 19, c, false, 1);
+        ++cell;
+    };
+    const rocket::Engine& g = r.engine;
+    char t[48];
+    fact("Push at sea level", g.space || g.sea <= 0 ? "only for space" : whole(g.sea / 1000) + " kN", kText);
+    fact("Push in space", whole(g.vac / 1000) + " kN", kText);
+    fact("Thrift (specific impulse)", whole(g.isp) + " s", kText);
+    fact("Weighs", weight(g.mass), kText);
+    fact("Burnt before the throat", tenth(r.burnt * 100) + "%", r.burnt < 0.97 ? kWarn : kText);
+    fact("Heat at the throat", tenth(r.throatHeat / 1e6) + " MW/m²", kText);
+    fact("Hottest wall", whole(r.wallT - 273) + " °C", melts ? kBad : r.wallT > r.wallLimit * 0.95 ? kWarn : kGood);
+    fact("It may get", whole(r.wallLimit - 273) + " °C", kText);
+    fact("Wall load over limit", tenth(r.wallStress), r.wallStress > 1 ? kBad : kText);
+    fact("Lost in the channels", whole(r.coolDrop) + " bar", kText);
+    fact("Fuel leaves the wall at", whole(r.coolantOut - 273) + " °C", kText);
+    std::snprintf(t, sizeof t, "%.1f MW", r.power / 1e6);
+    fact("Pumps need", t, r.fed ? kText : kBad);
+    fact("Fuel pump", whole(r.pumpFuel) + " bar", kText);
+    fact("Oxygen pump", whole(r.pumpOx) + " bar", kText);
+    y += float((cell + 1) / 2) * 28 + 10;
+    if (r.wrong.empty()) ui_.text("Nothing wrong. This engine should run.", x, y, 21, kGood, true);
+    ui_.scissor({x, y, w, b.y + b.h - y - 12});
+    for (const rocket::Note& q : r.wrong) {
+        ui_.disc(x + 7, y + 12, 5, q.stop ? kBad : kWarn);
+        ui_.text(ui_.cut(q.title, 20, w - 30, true), x + 22, y, 20, kText, true);
+        y += 25 + ui_.paragraph(q.text, x + 22, y + 25, 17, w - 30, kDim) + 8;
+    }
+    ui_.endScissor();
+}
+
 }  // namespace salvus

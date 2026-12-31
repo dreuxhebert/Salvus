@@ -558,7 +558,13 @@ void Builder::partPanel(Part& p, float& y) {
             number("pc", y, "Chamber pressure", p.own.pc, 10, 330, 1, "bar", "How hard the gas is squeezed before it leaves. More push from the same size, and harder to build. The best real engines reach about 300.");
             number("throat", y, "Throat width", p.own.throat, 40, 900, 1, "mm", "The narrowest place of the nozzle. Twice as wide pushes four times as hard and drinks four times as fast.");
             number("ratio", y, "Nozzle end over throat", p.own.ratio, 5, 200, 1, "times", "A big bell uses the gas better in space. Near the ground the air pushes into a bell that is too big, and the flow tears off.");
-            if (expert_) {
+            if (ui_.button({ix, y, iw, 42}, p.own.inside.on ? "Open the engine" : "Open it up and design the inside", p.own.inside.on ? Ui::Style::Main : Ui::Style::Plain)) {
+                if (!p.own.inside.on) edit("Inside of " + p.name, [&] { p.own.inside.on = true; });
+                dialog_ = Dialog::Engine;
+            }
+            ui_.hint({ix, y, iw, 42}, "Chamber, cooling channels, injector and pumps, all by hand. It then no longer works by itself: a wall that gets too hot melts.");
+            y += 52;
+            if (expert_ && !p.own.inside.on) {
                 number("mix", y, "Oxygen for each kg of fuel", p.own.mix, 1, 8, 0.05, "kg", "Every fuel has a best mixture.", 2);
                 pickList("cycle", "Pumps driven by", {"All of the fuel (most efficient)", "A small side burner (simple)"}, p.own.simple ? 1 : 0, [&](int k) { p.own.simple = k == 1; }, "The simple way throws a little fuel overboard.");
             }
@@ -570,7 +576,7 @@ void Builder::partPanel(Part& p, float& y) {
         line(y, "Uses", weight(e.vac * p.n / (e.isp * 9.80665)) + " a second", kText);
         line(y, "Weighs", weight(e.mass) + " each", kText);
         y += 4;
-        y += ui_.paragraph(p.engine == "custom" ? "Worked out from the equations of a rocket nozzle. Its weight is a rough estimate and can be off by half." : e.note, ix, y, 18, iw, kFaint) + 6;
+        y += ui_.paragraph(p.engine == "custom" && p.own.inside.on ? "Worked out from the inside you designed: heat, cooling, pumps and turbine." : p.engine == "custom" ? "Worked out from the equations of a rocket nozzle. Its weight is a rough estimate and can be off by half." : e.note, ix, y, 18, iw, kFaint) + 6;
         number("d", y, "Bay width", p.d, 1, 12, 0.1, "m", "The engines have to fit under it.");
         if (expert_) number("L", y, "Bay length", p.L, 1, 10, 0.1, "m", "Room for the frame and the pipes.");
     } else if (p.kind == Kind::Capsule) {
@@ -826,12 +832,14 @@ void Builder::dialog() {
     const float W = ui_.width();
     ui_.area({0, 0, W, 1080}, 50);
     ui_.rect({0, 0, W, 1080}, {0, 0, 0, 150});
-    const float w = dialog_ == Dialog::Materials || dialog_ == Dialog::Real ? 1180.0f : 900.0f, h = dialog_ == Dialog::Real ? 550.0f : dialog_ == Dialog::Invent ? 640.0f : dialog_ == Dialog::Before ? 600.0f : 800.0f;
-    const Ui::Box b{W / 2 - w / 2, 140, w, h};
+    const bool engine = dialog_ == Dialog::Engine;
+    const float w = engine ? std::min(1560.0f, W - 40) : dialog_ == Dialog::Materials || dialog_ == Dialog::Real ? 1180.0f : 900.0f, h = engine ? 960.0f : dialog_ == Dialog::Real ? 550.0f : dialog_ == Dialog::Invent ? 640.0f : dialog_ == Dialog::Before ? 600.0f : 800.0f;
+    const Ui::Box b{W / 2 - w / 2, engine ? 80.0f : 140.0f, w, h};
     ui_.rect(b, {24, 27, 31, 255}, 12);
     if (ui_.button({b.x + b.w - 100, b.y + 18, 80, 36}, "Close") || (in_.hit(KEY_ESCAPE) && !ui_.typing()) || (in_.pressed && !ui_.hover(b))) { dialog_ = Dialog::None; ui_.layer(0); return; }
     switch (dialog_) {
         case Dialog::Materials: materialsDialog(b); break;
+        case Dialog::Engine: engineDialog(b); break;
         case Dialog::Invent: inventDialog(b); break;
         case Dialog::Text: textDialog(b); break;
         case Dialog::Real: realDialog(b); break;

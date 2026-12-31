@@ -234,6 +234,8 @@ Joint jointOf(const Rocket& r, size_t i, int stage) {
     return {up, down, down ? below : nullptr, stage == 1};
 }
 
+}  // namespace
+
 // The least pressure among the tanks of the same stage above these engines
 double tankBar(const std::vector<Part>& P, int engine) {
     double bar = 1e9;
@@ -241,6 +243,7 @@ double tankBar(const std::vector<Part>& P, int engine) {
     return bar < 1e8 ? bar : 3;
 }
 
+namespace {
 // ---- Weights and shape -------------------------------------------------------------------------
 
 void weigh(const Rocket& r, Report& R, bool brain = true) {       // brain: its top stage carries the guidance
