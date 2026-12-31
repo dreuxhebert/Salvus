@@ -103,6 +103,7 @@ struct OwnEngine {
         std::string liner = "copper";                  // see liners()
         double channels = 200, width = 1.2, depth = 4.5, wall = 0.8;     // mm: size of each channel at the throat, and metal between it and the flame
         double coolShare = 100, coolTo = 8;            // % of the fuel that goes through them, and how far down the bell, as a nozzle ratio
+        double passes = 1;                             // 2: down through every other channel and back up through the rest
         double rpm = 15000, kPump = 0.7;               // turns a minute of the pumps, share of their power that ends up as pressure
         bool helper = false;                           // a slow pump in front, so that the fast one gets enough pressure to start with
         bool operator==(const Inside&) const = default;

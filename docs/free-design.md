@@ -57,10 +57,11 @@ batteries, computers, valves, pipes, backups. Each has a weight, a place, a job 
 - [x] 5. Engine from inside: `lookInside()` in core/src/engine_inside.cpp, `"custom": {..., "inside": {...}}` in the file
       Against the Shuttle's engine at 109 %: heat at the throat 164 MW/m2 (published 160), wall 1027 K (850 to 1030),
       lost in the channels 108 bar (66 to 88, so ours is too high), 445 s (452), 2323 kN (2279), 3.3 t (3.2).
-      Two guesses (extra gas heat, stirring at the bend) were set with this engine, so it is no fair test. The F-1 and the
-      RL10 were tried with guessed tube sizes: push within about 25 % and weight within about 30 %, but the F-1's fuel
-      cokes and the RL10's wall melts, which the real ones do not do. Real tube sizes are needed before kerosene and small
-      hydrogen engines can be trusted.
+      Two guesses (extra gas heat, stirring at the bend) were set with this engine, so it is no fair test.
+      RL10A-3-3A, not used for tuning: heat 9.9 MW (8.4), lost 19 bar (17), hottest metal 1023 K (1042 at start). Its tube depth is
+      our guess. F-1: the soot layer was set with its 16 MW/m2, then push and fuel use are within 2 %; its weight comes out
+      6.7 t (8.4). The real tubes were pressed into shape and nobody publishes that shape, so the depth is a guess, and
+      ours still warns that kerosene bakes onto the tubes.
       Found on the way: the old short formula gives the "simple" cycle 4 % MORE from its fuel than the full one, which is
       the wrong way round. Left alone so that old designs keep their numbers; to be decided.
 - [ ] 6. Test flight: branches drop, break off, hit the hull (until then `canFly()` says no to a rocket with branches)

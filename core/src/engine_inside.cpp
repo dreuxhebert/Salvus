@@ -14,11 +14,11 @@ namespace {
 constexpr double kG = planet::kG0;
 double sq(double x) { return x * x; }
 
-struct Liner { const char *id, *name; double k, limit, rho, y0, y1; };         // W/(m K), K, kg/m3, MPa at 300 K and at the limit
+struct Liner { const char *id, *name; double k, kMore, limit, rho, y0, y1; };         // W/(m K) at 300 K and how much more for each K above, K, kg/m3, MPa at 300 K and at the limit
 const Liner kLiners[] = {
-    {"copper", "Copper alloy", 316, 1050, 9130, 190, 40},
-    {"in718", "Inconel 718", 20, 1200, 8190, 1030, 400},
-    {"steel", "Stainless steel", 19, 1150, 7900, 250, 80},
+    {"copper", "Copper alloy", 316, 0, 1050, 9130, 190, 40},
+    {"in718", "Inconel 718", 11.4, 0.0165, 1200, 8190, 1030, 400},
+    {"steel", "Stainless steel", 15, 0.0135, 1150, 7900, 250, 80},
 };
 const Liner& linerOf(const std::string& id) { for (const Liner& l : kLiners) if (id == l.id) return l; return kLiners[0]; }
 
@@ -67,7 +67,9 @@ InsideReport lookInside(const OwnEngine& c, double tankBar) {
     const double fuelFlow = flow / (1 + c.mix), cool = fuelFlow * in.coolShare / 100, n = in.channels, w0 = in.width / 1000, h = in.depth / 1000, t = in.wall / 1000;
     const double mu = 1.184e-7 * std::sqrt(M) * std::pow(T, 0.6), Pr = 4 * g / (9 * g - 5), cp = g * R / (g - 1);
     const double kMore = H ? 1.55 : 1.35;                       // gas that comes apart and joins again carries more heat than Bartz with constant cp says. Hydrogen: set so that the Shuttle engine comes out right. Others: guess
-    const double soot = K ? 0.5 : 1;                          // kerosene paints the wall with soot, which keeps heat out. Guess
+    // Kerosene paints the wall with soot, which keeps heat out until high pressure blows it off. Set so that the throat gets
+    // the 16 MW/m2 of the F-1 at 69 bar and about 114 at 258 bar (both DTIC ADA410860: 10 and 70 BTU/in2 s)
+    const double soot = K ? 4.0e-5 * sq(70 / c.pc) : 0;
     const double film = std::exp(-in.film / 6);               // a film of cold fuel along the wall. Guess
     const double pumpFuel = pc / squeeze * (1 + in.injector / 100), aEnd = std::min(c.ratio, in.coolTo);
     double Tb = info(fuel).T + (H ? 30 : 0), drop = 0, room = 1e9;
@@ -85,17 +87,18 @@ InsideReport lookInside(const OwnEngine& c, double tankBar) {
             room = std::min(room, rib);
             const double land = std::max(rib, 1e-5), ma = machOf(std::max(a, 1.0001), x > 0), Tg = T * (1 + std::pow(Pr, 1.0 / 3) * (g - 1) / 2 * ma * ma) / (1 + (g - 1) / 2 * ma * ma) * o.burnt;
             const double pg = pc * std::pow(1 + (g - 1) / 2 * ma * ma, -g / (g - 1));
-            const double hg0 = 0.026 / std::pow(Dt, 0.2) * (std::pow(mu, 0.2) * cp / std::pow(Pr, 0.6)) * std::pow(pc / cstar, 0.8) * std::pow(1 / a, 0.9) * kMore * soot * film;
+            const double hg0 = 0.026 / std::pow(Dt, 0.2) * (std::pow(mu, 0.2) * cp / std::pow(Pr, 0.6)) * std::pow(pc / cstar, 0.8) * std::pow(1 / a, 0.9) * kMore * film;
             const Coolant l = coolant(fuel, Tb, p);
-            const double G = cool / (n * w * h), Dh = 2 * w * h / (w + h), Re = std::max(3000.0, G * Dh / l.mu), Prl = l.cp * l.mu / l.k;
+            const double G = cool * in.passes / (n * w * h), Dh = 2 * w * h / (w + h), Re = std::max(3000.0, G * Dh / l.mu), Prl = l.cp * l.mu / l.k;
             const double kBend = 1 + 0.7 * std::exp(-sq(x / (0.5 * Dt)));                          // the bend at the throat stirs the coolant
             double Twg = 800, Twc = 500, q = 0;
             for (int z = 0; z < 60; ++z) {
                 const double s = 1 / (std::pow(0.5 * Twg / T * (1 + (g - 1) / 2 * ma * ma) + 0.5, 0.68) * std::pow(1 + (g - 1) / 2 * ma * ma, 0.12));
+                const double kw = metal.k + metal.kMore * ((Twg + Twc) / 2 - 300), hs = 1 / (1 / (hg0 * s) + soot);
                 const double hc = 0.023 * std::pow(Re, 0.8) * std::pow(Prl, 0.4) * l.k / Dh * kBend * (K ? std::pow(l.mu / coolant(fuel, std::max(Twc, Tb), p).mu, 0.14) : std::pow(Tb / std::max(Twc, Tb), H ? 0.38 : 0.3));
-                const double fin = std::sqrt(2 * hc / (metal.k * land)) * h, he = hc * (w + 2 * h * std::tanh(fin) / std::max(fin, 1e-9)) / pitch;
-                q = (Tg - Tb) / (1 / (hg0 * s) + t / metal.k + 1 / he);
-                Twc = 0.5 * Twc + 0.5 * (Tb + q / he); Twg = 0.5 * Twg + 0.5 * (Tg - q / (hg0 * s));
+                const double fin = std::sqrt(2 * hc / (kw * land)) * h, he = hc * (w + 2 * h * std::tanh(fin) / std::max(fin, 1e-9)) / pitch;
+                q = (Tg - Tb) / (1 / hs + t / kw + 1 / he);
+                Twc = 0.5 * Twc + 0.5 * (Tb + q / he); Twg = 0.5 * Twg + 0.5 * (Tg - q / hs);
             }
             if (Twg > o.wallT) { o.wallT = Twg; o.hotAt = x; }
             o.coolantWall = std::max(o.coolantWall, Twc);
@@ -104,7 +107,7 @@ InsideReport lookInside(const OwnEngine& c, double tankBar) {
             o.wallStress = std::max(o.wallStress, std::max(0.0, p - pg) * (in.tubes ? w / (2 * t) : w * w / (4 * t * t)) / 1e6 / std::max(y, 1.0));      // a round tube only stretches. A flat strip over a channel bends, and gives way when it folds at both ribs and in the middle
             const double heat = q * kPi * D * ds, was = l.rho;
             o.heat += heat; Tb += heat / (cool * l.cp);
-            p = std::max(1e5, p - f * ds / Dh * G * G / (2 * l.rho));
+            p = std::max(1e5, p - f * in.passes * ds / Dh * G * G / (2 * l.rho));
             const double now = coolant(fuel, Tb, p).rho;
             p = std::max(1e5, p - std::max(0.0, G * G * (1 / now - 1 / was)));                      // speeding up as it gets thin costs pressure too
         }
@@ -176,7 +179,7 @@ InsideReport lookInside(const OwnEngine& c, double tankBar) {
     if (in.cooled && o.ribs <= 0.2) bad(true, "The cooling channels do not fit around the throat", whole(n) + " channels of " + tenth(in.width) + " mm leave " + (o.ribs > 0 ? "ribs of only " + tenth(o.ribs) + " mm" : "no metal") + " between them.");
     if (o.wallT > metal.limit) bad(true, "The chamber wall melts through", "It reaches " + whole(o.wallT - 273) + " °C, and " + metal.name + " holds until " + whole(metal.limit - 273) + ". Thinner wall, narrower channels, more coolant or a film of fuel along the wall help.");
     if (o.wallStress > 1) bad(true, "The chamber wall tears over the channels", "The coolant pushes " + tenth(o.wallStress) + " times as hard as the thin hot wall can take. Narrower channels or a thicker wall help.");
-    if (in.cooled && o.coolantWall > o.sootLimit) bad(false, "The fuel turns to soot in the channels", "The metal it touches is " + whole(o.coolantWall - 273) + " °C, above " + whole(o.sootLimit - 273) + ". The channels clog up.");
+    if (in.cooled && o.coolantWall > o.sootLimit) bad(false, "The fuel turns to soot in the channels", "The metal it touches is " + whole(o.coolantWall - 273) + " °C, above " + whole(o.sootLimit - 273) + ". Over many minutes the channels clog up.");
     if (!o.fed) bad(true, in.cycle == OwnEngine::Pressure ? "The tanks cannot push the fuel in" : "The turbine is too weak for the pumps", in.cycle == OwnEngine::Pressure ? "Without pumps the tanks need " + tenth(o.needsTank) + " bar." : "They need " + whole(P / 1000) + " kW, more than its gas can give. Lower the chamber pressure, lose less pressure in the channels, or drive the turbine another way.");
     if (o.suction > 1) bad(true, "The oxygen boils inside the pump", "At " + whole(in.rpm) + " turns a minute it needs " + tenth(o.suction) + " times the pressure the tank gives. Turn it slower or raise the tank pressure.");
     if (in.injector < 12) bad(false, "The flame can start to shake", "The injector loses only " + whole(in.injector) + "% of the chamber pressure. Usual is 15 to 25%, or pressure waves travel back into the pipes.");

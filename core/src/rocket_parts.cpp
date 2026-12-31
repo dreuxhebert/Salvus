@@ -349,7 +349,7 @@ void tidy(Rocket& r) {
         OwnEngine::Inside& in = o.inside;
         fit(in.lstar, 0.1, 10); fit(in.contraction, 1.2, 20); fit(in.bell, 40, 150); fit(in.injector, 1, 100); fit(in.film, 0, 40);
         in.channels = std::round(in.channels); fit(in.channels, 4, 3000); fit(in.width, 0.2, 50); fit(in.depth, 0.2, 100); fit(in.wall, 0.1, 50);
-        fit(in.coolShare, 1, 100); fit(in.coolTo, 1.05, 400); fit(in.rpm, 500, 200000); fit(in.kPump, 0.2, 0.9);
+        fit(in.coolShare, 1, 100); fit(in.coolTo, 1.05, 400); fit(in.rpm, 500, 200000); fit(in.kPump, 0.2, 0.9); in.passes = std::round(in.passes); fit(in.passes, 1, 2);
         bool metal = false;
         for (const auto& l : liners()) metal |= l.first == in.liner;
         if (!metal) in.liner = "copper";
@@ -424,7 +424,7 @@ bool read(const std::string& text, Rocket& out, std::string& error) {
             in.lstar = num(a["lstar"], 0, 1e4, in.lstar); in.contraction = num(a["contraction"], 0, 1e4, in.contraction); in.bell = num(a["bell"], 0, 1e4, in.bell);
             in.injector = num(a["injector"], 0, 1e4, in.injector); in.film = num(a["film"], 0, 1e4, in.film); in.cooled = yes(a["cooled"], true); in.liner = word(a["liner"], in.liner, 20);
             in.channels = num(a["channels"], 0, 1e4, in.channels); in.width = num(a["width"], 0, 1e4, in.width); in.depth = num(a["depth"], 0, 1e4, in.depth); in.wall = num(a["wall"], 0, 1e4, in.wall);
-            in.coolShare = num(a["coolShare"], 0, 1e4, in.coolShare); in.coolTo = num(a["coolTo"], 0, 1e4, in.coolTo); in.rpm = num(a["rpm"], 0, 1e6, in.rpm); in.kPump = num(a["pumpShare"], 0, 1, in.kPump); in.helper = yes(a["helper"], false); in.tubes = yes(a["tubes"], false);
+            in.coolShare = num(a["coolShare"], 0, 1e4, in.coolShare); in.coolTo = num(a["coolTo"], 0, 1e4, in.coolTo); in.rpm = num(a["rpm"], 0, 1e6, in.rpm); in.kPump = num(a["pumpShare"], 0, 1, in.kPump); in.helper = yes(a["helper"], false); in.passes = num(a["passes"], 0, 10, 1); in.tubes = yes(a["tubes"], false);
         }
         if (const Json& a = q["fins"]; a.type == Json::Object) {
             p.fins.n = num(a["n"], 0, 1e4, 4); p.fins.root = num(a["root"], 0, 1e4, 3); p.fins.tip = num(a["tip"], 0, 1e4, 1.5);
@@ -526,7 +526,7 @@ std::string write(const Rocket& r) {
                 Line c;
                 c.add("fuel", info(p.own.fuel).id).add("cycle", p.own.simple ? "simple" : "full").add("pc", p.own.pc).add("eps", p.own.ratio).add("throat", p.own.throat).add("of", p.own.mix);
                 if (in.on) c.raw("inside", Line().add("pumps", kCycles[int(in.cycle)]).add("lstar", in.lstar).add("contraction", in.contraction).add("bell", in.bell).add("injector", in.injector).add("film", in.film).is("cooled", in.cooled).add("liner", in.liner)
-                    .add("channels", in.channels).add("width", in.width).add("depth", in.depth).add("wall", in.wall).add("coolShare", in.coolShare).add("coolTo", in.coolTo).add("rpm", in.rpm).add("pumpShare", in.kPump).is("helper", in.helper).is("tubes", in.tubes).end());
+                    .add("channels", in.channels).add("width", in.width).add("depth", in.depth).add("wall", in.wall).add("coolShare", in.coolShare).add("coolTo", in.coolTo).add("rpm", in.rpm).add("pumpShare", in.kPump).is("helper", in.helper).add("passes", in.passes).is("tubes", in.tubes).end());
                 l.raw("custom", c.end());
             }
         }

@@ -455,6 +455,32 @@ TEST_CASE("engine inside: the Shuttle engine comes out like the real one") {
     for (const Note& n : o.wrong) CHECK_MESSAGE(!n.stop, n.title);
 }
 
+TEST_CASE("engine inside: the RL10 and the F-1 stay whole, like the real ones") {
+    // RL10A-3-3A: tubes, throat, wall and what the jacket does from NTRS 19970010379. How deep the tubes are is not published
+    OwnEngine e;
+    e.fuel = Fluid::Hydrogen; e.pc = 32.7; e.ratio = 61; e.throat = 125.5; e.mix = 5;
+    auto& in = e.inside;
+    in.on = in.tubes = true; in.cycle = OwnEngine::Expander; in.lstar = 0.95; in.contraction = 4.31; in.channels = 180; in.width = 1.53; in.depth = 3; in.wall = 0.33;
+    in.liner = "steel"; in.coolTo = 61; in.rpm = 13000;
+    const InsideReport small = lookInside(e, 3);
+    CHECK(small.heat == doctest::Approx(8.43e6).epsilon(0.2));            // 7994 BTU/s
+    CHECK(small.coolDrop == doctest::Approx(16.7).epsilon(0.2));          // 242 psi
+    CHECK(small.coolantOut - 50 == doctest::Approx(191).epsilon(0.2));    // warms by 344 R
+    CHECK(small.wallT < 1100);                                            // 1042 K predicted at start
+    for (const Note& n : small.wrong) CHECK_MESSAGE(!n.stop, n.title);
+    // F-1: 178 tubes, 70 % of the fuel, down one tube and up the next (enginehistory.org RPE08.12). Tube depth and film are our guess
+    OwnEngine f;
+    f.fuel = Fluid::Kerosene; f.pc = 68; f.ratio = 16; f.throat = 889; f.mix = 2.27;
+    auto& big = f.inside;
+    big.on = big.tubes = true; big.lstar = 1.22; big.contraction = 1.3; big.channels = 178; big.width = 14.8; big.depth = 16; big.wall = 0.46; big.liner = "in718";
+    big.coolShare = 70; big.coolTo = 10; big.passes = 2; big.rpm = 5500; big.film = 3;
+    const InsideReport one = lookInside(f, 4);
+    CHECK(one.throatHeat == doctest::Approx(16.3e6).epsilon(0.15));       // 10 BTU/in2 s, DTIC ADA410860
+    CHECK(one.engine.vac == doctest::Approx(7770000).epsilon(0.05));
+    CHECK(one.engine.isp == doctest::Approx(304).epsilon(0.03));
+    for (const Note& n : one.wrong) CHECK_MESSAGE(!n.stop, n.title);
+}
+
 TEST_CASE("engine inside: bad choices fail for their own reason") {
     auto fails = [](const OwnEngine& e, const char* words, double bar = 3) { for (const Note& n : lookInside(e, bar).wrong) if (n.title.find(words) != std::string::npos) return true; return false; };
     OwnEngine e = shuttle();
