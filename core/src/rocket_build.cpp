@@ -1027,8 +1027,7 @@ bool Report::canStand() const {
     for (const Note& n : notes) if (n.blocks) return false;
     return true;
 }
-// The test flight does not know branches yet (docs/free-design.md, step 6), so a rocket with some is only calculated
-bool Report::canFly() const { return branches.empty() && canStand() && stages[0].F > 0 && stages[0].use > 0; }
+bool Report::canFly() const { return canStand() && stages[0].F > 0 && stages[0].use > 0; }
 
 Report analyze(const Rocket& r) {
     Report R;

@@ -69,9 +69,11 @@ batteries, computers, valves, pipes, backups. Each has a weight, a place, a job 
       ours still warns that kerosene bakes onto the tubes.
       Found on the way: the old short formula gives the "simple" cycle 4 % MORE from its fuel than the full one, which is
       the wrong way round. Left alone so that old designs keep their numbers; to be decided.
-- [ ] 6. **Next.** Test flight: branches drop, break off, hit the hull (until then `canFly()` says no to a rocket with branches)
+- [x] 6. Test flight: branches push, feed, drop, tear off and break. After the main stack, `TestFlight::rocket().parts` holds every
+      copy of a branch as its own run of parts (`Piece::sides` says where each hangs).
+      Left out: a dropped booster never hits the rocket, sideways strut loads, thrusters on branches.
 - [ ] 7. CLI: every result as JSON, a batch mode for many designs in one run
-- [ ] 8. Hall: draw, place, turn, drag branches; pull shapes by hand; engine screen
+- [ ] 8. **Next.** Hall: draw, place, turn, drag branches; pull shapes by hand; engine screen
 - [ ] 9. Guided and ready-made rockets checked again; one ready-made rocket with side boosters
 - [ ] 10. Insides
 

@@ -441,6 +441,71 @@ TEST_CASE("branches: their own walls have to hold too") {
     for (const Built& o : R.branches[0].built.parts) for (const Check& c : o.checks) CHECK(c.ratio > 0.97);
 }
 
+namespace {
+size_t dropped(const TestFlight& f, const char* words) { size_t n = 0; for (const Event& e : f.events()) n += e.text.find(words) != std::string::npos; return n; }
+}
+
+TEST_CASE("branches: a test flight with side boosters") {
+    Rocket r = ready("salvus");
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    r = lightest(r);
+    const Report R = analyze(r);
+    const TestFlight f = fly(r);
+    INFO(f.ending().title, " ", f.ending().text);
+    CHECK(f.ending().ok);
+    CHECK(dropped(f, "Side booster drops") == 2);
+    for (const Event& e : f.events()) if (e.text == "Side booster drops") CHECK(e.time - TestFlight::kCountdown == doctest::Approx(R.climb.gone[0]).epsilon(0.08));
+    CHECK(f.pieces().size() == 4);                                        // both boosters, the first stage, and what is in orbit
+}
+
+TEST_CASE("branches: nothing jumps when a booster lets go") {
+    Rocket r = ready("salvus");
+    r.branches = {booster(r, {0})};                                       // one side only, so the balance point moves
+    r.branches[0].drop = Branch::Time; r.branches[0].dropT = 15;
+    tidy(r);
+    r = lightest(r);
+    TestFlight f(r, analyze(r), 1);
+    auto nose = [&] { const Body& b = f.bodies()[0]; return b.pos + b.rot.rotate(Vec3{0, 40 - b.cg, 0} - f.pieces()[0].off); };
+    Vec3 was = nose();
+    while (f.clock() < 17 && !f.ending().over) {
+        f.step();
+        const Vec3 now = nose();
+        CHECK(length(now - was - f.bodies()[0].vel * TestFlight::kStep) < 0.3);
+        was = now;
+    }
+    CHECK(f.pieces().size() == 2);
+}
+
+TEST_CASE("branches: weak struts tear in flight, and wild designs do not crash the program") {
+    Rocket r = ready("salvus");
+    r.branches = {booster(r, {0, 180})};
+    r.branches[0].join.area = 0.3; r.branches[0].join.n = 1;
+    tidy(r);
+    const TestFlight weak = fly(r);
+    CHECK_FALSE(weak.ending().ok);
+    CHECK(dropped(weak, "tears off") >= 1);
+    uint32_t dice = 5;
+    auto roll = [&] { dice = dice * 1664525u + 1013904223u; return (dice >> 8) / double(1 << 24); };
+    for (int k = 0; k < 12; ++k) {
+        r = ready("small");
+        for (int n = 0; n < 3; ++n) {
+            std::vector<double> angles;
+            for (int z = 0; z <= int(roll() * 4); ++z) angles.push_back(roll() * 360);
+            Branch b = booster(r, angles);
+            b.id = "b" + std::to_string(n); b.on = r.parts[size_t(roll() * double(r.parts.size()))].id; b.at = roll(); b.lean = roll() * 180 - 90; b.gap = roll() * 3;
+            b.feed = roll() < 0.4; b.drop = Branch::When(int(roll() * 3)); b.dropT = roll() * 100; b.join.area = roll() * 60;
+            while (b.parts.size() > 1 && roll() < 0.4) b.parts.erase(b.parts.begin() + long(roll() * double(b.parts.size())));
+            r.branches.push_back(b);
+        }
+        tidy(r);
+        const Report R = analyze(r);
+        TestFlight f(r, R, uint64_t(k + 1));
+        for (int z = 0; z < 6000; ++z) f.step();
+        for (const Body& b : f.bodies()) { REQUIRE(std::isfinite(b.pos.x + b.pos.y + b.pos.z)); REQUIRE(std::isfinite(b.spin.x)); REQUIRE(b.mass > 0); }
+    }
+}
+
 // ---- Engines designed from the inside ----
 
 namespace {
