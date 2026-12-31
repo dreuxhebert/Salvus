@@ -45,12 +45,14 @@ batteries, computers, valves, pipes, backups. Each has a weight, a place, a job 
 
 ## Order, core before screens
 
-- [ ] 1. Branches: data, read, write, limits, weights, balance point
-- [ ] 2. Climb with branches: thrust, burning side by side, dropping, feed, drag
-- [ ] 3. Off-axis balance, turning inertia, strut and hull loads at the joints
+- [x] 1. Branches: data, read, write, limits, weights, balance point
+- [x] 2. Climb with branches: thrust, burning side by side, dropping, feed, drag
+      Still simple: only a branch's lowest stage burns; an engine without tanks drinks from the holding stage; that
+      stage needs an engine of its own; two side tanks cannot share one mixture; a leaning engine only loses push.
+- [ ] 3. **Next.** Off-axis balance (`Report::balance` is there, nothing uses it yet), turning inertia, strut and hull loads at the joints
 - [ ] 4. Shapes: volume, area, drag, stress
 - [ ] 5. Engine from inside
-- [ ] 6. Test flight: branches drop, break off, hit the hull
+- [ ] 6. Test flight: branches drop, break off, hit the hull (until then `canFly()` says no to a rocket with branches)
 - [ ] 7. CLI: every result as JSON, a batch mode for many designs in one run
 - [ ] 8. Hall: draw, place, turn, drag branches; pull shapes by hand; engine screen
 - [ ] 9. Guided and ready-made rockets checked again; one ready-made rocket with side boosters

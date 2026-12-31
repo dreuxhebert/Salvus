@@ -145,6 +145,13 @@ static int rocketMode(int argc, char** argv) {
         const Built& b = R.parts[i];
         std::printf("%s\n  {\"id\": %s, \"name\": %s, \"kg\": %.1f, \"fuelKg\": %.0f, \"overSafetyRule\": %.3f, \"weight\": %s}", i ? "," : "", quote(r.parts[i].id).c_str(), quote(r.parts[i].name).c_str(), b.dry, b.prop, std::min(99.0, b.worst), quote(weightNote(b)).c_str());
     }
+    if (!R.branches.empty()) {
+        std::printf("],\n \"balance\": [%.3f, %.3f, %.3f],\n \"branches\": [", R.balance.x, R.balance.y, R.balance.z);
+        for (size_t i = 0; i < R.branches.size(); ++i) {
+            const Hung& h = R.branches[i];
+            std::printf("%s\n  {\"id\": %s, \"copies\": %d, \"kgEach\": %.0f, \"emptyKgEach\": %.0f, \"strutsKgEach\": %.1f, \"burnsKgEach\": %.0f, \"letsGoAt\": %.1f}", i ? "," : "", quote(r.branches[i].id).c_str(), int(h.seats.size()), h.kg(), h.built.dry, h.struts, h.use, i < R.climb.gone.size() ? R.climb.gone[i] : -1.0);
+        }
+    }
     std::printf("],\n \"problems\": [");
     for (size_t i = 0; i < R.notes.size(); ++i) {
         const rocket::Note& n = R.notes[i];

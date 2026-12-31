@@ -293,3 +293,107 @@ TEST_CASE("builder: the same flight twice is the same flight") {
 }
 
 }  // namespace salvus::rocket
+
+// ---- Branches: stacks that hang beside the main one ----
+
+namespace salvus::rocket {
+namespace {
+// A small stack that can push itself: tanks and engines in the main rocket's own style
+Branch booster(const Rocket& r, std::vector<double> angles) {
+    Branch b;
+    b.id = "b1"; b.on = r.parts.back().id; b.angles = std::move(angles);
+    Part nose = make(Kind::Nose, 3), fuel = make(Kind::Tank, 3, Fluid::Methane), ox = make(Kind::Tank, 3, Fluid::Oxygen), engine = make(Kind::Engines, 3);
+    nose.cargo = 0; fuel.L = 3; ox.L = 4; engine.engine = "sv-b"; engine.n = 1;
+    b.parts = {nose, fuel, ox, engine};
+    return b;
+}
+}  // namespace
+
+TEST_CASE("branches: the file keeps them, and old files stay as they were") {
+    Rocket r = ready("salvus");
+    CHECK(write(r).find("branches") == std::string::npos);
+    CHECK(write(r).find("salvus-rocket/1") != std::string::npos);
+    Branch b = booster(r, {0, 77, 180});
+    b.at = 0.25; b.lean = 3; b.drop = Branch::Time; b.dropT = 60; b.feed = true;
+    r.branches = {b};
+    tidy(r);
+    Rocket back;
+    std::string error;
+    REQUIRE(read(write(r), back, error));
+    CHECK(write(r).find("salvus-rocket/2") != std::string::npos);
+    CHECK(same(r, back));
+    REQUIRE(back.branches.size() == 1);
+}
+
+TEST_CASE("branches: nothing can hang on itself or on nothing") {
+    Rocket r = ready("salvus");
+    Branch a = booster(r, {0}), b = booster(r, {0});
+    tidy(r);
+    a.on = "b2-1"; b.id = "b2"; b.on = "nowhere";
+    r.branches = {a, b};
+    tidy(r);
+    CHECK(r.branches[0].on == r.parts.back().id);
+    CHECK(r.branches[1].on == r.parts.back().id);
+    std::vector<std::string> ids;
+    for (const Part& p : r.parts) ids.push_back(p.id);
+    for (const Branch& q : r.branches) for (const Part& p : q.parts) ids.push_back(p.id);
+    std::sort(ids.begin(), ids.end());
+    CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end());
+}
+
+TEST_CASE("branches: weight and balance point") {
+    Rocket r = ready("salvus");
+    const Report plain = analyze(r);
+    CHECK(length(Vec3{plain.balance.x, 0, plain.balance.z}) < 1e-9);
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    const Report two = analyze(r);
+    CHECK(two.mass == doctest::Approx(plain.mass + 2 * two.branches[0].kg()));
+    CHECK(std::abs(two.balance.x) < 1e-6);
+    CHECK(two.balance.y < plain.balance.y);                    // heavy things low down
+    r.branches[0].angles = {0};
+    const Report one = analyze(r);
+    const double away = 3 + 0.3 + 1.5;                         // both radii and the gap
+    CHECK(one.balance.x == doctest::Approx(away * one.branches[0].kg() / one.mass).epsilon(1e-6));
+    // A branch on a branch comes along with every copy
+    r.branches[0].angles = {0, 120, 240};
+    Branch pod = booster(r, {0, 180});
+    pod.id = "pod"; pod.on = r.branches[0].parts[1].id;
+    r.branches.push_back(pod);
+    tidy(r);
+    CHECK(analyze(r).branches[1].seats.size() == 6);
+}
+
+TEST_CASE("branches: side boosters lift more, drop when empty, and tanks can feed the core") {
+    Rocket r = ready("salvus");
+    const Report plain = analyze(r);
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    const Report boosted = analyze(r);
+    REQUIRE(boosted.climb.any);
+    CHECK(boosted.climb.ok);
+    CHECK(boosted.climb.left > plain.climb.left);              // more fuel spare in orbit
+    REQUIRE(boosted.climb.gone.size() == 1);
+    CHECK(boosted.climb.gone[0] > 20);
+    CHECK(boosted.climb.gone[0] < boosted.climb.drops[0].t);
+    // What stands on the pad, minus everything burnt and dropped, is what arrives: nothing appears or vanishes
+    for (size_t i = 1; i < boosted.climb.track.size(); ++i) CHECK(boosted.climb.track[i].m <= boosted.climb.track[i - 1].m + 1e-6);
+    const Moment &end = boosted.climb.track.back(), &endPlain = plain.climb.track.back();
+    CHECK(end.stage == endPlain.stage);
+    CHECK(end.m + end.used == doctest::Approx(endPlain.m + endPlain.used).epsilon(1e-3));
+    // The same boosters that never let go have to be carried until the stage drops
+    r.branches[0].drop = Branch::Never;
+    CHECK(analyze(r).climb.left < boosted.climb.left);
+    // Tanks without an engine burn only if they may feed the core
+    r.branches[0].drop = Branch::Empty;
+    r.branches[0].parts.pop_back();
+    tidy(r);
+    CHECK(analyze(r).branches[0].use == 0);
+    CHECK(analyze(r).climb.gone[0] == doctest::Approx(analyze(r).climb.drops[0].t).epsilon(0.02));
+    r.branches[0].feed = true;
+    const Report fed = analyze(r);
+    CHECK(fed.branches[0].use > 1000);
+    CHECK(fed.climb.gone[0] > 0);
+    CHECK(fed.climb.gone[0] < fed.climb.drops[0].t);
+}
+}  // namespace salvus::rocket
