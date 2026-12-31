@@ -54,7 +54,8 @@ batteries, computers, valves, pipes, backups. Each has a weight, a place, a job 
       Rules of ours: struts slant 45 degrees, feet weigh as much as the struts, both ends share the push evenly. Struts
       that buckle and drag on one side only are left out.
 - [x] 3b. Loads on the walls of the branches themselves; `lightest()` sizes them too. Wind bending on them is rough.
-- [ ] 3c. The dent a strut makes in the hull, side parts in the wind bending of the main stack
+- [x] 3c. Wind on the side parts goes through both rings of struts into the hull, in the calculation and in flight
+- [ ] 3d. The dent a strut makes in the hull
 - [x] 4. Shapes (`Part::shape`, `sideOf()`): volume, wall, ends, crumpling at the narrowest place, extra drag of blunt noses and steps
       Simple: pressure stress uses the widest place, drag is Newton's rule times a guess, side wind sees only both ends. The
       usual tapering bays are still checked at their wide end only, or old designs would change (the bay of the ready-made
@@ -72,10 +73,10 @@ batteries, computers, valves, pipes, backups. Each has a weight, a place, a job 
 - [x] 6. Test flight: branches push, feed, drop, tear off and break. After the main stack, `TestFlight::rocket().parts` holds every
       copy of a branch as its own run of parts (`Piece::sides` says where each hangs).
       Left out: a dropped booster never hits the rocket, sideways strut loads, thrusters on branches.
-- [ ] 7. CLI: every result as JSON, a batch mode for many designs in one run
+- [x] 7. CLI (`salvus_cli rockets`, one design on each line): every result as JSON, a batch mode for many designs in one run
 - [x] 8. Hall: draw, place, turn, drag branches; pull shapes by hand; engine screen (`app/beside.cpp`). Not in yet: the shelf's cards for parts of a branch, picking up a main part and dropping it beside the rocket
-- [ ] 9. **Next.** Guided and ready-made rockets checked again; one ready-made rocket with side boosters
-- [ ] 10. Insides
+- [x] 9. Ready-made rocket with side boosters (`heavy`, Delta IV Heavy)
+- [ ] 10. **Next.** Insides
 
 Rules: only what cannot exist is refused, everything else flies and shows what happens. Every number has a source or is
 called a guess. Old designs must give the same numbers as before (a test compares them).
