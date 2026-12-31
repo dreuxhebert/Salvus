@@ -53,7 +53,8 @@ batteries, computers, valves, pipes, backups. Each has a weight, a place, a job 
 - [x] 3a. Off-axis balance against the steering (`Report::tip`), strut stress (`Hung::strut`)
       Rules of ours: struts slant 45 degrees, feet weigh as much as the struts, both ends share the push evenly. Struts
       that buckle and drag on one side only are left out.
-- [ ] 3b. **Next.** Loads on the walls of the branches themselves, the dent a strut makes in the hull, side parts in the wind bending
+- [x] 3b. Loads on the walls of the branches themselves; `lightest()` sizes them too. Wind bending on them is rough.
+- [ ] 3c. The dent a strut makes in the hull, side parts in the wind bending of the main stack
 - [x] 4. Shapes (`Part::shape`, `sideOf()`): volume, wall, ends, crumpling at the narrowest place, extra drag of blunt noses and steps
       Simple: pressure stress uses the widest place, drag is Newton's rule times a guess, side wind sees only both ends. The
       usual tapering bays are still checked at their wide end only, or old designs would change (the bay of the ready-made
@@ -68,7 +69,7 @@ batteries, computers, valves, pipes, backups. Each has a weight, a place, a job 
       ours still warns that kerosene bakes onto the tubes.
       Found on the way: the old short formula gives the "simple" cycle 4 % MORE from its fuel than the full one, which is
       the wrong way round. Left alone so that old designs keep their numbers; to be decided.
-- [ ] 6. Test flight: branches drop, break off, hit the hull (until then `canFly()` says no to a rocket with branches)
+- [ ] 6. **Next.** Test flight: branches drop, break off, hit the hull (until then `canFly()` says no to a rocket with branches)
 - [ ] 7. CLI: every result as JSON, a batch mode for many designs in one run
 - [ ] 8. Hall: draw, place, turn, drag branches; pull shapes by hand; engine screen
 - [ ] 9. Guided and ready-made rockets checked again; one ready-made rocket with side boosters

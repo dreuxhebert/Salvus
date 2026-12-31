@@ -427,6 +427,20 @@ TEST_CASE("branches: one side only tips it over, and thin struts tear") {
     CHECK(has(analyze(r), "tears off"));
 }
 
+TEST_CASE("branches: their own walls have to hold too") {
+    Rocket r = ready("salvus");
+    r.branches = {booster(r, {0, 180})};
+    tidy(r);
+    for (Part& p : r.branches[0].parts) p.wall.t = 0.2;
+    const Report thin = analyze(r);
+    CHECK(thin.branches[0].built.breaks >= 0);
+    CHECK(has(thin, "On Side booster"));
+    const Rocket good = lightest(r);                                     // and the builder can size them like all others
+    const Report R = analyze(good);
+    CHECK(R.branches[0].built.breaks < 0);
+    for (const Built& o : R.branches[0].built.parts) for (const Check& c : o.checks) CHECK(c.ratio > 0.97);
+}
+
 // ---- Engines designed from the inside ----
 
 namespace {

@@ -136,7 +136,7 @@ static int rocketMode(int argc, char** argv) {
     auto quote = [](const std::string& s) { std::string o = "\""; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; if (static_cast<unsigned char>(c) >= 32) o += c; } return o + "\""; };
     const Report R = analyze(r);
     bool held = true;
-    for (const Hung& h : R.branches) held &= h.strut <= h.strutCan;
+    for (const Hung& h : R.branches) held &= h.strut <= h.strutCan && h.built.breaks < 0;
     const char* states[] = {"good", "warning", "fails"};
     std::printf("{\n \"name\": %s,\n \"canFly\": %s,\n \"verdict\": \"%s\",\n \"reachesOrbit\": %s,\n", quote(r.name).c_str(), R.canFly() ? "true" : "false", states[int(R.state)], R.climb.ok && R.breaks < 0 && R.tip < 1 && held ? "true" : "false");
     std::printf(" \"liftoffKg\": %.0f, \"emptyKg\": %.0f, \"cargoKg\": %.0f, \"cargoToSpareKg\": %.0f, \"heightM\": %.2f, \"speedItCanGain\": %.0f,\n", R.mass, R.dry, R.cargo, R.climb.ok ? R.climb.left : 0.0, R.height, R.dv);

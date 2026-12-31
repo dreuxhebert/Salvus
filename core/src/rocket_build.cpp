@@ -470,6 +470,8 @@ double balanceOf(const Report& R) {
     return R.mass > 0 ? sum / R.mass : 0;
 }
 
+Rocket aloneOf(const Rocket& r, const Branch& b) { Rocket a; a.plan = r.plan; a.own = r.own; a.parts = b.parts; return a; }
+
 void hang(const Rocket& r, Report& R) {
     Vec3 sum = Vec3{0, balanceOf(R), 0} * R.mass;
     double total = R.mass;
@@ -479,9 +481,7 @@ void hang(const Rocket& r, Report& R) {
     for (size_t i = 0; i < all.size(); ++i) {
         const Branch& b = r.branches[i];
         Hung& h = all[i];
-        Rocket alone;
-        alone.plan = r.plan; alone.own = r.own; alone.parts = b.parts;
-        weigh(alone, h.built, false);
+        weigh(aloneOf(r, b), h.built, false);
         double wide = 0;
         for (const Built& o : h.built.parts) wide = std::max(wide, o.R);
         // Who holds it: a part of the main stack, or one of an earlier branch
@@ -850,6 +850,31 @@ void carry(const Rocket& r, Report& R) {
     for (int i = 0; i < n; ++i) if (R.parts[i].prop <= 0 && P[i].kind != Kind::Tank) R.parts[i].T = 293;
 }
 
+// What the walls of the branches carry. One copy hangs in struts near its lower end and at 90 % of its height, and both take half.
+void carryBeside(const Rocket& r, Report& R) {
+    for (size_t b = 0; b < R.branches.size(); ++b) {
+        Hung& h = R.branches[b];
+        Report& B = h.built;
+        B.loads.assign(B.parts.size(), {});
+        if (h.seats.empty() || B.parts.empty()) continue;
+        const double n = double(h.seats.size()), joint = B.height * 0.9, along = std::max(0.0, h.seats[0].up.y);
+        for (size_t j = 0; j < R.climb.track.size(); ++j) {
+            const Moment& k = R.climb.track[j];
+            if (b >= k.sides.size() || !k.sides[b].on || (j % 2 && k.t > 3 && k.t < 200)) continue;
+            const double acc = (k.t < 1 ? k.F / k.m : (k.F - k.Dg) / k.m) * along, each = k.sides[b].m / n, fuel = B.mass > B.dry ? clamp((each - h.struts - B.dry) / (B.mass - B.dry), 0, 1) : 0;
+            const double held = each * acc - k.sides[b].F / n, al = k.va > 20 ? std::atan(windAt(r.plan.wind, k.h) / k.va) + 0.017 : 0;
+            double above = 0;
+            for (size_t i = 0; i < B.parts.size(); ++i) {
+                Built& o = B.parts[i];
+                const double pr = o.prop * fuel, F = (above + o.dry) * acc + k.q * kPi * o.wide * o.wide * 0.5 - (o.y0 < joint ? held / 2 : 0);
+                above += o.dry + pr;
+                const double over = std::max(0.0, B.height - std::max(o.y0, joint * 0.5)), M = 2 * kPi * o.wide * o.wide * k.q * al * over * 0.5;      // the wind on its nose bends it over the upper struts. Rough
+                B.loads[i].push_back({k.t, std::max(0.0, F), M, k.p, o.prop > 0 ? info(b < r.branches.size() ? r.branches[b].parts[i].fluid : Fluid::Oxygen).rho * acc * std::max(0.0, fuel * (o.y1 - o.y0) - o.low * kDome) : 0});
+            }
+        }
+    }
+}
+
 // How much of the wall's strength against crumpling is used up, 1: all of it. Pressure inside pulls the wall straight
 // (NASA SP-8007): it carries p R / 2 of the weight above and 0.8 p R of the bending, and a smooth wall gets fewer dents.
 double crumple(const Sheet& w, double pressure, double F, double M) {
@@ -1079,9 +1104,9 @@ Report analyze(const Rocket& r) {
         if (s.F > 0 && h.use <= 0 && !h.borrows) say(true, h.host, b.name + ": the engines get no fuel", "It has no matching tanks of its own, and the stage that holds it burns something else.");
         if (s.F <= 0 && s.prop > 0 && h.use <= 0) say(true, h.host, b.name + " carries fuel nobody can use", b.feed ? "The engines of the stage that holds it need both of its liquids, oxygen and their own fuel." : "It has no engine. Let it feed the stage that holds it.");
     }
-    if (!r.branches.empty()) say(false, -1, "Side parts are only partly checked", "Their weight, push, fuel, balance and struts count. Whether their own walls hold, and the dent a strut makes in the hull, is not worked out yet.");
     R.climb = Flyer{r, R}.best();
     carry(r, R);
+    carryBeside(r, R);
     auto at = [](double t) { return t < 2 ? std::string("at liftoff") : whole(t) + " s after liftoff"; };
     for (int i = 0; i < int(P.size()); ++i) {
         const Part& p = P[i];
@@ -1134,6 +1159,21 @@ Report analyze(const Rocket& r) {
             say(c.broke || (!wall && c.what != Check::Heat && c.ratio < 0.8), i, p.name + " " + (c.broke || !wall ? bad[c.what] : close[c.what]), text, wall ? Fix{Fix::Size} : c.what == Check::Shield ? Fix{Fix::Shield} : c.what == Check::Heat ? Fix{Fix::Cork} : Fix{});
         }
     }
+    for (size_t b = 0; b < R.branches.size(); ++b) for (size_t i = 0; i < r.branches[b].parts.size(); ++i) {
+        const Part& p = r.branches[b].parts[i];
+        Report& B = R.branches[b].built;
+        Built& o = B.parts[i];
+        for (const Load& l : B.loads[i]) if (o.fail.t < 0) { o.fail = breaking(r, p, o, l); if (o.fail.t >= 0 && (B.breaks < 0 || o.fail.t < B.breaksAt)) { B.breaks = int(i); B.breaksAt = o.fail.t; } }
+        const Strength s = strength(r, p, o, B.loads[i], o.w, o.skirt);
+        auto check = [&](bool any, Check::What what, const char* bad, const char* close, double by, double real, double load, double can, double t, const char* unit) {
+            if (!any) return;
+            Check k; k.what = what; k.ratio = by; k.real = real; k.load = load; k.can = can; k.when = at(t); k.unit = unit; k.broke = real < 1; o.checks.push_back(k);
+            o.worst = std::min(o.worst, by);
+            if (by < 0.995) say(k.broke, R.branches[b].host, p.name + " " + (k.broke ? bad : close), "On " + r.branches[b].name + ", " + k.when + ": the load is " + whole(load) + " " + unit + ", the wall can take " + whole(can) + ".");
+        };
+        check(s.burst, Check::Burst, "would burst", "is close to bursting", s.burstBy, s.burstReal, s.burstLoad, s.burstCan, s.burstT, "MPa");
+        check(s.crush && s.crushReal < 98, Check::Crush, "would crumple", "is close to crumpling", s.crushBy, s.crushReal, s.crushLoad, s.crushCan, s.crushT, "kN/m");
+    }
     const Climb& c = R.climb;
     if (c.any && R.tip > 0.5) say(R.tip >= 1, -1, R.tip >= 1 ? "It tips over" : "It leans hard to one side",
         "Weight and push are not even around the middle. " + std::string(R.tip >= 1 ? "Holding it straight would take " + tenth(R.tip) + " times the steering it has, " : "That uses up " + whole(R.tip * 100) + "% of its steering, ") + at(R.tipT) + ". Put as much on the other side, or use engines that tilt further.");
@@ -1168,16 +1208,20 @@ Rocket lightest(const Rocket& r, const std::string& only) {
     Report R = analyze(d);
     for (int k = 0; k < 4; ++k) {
         bool changed = false;
-        for (size_t i = 0; i < d.parts.size(); ++i) {
-            Part& p = d.parts[i];
-            if (only.empty() ? R.parts[i].published : p.id != only) continue;        // a real piece stays as it is, unless somebody asks for this very part
-            Wall w;
-            if (R.loads.empty() || R.loads[i].empty() || !thinnest(d, p, R.parts[i], R.loads[i], jointOf(d, i, R.parts[i].stage), w)) continue;
-            bool passes = true;
-            for (const Check& c : R.parts[i].checks) if (c.what == Check::Burst || c.what == Check::Crush) passes &= c.ratio >= 0.995;
-            if ((k == 3 && passes) || w == p.wall) continue;
-            p.wall = w; changed = true;
-        }
+        auto size = [&](Rocket& all, const Report& B) {
+            for (size_t i = 0; i < all.parts.size(); ++i) {
+                Part& p = all.parts[i];
+                if (only.empty() ? B.parts[i].published : p.id != only) continue;        // a real piece stays as it is, unless somebody asks for this very part
+                Wall w;
+                if (B.loads.empty() || B.loads[i].empty() || !thinnest(all, p, B.parts[i], B.loads[i], jointOf(all, i, B.parts[i].stage), w)) continue;
+                bool passes = true;
+                for (const Check& c : B.parts[i].checks) if (c.what == Check::Burst || c.what == Check::Crush) passes &= c.ratio >= 0.995;
+                if ((k == 3 && passes) || w == p.wall) continue;
+                p.wall = w; changed = true;
+            }
+        };
+        size(d, R);
+        for (size_t b = 0; b < d.branches.size(); ++b) { Rocket all = aloneOf(d, d.branches[b]); size(all, R.branches[b].built); d.branches[b].parts = all.parts; }
         if (!changed) break;
         R = analyze(d);
     }
