@@ -372,7 +372,7 @@ void TestFlight::air(size_t i, const Sky& s, const Vec3& wind) {
             loads_[size_t(k)].push += f;
             loads_[size_t(k)].turn += cross(at, f);
         };
-        const double d = kPi * (o.R * o.R - (k > p.first ? o.top * o.top : 0));
+        const double d = kPi * (o.low * o.low - (k > p.first ? o.top * o.top : 0));
         if (std::abs(d) > 0.01) put(o.y0 + q.L * 0.4, [&](double, double side, double ax) { return ax > 0 ? 2 * d * side * ax : 0.0; });
         put((o.y0 + o.y1) / 2, [&](double, double side, double) { return sideDrag(side / s.a) * (o.R + o.top) * q.L * side * side; });
         if (q.fins.n > 0) {

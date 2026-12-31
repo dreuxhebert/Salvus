@@ -516,4 +516,65 @@ TEST_CASE("engine inside: any numbers give an answer, and the file keeps them") 
         REQUIRE(o.engine.vac > 0); REQUIRE(o.engine.isp > 0); REQUIRE(o.engine.isp < 500); REQUIRE(o.engine.mass > 0);
     }
 }
+
+// ---- Shapes drawn by hand ----
+
+TEST_CASE("shapes: volume, wall and the file") {
+    Rocket r = ready("salvus");
+    const Report plain = analyze(r);
+    Part& t = part(r, "p8");
+    t.shape = {{0, 1}, {1, 1}};                                          // a drawn cylinder is the same cylinder
+    tidy(r);
+    const Report same1 = analyze(r);
+    CHECK(same1.mass == doctest::Approx(plain.mass).epsilon(1e-6));
+    CHECK(same1.climb.left == doctest::Approx(plain.climb.left).epsilon(1e-6));
+    CHECK(same1.shapeDrag == doctest::Approx(0).epsilon(1e-9));
+    // A ball: 4/3 pi r3 inside, 4 pi r2 of wall
+    Rocket ball;
+    Part b = make(Kind::Tank, 4, Fluid::Oxygen);
+    b.L = 4;
+    for (int k = 0; k <= 38; ++k) { const double a = kPi * k / 38; b.shape.push_back({(1 - std::cos(a)) / 2, std::sin(a)}); }
+    ball.parts = {b, make(Kind::Engines, 4)};
+    tidy(ball);
+    const Report B = analyze(ball);
+    CHECK(B.parts[0].cap / 1141 / 0.97 == doctest::Approx(4 / 3.0 * kPi * 8).epsilon(0.01));
+    CHECK(B.parts[0].area == doctest::Approx(4 * kPi * 4).epsilon(0.01));
+    CHECK_FALSE(B.parts[0].tooShort);
+    Rocket back;
+    std::string error;
+    REQUIRE(read(write(ball), back, error));
+    CHECK(same(ball, back));
+    CHECK(back.parts[0].shape.size() == ball.parts[0].shape.size());
+}
+
+TEST_CASE("shapes: a thin waist breaks, a blunt nose costs fuel") {
+    Rocket r = ready("salvus");
+    const Report plain = analyze(r);
+    Part& t = part(r, "p8");
+    t.shape = {{0, 1}, {0.5, 0.25}, {1, 1}};
+    tidy(r);
+    const Report waist = analyze(r);
+    CHECK(waist.parts[7].cap < plain.parts[7].cap);
+    CHECK(waist.parts[7].worst < plain.parts[7].worst * 0.7);
+    r = ready("saturn");
+    const Report slim = analyze(r);
+    r.parts[0].shape = {{0, 1}, {0.99, 1}, {1, 0.1}};                    // flat like a coin
+    tidy(r);
+    const Report blunt = analyze(r);
+    CHECK(blunt.shapeDrag > 5);
+    CHECK(blunt.climb.lostDrag > slim.climb.lostDrag * 1.5);
+}
+
+TEST_CASE("shapes: any drawing gives an answer") {
+    Rocket r = ready("salvus");
+    uint32_t dice = 11;
+    auto roll = [&] { dice = dice * 1664525u + 1013904223u; return (dice >> 8) / double(1 << 24); };
+    for (int k = 0; k < 60; ++k) {
+        for (Part& p : r.parts) { p.shape.clear(); p.smooth = k % 2; for (int n = int(roll() * 8); n > 0; --n) p.shape.push_back({roll(), roll() < 0.15 ? 0 : roll()}); }
+        tidy(r);
+        const Report R = analyze(r);
+        REQUIRE(std::isfinite(R.mass)); REQUIRE(std::isfinite(R.climb.left)); REQUIRE(std::isfinite(R.shapeDrag));
+        for (const Built& o : R.parts) { REQUIRE(std::isfinite(o.worst)); REQUIRE(o.dry > 0); REQUIRE(o.R > 0); }
+    }
+}
 }  // namespace salvus::rocket

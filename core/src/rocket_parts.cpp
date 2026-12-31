@@ -310,6 +310,27 @@ Wall wallFrom(const Json& j, Wall w) {
 
 namespace { const char *const kWhens[] = {"never", "empty", "time"}, *const kCycles[] = {"none", "generator", "staged", "expander"}; }
 
+std::vector<std::pair<double, double>> sideOf(const Part& p) {
+    const auto& s = p.shape;
+    std::vector<std::pair<double, double>> v;
+    if (s.size() < 2) return v;
+    const size_t n = s.size();
+    std::vector<double> slope(n, 0);                             // a curve that never swings past the points it goes through (Fritsch and Carlson)
+    auto rise = [&](size_t i) { return (s[i + 1].r - s[i].r) / (s[i + 1].at - s[i].at); };
+    if (p.smooth) for (size_t i = 0; i < n; ++i) {
+        if (i == 0) slope[i] = rise(0);
+        else if (i + 1 == n) slope[i] = rise(n - 2);
+        else { const double a = rise(i - 1), b = rise(i); slope[i] = a * b <= 0 ? 0 : 2 * a * b / (a + b); }
+    }
+    const int each = p.smooth ? std::max(4, int(48 / (n - 1))) : 1;
+    for (size_t i = 0; i + 1 < n; ++i) for (int k = i ? 1 : 0; k <= each; ++k) {
+        const double h = s[i + 1].at - s[i].at, t = double(k) / each, t2 = t * t, t3 = t2 * t;
+        const double r = p.smooth ? (2 * t3 - 3 * t2 + 1) * s[i].r + (t3 - 2 * t2 + t) * h * slope[i] + (3 * t2 - 2 * t3) * s[i + 1].r + (t3 - t2) * h * slope[i + 1] : lerp(s[i].r, s[i + 1].r, t);
+        v.emplace_back((s[i].at + h * t) * p.L, std::max(0.0, r) * p.d / 2);
+    }
+    return v;
+}
+
 void tidy(Rocket& r) {
     if (r.parts.size() > 60) r.parts.resize(60);
     if (r.own.size() > 30) r.own.resize(30);
@@ -330,6 +351,17 @@ void tidy(Rocket& r) {
         while (!ids.insert(p.id).second) p.id += "x";
         if (p.name.empty()) p.name = name(p.kind);
         fit(p.d, 0.3, 30); fit(p.L, 0.2, 120); fit(p.cork, 0, 60);
+        if (!p.shape.empty()) {
+            auto& s = p.shape;
+            if (s.size() > 40) s.resize(40);
+            for (Part::Point& q : s) { fit(q.at, 0, 1); fit(q.r, 0, 1); }
+            std::stable_sort(s.begin(), s.end(), [](const Part::Point& a, const Part::Point& b) { return a.at < b.at; });
+            for (size_t k = 1; k < s.size();) if (s[k].at - s[k - 1].at < 0.002) s.erase(s.begin() + long(k)); else ++k;      // no flat steps: the wall has to go somewhere
+            double most = 0;
+            for (const Part::Point& q : s) most = std::max(most, q.r);
+            if (s.size() < 2 || most < 0.02) s.clear();
+            else { s.front().at = 0; s.back().at = 1; }
+        }
         Wall& w = p.wall;
         known(w.mat); fit(w.t, 0.2, 200); fit(w.rib, 3, 200); fit(w.ribW, 0.8, 30); fit(w.cell, 50, 800); fit(w.core, 3, 200);
         if (w.skirt > 0) fit(w.skirt, 0.2, 200);
@@ -408,7 +440,10 @@ bool read(const std::string& text, Rocket& out, std::string& error) {
         const Fluid fluid = fluidOf(q["fluid"], Fluid::Oxygen);
         Part p = make(Kind(kind), num(q["d"], 0, 1e4, 6), fluid);
         p.d = num(q["d"], 0, 1e4, p.d); p.L = num(q["L"], 0, 1e4, p.L);
-        p.real = plain(word(q["real"], "", 40)); p.id = word(q["id"], "", 20); p.name = word(q["name"], p.name, 40); p.wall = wallFrom(q["wall"], p.wall); p.cork = num(q["cork"], 0, 1e4, 0);
+        p.real = plain(word(q["real"], "", 40)); p.id = word(q["id"], "", 20); p.name = word(q["name"], p.name, 40);
+        for (const Json& a : q["shape"].list) if (a.list.size() == 2) p.shape.push_back({num(a.list[0], 0, 1, 0), num(a.list[1], 0, 1, 1)});
+        p.smooth = q["curve"].text != "straight";
+        p.wall = wallFrom(q["wall"], p.wall); p.cork = num(q["cork"], 0, 1e4, 0);
         p.fill = num(q["fill"], 0, 100, 100); p.p = num(q["p"], 0, 1e4, 3); p.foam = yes(q["foam"], false); p.share = yes(q["share"], false);
         p.crew = num(q["crew"], 0, 1e4, p.crew); p.equip = num(q["equip"], 0, 1e9, p.equip); p.cargo = num(q["cargo"], 0, 1e9, p.cargo); p.label = word(q["label"], p.label, 80);
         p.shield = word(q["shield"]["mat"], p.shield, 20); p.shieldT = num(q["shield"]["t"], 0, 1e4, p.shieldT);
@@ -512,6 +547,11 @@ std::string write(const Rocket& r) {
         if (p.wall.skirt > 0) w.add("skirt", p.wall.skirt);
         l.add("id", p.id).add("type", kKinds[int(p.kind)]).add("name", p.name).add("d", p.d).add("L", p.L).raw("wall", w.end());
         if (!p.real.empty()) l.add("real", p.real);
+        if (!p.shape.empty()) {
+            std::string all = "[";
+            for (size_t k = 0; k < p.shape.size(); ++k) all += (k ? ", [" : "[") + number(p.shape[k].at) + ", " + number(p.shape[k].r) + "]";
+            l.raw("shape", all + "]").add("curve", p.smooth ? "smooth" : "straight");
+        }
         if (p.cork > 0) l.add("cork", p.cork);
         if (p.kind == Kind::Tank) l.add("fluid", info(p.fluid).id).add("fill", p.fill).add("p", p.p).is("foam", p.foam).is("share", p.share);
         if (p.kind == Kind::Capsule)

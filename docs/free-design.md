@@ -32,8 +32,9 @@ A file without the new keys means exactly what it meant before. `write()` says `
 A branch can be a whole rocket, one tank, one engine or one thruster. Uneven angles are allowed: the balance point then
 leaves the axis, and the engines must lean to hold it or the rocket tips over.
 
-**2. Shapes.** `"shape": [[0, 3], [0.4, 3], [1, 1.2]]` on any part: height (0 to 1) and radius in m, straight or
-`"curve": "smooth"` between them. Volume, wall area, drag and pressure stress come from the drawn line.
+**2. Shapes.** `"shape": [[0, 1], [0.4, 1], [1, 0.4]]` on any part, with `"curve": "smooth"` or `"straight"`: height (0 lower
+end, 1 upper end) and radius as a share of half the width `d`, so pulling `L` or `d` stretches the drawing. Volume, wall
+area, drag and stress come from the drawn line.
 
 **3. Engines from inside.** `"custom"` grows: chamber length and contraction, cooling channels (count, width, depth,
 wall, metal), pumps (speed, pressure), cycle (pressure-fed, gas generator, staged, expander), nozzle length and share of
@@ -52,8 +53,11 @@ batteries, computers, valves, pipes, backups. Each has a weight, a place, a job 
 - [x] 3a. Off-axis balance against the steering (`Report::tip`), strut stress (`Hung::strut`)
       Rules of ours: struts slant 45 degrees, feet weigh as much as the struts, both ends share the push evenly. Struts
       that buckle and drag on one side only are left out.
-- [ ] 3b. Loads on the walls of the branches themselves, the dent a strut makes in the hull, side parts in the wind bending
-- [ ] 4. **Next, with 3b.** Shapes: volume, area, drag, stress
+- [ ] 3b. **Next.** Loads on the walls of the branches themselves, the dent a strut makes in the hull, side parts in the wind bending
+- [x] 4. Shapes (`Part::shape`, `sideOf()`): volume, wall, ends, crumpling at the narrowest place, extra drag of blunt noses and steps
+      Simple: pressure stress uses the widest place, drag is Newton's rule times a guess, side wind sees only both ends. The
+      usual tapering bays are still checked at their wide end only, or old designs would change (the bay of the ready-made
+      Salvus would drop from 1.09 to 0.91 of the safety rule); to be decided.
 - [x] 5. Engine from inside: `lookInside()` in core/src/engine_inside.cpp, `"custom": {..., "inside": {...}}` in the file
       Against the Shuttle's engine at 109 %: heat at the throat 164 MW/m2 (published 160), wall 1027 K (850 to 1030),
       lost in the channels 108 bar (66 to 88, so ours is too high), 445 s (452), 2323 kN (2279), 3.3 t (3.2).

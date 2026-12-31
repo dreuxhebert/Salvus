@@ -116,6 +116,9 @@ struct Part {
     std::string id, name;
     std::string real;                                  // piece of a real rocket it was taken from, see realParts()
     double d = 4, L = 4;                               // m
+    struct Point { double at = 0, r = 1; bool operator==(const Point&) const = default; };     // 0: lower end, 1: upper end. Radius as a share of d / 2
+    std::vector<Point> shape;                          // the side of the part, drawn by hand from the bottom up. Empty: the usual form of its kind
+    bool smooth = true;                                // a curve through the points, or straight lines
     Wall wall;
     double cork = 0;                                   // mm of heat layer outside
     // tank
@@ -167,6 +170,7 @@ struct Rocket {
 };
 bool same(const Rocket& a, const Rocket& b);
 
+std::vector<std::pair<double, double>> sideOf(const Part& p);          // the drawn side as many short lines: m above its lower end, radius in m. Empty without a shape
 Part make(Kind k, double d, Fluid fluid = Fluid::Oxygen);
 struct Ready { const char *id, *name, *note; };
 const std::vector<Ready>& readyMade();
@@ -229,7 +233,8 @@ struct InsideReport {                  // an own engine, worked out from its ins
 };
 struct Built {                         // one part, worked out
     int stage = 1;                                     // 1 is the lowest
-    double y0 = 0, y1 = 0, R = 0, top = 0;             // m, top: radius at the upper end
+    double y0 = 0, y1 = 0, R = 0, top = 0;             // m, R: the widest radius, top: at the upper end
+    double low = 0, waist = 0, steep = 1;              // m at the lower end, m where it is narrowest under load, cosine of its steepest slope
     std::vector<Item> items;
     double dry = 0, prop = 0, cap = 0, cargo = 0, jetFuel = 0;          // kg. jetFuel is part of dry
     double T = 293, area = 0, ends = 0;                // K, m2, m of wall over the round ends
@@ -283,6 +288,7 @@ struct Report {
     double height = 0, mass = 0, dry = 0, cargo = 0, dv = 0;
     Climb climb;
     std::vector<std::vector<Load>> loads;
+    double shapeDrag = 0;              // m2 of extra drag area at supersonic speed because of drawn shapes, below 0: slimmer than usual
     double tip = 0, tipT = 0;          // share of all steering that uneven weight and push use up, 1: it tips over
     double steer = 99, steerT = 0;     // how much stronger the steering is than the wind
     Entry entry;
