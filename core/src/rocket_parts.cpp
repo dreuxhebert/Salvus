@@ -308,6 +308,8 @@ Wall wallFrom(const Json& j, Wall w) {
 }
 }  // namespace
 
+namespace { const char* const kWhens[] = {"never", "empty", "time"}; }
+
 void tidy(Rocket& r) {
     if (r.parts.size() > 60) r.parts.resize(60);
     if (r.own.size() > 30) r.own.resize(30);
@@ -322,10 +324,9 @@ void tidy(Rocket& r) {
     }
     fit(r.plan.orbit, 160, 1200); fit(r.plan.wind, 0, 150); fit(r.plan.gMax, 1.5, 15); fit(r.plan.qMax, 10, 150); fit(r.plan.sf, 1, 3);
     std::set<std::string> ids;
-    for (size_t i = 0; i < r.parts.size(); ++i) {
-        Part& p = r.parts[i];
+    auto one = [&](Part& p, const std::string& usual) {
         p.id = plain(p.id);
-        if (p.id.empty()) p.id = "p" + std::to_string(i + 1);
+        if (p.id.empty()) p.id = usual;
         while (!ids.insert(p.id).second) p.id += "x";
         if (p.name.empty()) p.name = name(p.kind);
         fit(p.d, 0.3, 30); fit(p.L, 0.2, 120); fit(p.cork, 0, 60);
@@ -349,6 +350,25 @@ void tidy(Rocket& r) {
         f.n = std::round(f.n); fit(f.n, 0, 40); fit(f.root, 0.1, 30); fit(f.tip, 0.05, 30); fit(f.span, 0.05, 20); fit(f.t, 2, 600); known(f.mat);
         Jets& j = p.jets;
         j.n = std::round(j.n); fit(j.n, 0, 200); fit(j.fuel, 0, 100000); j.kind = thrusterOf(p).id;
+    };
+    for (size_t i = 0; i < r.parts.size(); ++i) one(r.parts[i], "p" + std::to_string(i + 1));
+    if (r.parts.empty()) r.branches.clear();                 // nothing to hang them on
+    if (r.branches.size() > 60) r.branches.resize(60);
+    std::set<std::string> holders = ids, names;              // what is there to hang on. Only earlier branches count, so nothing can hang on itself
+    for (size_t i = 0; i < r.branches.size(); ++i) {
+        Branch& b = r.branches[i];
+        b.id = plain(b.id);
+        if (b.id.empty()) b.id = "b" + std::to_string(i + 1);
+        while (!names.insert(b.id).second) b.id += "x";
+        if (b.name.empty()) b.name = "Side booster";
+        if (!holders.count(b.on)) b.on = r.parts.back().id;
+        fit(b.at, 0, 1); fit(b.gap, 0, 20); fit(b.lean, -90, 90); fit(b.roll, -360, 360); fit(b.join.area, 0.1, 5000); known(b.join.mat);
+        b.join.n = std::round(b.join.n); fit(b.join.n, 1, 40); fit(b.dropT, 0, 10000);
+        if (b.angles.empty()) b.angles = {0};
+        if (b.angles.size() > 60) b.angles.resize(60);
+        for (double& a : b.angles) { fit(a, -3600, 3600); a = std::fmod(std::fmod(a, 360) + 360, 360); }
+        if (b.parts.size() > 60) b.parts.resize(60);
+        for (size_t k = 0; k < b.parts.size(); ++k) { one(b.parts[k], b.id + "-" + std::to_string(k + 1)); holders.insert(b.parts[k].id); }
     }
 }
 
@@ -373,7 +393,8 @@ bool read(const std::string& text, Rocket& out, std::string& error) {
         r.own.push_back(o);
     }
     int at = 0;
-    for (const Json& q : j["parts"].list) {
+    auto partsOf = [&](const Json& all, std::vector<Part>& to) {
+        for (const Json& q : all.list) {
         ++at;
         const int kind = pick(q["type"], kKinds, -1);
         if (kind < 0) { error = "Part " + std::to_string(at) + " has no type that exists. Use capsule, nose, bay, tank, ring, sep or engines."; return false; }
@@ -397,7 +418,22 @@ bool read(const std::string& text, Rocket& out, std::string& error) {
         if (const Json& a = q["thrusters"]; a.type == Json::Object) {
             p.jets.n = num(a["n"], 0, 1e4, 4); p.jets.kind = word(a["kind"], "r4d", 20); p.jets.down = a["aim"].text == "down"; p.jets.fuel = num(a["fuel"], 0, 1e9, 100);
         }
-        r.parts.push_back(std::move(p));
+        to.push_back(std::move(p));
+        }
+        return true;
+    };
+    if (!partsOf(j["parts"], r.parts)) return false;
+    for (const Json& q : j["branches"].list) {
+        Branch b;
+        b.id = word(q["id"], "", 20); b.name = word(q["name"], b.name, 40); b.on = plain(word(q["on"], "", 20));
+        b.at = num(q["at"], 0, 1, 0); b.gap = num(q["gap"], 0, 1e4, b.gap); b.lean = num(q["lean"], -90, 90, 0); b.roll = num(q["roll"], -360, 360, 0);
+        if (q["angles"].type == Json::List) { b.angles.clear(); for (const Json& a : q["angles"].list) b.angles.push_back(num(a, -3600, 3600, 0)); }
+        const Json &o = q["join"], &d = q["drop"];
+        b.join.mat = word(o["mat"], b.join.mat, 40); b.join.area = num(o["area"], 0, 1e5, b.join.area); b.join.n = num(o["n"], 0, 1e4, b.join.n);
+        b.drop = Branch::When(pick(d["when"], kWhens, int(b.drop))); b.dropT = num(d["t"], 0, 1e5, b.dropT);
+        b.feed = yes(q["feed"], false);
+        if (!partsOf(q["parts"], b.parts)) return false;
+        r.branches.push_back(std::move(b));
     }
     tidy(r);
     out = std::move(r);
@@ -441,7 +477,7 @@ std::string write(const Rocket& r) {
     Line plan;
     plan.add("orbit", r.plan.orbit).add("wind", r.plan.wind).add("gMax", r.plan.gMax).add("qMax", r.plan.qMax).add("sf", r.plan.sf);
     if (r.plan.warm) plan.add("air", "warm");
-    std::string s = "{\n  \"format\": \"salvus-rocket/1\",\n  \"name\": " + quote(r.name) + ",\n  \"note\": " + quote(r.note) + ",\n  \"flight\": " + plan.end() + ",\n  \"materials\": [";
+    std::string s = std::string("{\n  \"format\": \"salvus-rocket/") + (r.branches.empty() ? "1" : "2") + "\",\n  \"name\": " + quote(r.name) + ",\n  \"note\": " + quote(r.note) + ",\n  \"flight\": " + plan.end() + ",\n  \"materials\": [";
     for (size_t i = 0; i < r.own.size(); ++i) {
         const Material& m = r.own[i];
         Line l;
@@ -451,8 +487,9 @@ std::string write(const Rocket& r) {
         s += (i ? ",\n    " : "\n    ") + l.end();
     }
     s += "],\n  \"parts\": [";
-    for (size_t i = 0; i < r.parts.size(); ++i) {
-        const Part& p = r.parts[i];
+    auto list = [&s](const std::vector<Part>& parts, const char* first) {
+      for (size_t i = 0; i < parts.size(); ++i) {
+        const Part& p = parts[i];
         Line l, w;
         w.add("mat", p.wall.mat).add("t", p.wall.t).add("build", kBuilds[int(p.wall.build)]).add("weld", kWelds[int(p.wall.weld)]);
         if (p.wall.build == Build::Ribbed) w.add("rib", p.wall.rib).add("ribW", p.wall.ribW).add("cell", p.wall.cell);
@@ -473,7 +510,27 @@ std::string write(const Rocket& r) {
         }
         if (p.fins.n > 0) l.raw("fins", Line().add("n", p.fins.n).add("root", p.fins.root).add("tip", p.fins.tip).add("span", p.fins.span).add("t", p.fins.t).add("mat", p.fins.mat).end());
         if (p.jets.n > 0) l.raw("thrusters", Line().add("n", p.jets.n).add("kind", p.jets.kind).add("aim", p.jets.down ? "down" : "sideways").add("fuel", p.jets.fuel).end());
-        s += (i ? ",\n    " : "\n    ") + l.end();
+        s += (i ? "," : "") + std::string(first) + l.end();
+      }
+    };
+    list(r.parts, "\n    ");
+    if (!r.branches.empty()) {
+        s += "],\n  \"branches\": [";
+        for (size_t i = 0; i < r.branches.size(); ++i) {
+            const Branch& b = r.branches[i];
+            std::string angles = "[";
+            for (size_t k = 0; k < b.angles.size(); ++k) angles += (k ? ", " : "") + number(b.angles[k]);
+            Line l, drop;
+            drop.add("when", kWhens[int(b.drop)]);
+            if (b.drop == Branch::Time) drop.add("t", b.dropT);
+            l.add("id", b.id).add("name", b.name).add("on", b.on).add("at", b.at).raw("angles", angles + "]").add("gap", b.gap).add("lean", b.lean).add("roll", b.roll)
+                .raw("join", Line().add("mat", b.join.mat).add("area", b.join.area).add("n", b.join.n).end()).raw("drop", drop.end()).is("feed", b.feed);
+            std::string head = l.end();
+            head.pop_back();
+            s += (i ? ",\n    " : "\n    ") + head + ", \"parts\": [";
+            list(b.parts, "\n      ");
+            s += "]}";
+        }
     }
     return s + "]\n}\n";
 }

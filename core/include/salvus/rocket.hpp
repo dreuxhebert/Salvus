@@ -121,11 +121,30 @@ struct Plan {
     bool warm = false;                                 // the denser air over a tropical coast
     bool operator==(const Plan&) const = default;
 };
+// Anything that hangs beside the main stack: a booster, a tank, one engine. It is a small stack of the same parts.
+struct Branch {
+    std::string id, name = "Side booster";
+    std::string on;                                    // id of the part that holds it, in the main stack or in an earlier branch
+    double at = 0;                                     // where its lower end sits along that part, 0: lower end, 1: upper end
+    std::vector<double> angles{0, 180};                // degrees around the rocket, one copy at each. They need not be even
+    double gap = 0.3, lean = 0, roll = 0;              // m between the hulls, degrees outward, degrees around itself
+    struct Join {
+        std::string mat = "7075";
+        double area = 20, n = 3;                       // cm2 of metal in each strut, struts at each end
+        bool operator==(const Join&) const = default;
+    } join;
+    enum When { Never, Empty, Time } drop = Empty;
+    double dropT = 120;                                // s after liftoff, for Time
+    bool feed = false;                                 // its tanks also feed the engines of the stage that holds it
+    std::vector<Part> parts;                           // from the nose down
+    bool operator==(const Branch&) const = default;
+};
 struct Rocket {
     std::string name = "My rocket", note;
     Plan plan;
     std::vector<Material> own;                         // materials somebody made up
     std::vector<Part> parts;                           // from the nose down
+    std::vector<Branch> branches;                      // what hangs beside them
 };
 bool same(const Rocket& a, const Rocket& b);
 
@@ -201,6 +220,8 @@ struct Stage {
 struct Moment {                        // one look at the climb
     double t, h, v, va, vr, vh, q, M, g, F, Dg, m, used, p, T, rho, down, tilt;
     int stage;
+    struct Side { double m, F; bool on; };             // kg and N of all copies of one branch
+    std::vector<Side> sides = {};
 };
 struct Climb {
     bool any = false, ok = false, noLift = false, fell = false;
@@ -209,6 +230,7 @@ struct Climb {
     int stage = 0;
     struct Drop { double t, h, v; };
     std::vector<Drop> drops;
+    std::vector<double> gone;          // s when each branch lets go, -1: it stays
     std::vector<Moment> track;
 };
 struct Fix { enum What { None, Size, Balance, Foam, Length, Shield, Cork, MoreEngines, Widen } what = None; double value = 0; int stage = 0; };
@@ -220,8 +242,11 @@ struct Note {
 };
 struct Load { double t, F, M, outside, head; };        // N, Nm, Pa, Pa: what one part carries at one moment
 struct Entry { double heat = 0, g = 0, back = 290, surface = 290, worn = 0; };         // W/m2, , K, K, mm
+struct Hung;
 struct Report {
     std::vector<Built> parts;
+    std::vector<Hung> branches;        // like Rocket::branches
+    Vec3 balance;                      // m, where the whole full rocket balances. x and z: how far beside the middle
     std::vector<Stage> stages;
     double height = 0, mass = 0, dry = 0, cargo = 0, dv = 0;
     Climb climb;
@@ -243,6 +268,17 @@ Rocket balanced(const Rocket& r, int stage);                           // fuel t
 bool apply(Rocket& r, const Note& n);                                  // do what the note proposes
 void fillTo(Rocket& r, size_t tank, double kg);                        // sets the length, or the fill of a tank that cannot get any shorter
 const char* label(Fix::What f);                                        // for a button that does it
+
+struct Hung {                          // a branch, worked out
+    Report built;                      // one copy: its parts and stages
+    int stage = 0, host = -1;          // index of the stage it hangs on, and of the main part in the end
+    struct Seat { Vec3 foot, up; };    // lower end of its axis, and where its nose points. y is up from the bottom of the main stack
+    std::vector<Seat> seats;           // every copy, also those that a copied holder brings along
+    double struts = 0;                 // kg for one copy
+    double use = 0;                    // kg one copy can burn
+    bool borrows = false;              // engines without tanks: they drink from the stage that holds them
+    double kg() const { return built.mass + struts; }
+};
 
 struct Sky { double T, p, rho, a; };
 Sheet sheetOf(const Rocket& r, const Wall& w, double R, double T);
