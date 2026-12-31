@@ -60,6 +60,7 @@ private:
         std::string from;                                  // or a part of this rocket, taken off
         rocket::Rocket before;                             // the design with it still on
         std::vector<rocket::Part> parts;
+        std::vector<rocket::Branch> beside;                // what hung on it
         rocket::Report report;
         double height = 0, radius = 1, age = 0;
         Vec3 at, speed;                                    // its foot, from the middle of the stand
@@ -74,7 +75,29 @@ private:
     void swap(rocket::Rocket r, const std::string& label);  // a whole new design, can be undone
     void undo(bool back);
     int at(const std::string& id) const;
-    rocket::Part* part() { return selected_ >= 0 && selected_ < int(design_.parts.size()) ? &design_.parts[size_t(selected_)] : nullptr; }
+    // beside.cpp
+    struct Hit { double far = 1e18; int part = -1, branch = -1, seat = 0; };
+    rocket::Part* part();                                  // the one that is picked, on the main stack or beside it
+    const rocket::Built* built() const;                    // the same, worked out
+    rocket::Branch* side() { return side_ >= 0 && side_ < int(design_.branches.size()) ? &design_.branches[size_t(side_)] : nullptr; }
+    static rocket::Part* partIn(rocket::Rocket& r, const std::string& id);
+    void choose(const std::string& id);
+    void chooseSide(int branch, int no);
+    int shown() const;                                     // tells apart what is picked
+    Hit aim(Vector2 mouse) const;
+    static std::vector<rocket::Branch> strip(rocket::Rocket& r, const std::string& id);
+    std::string freeSideId() const;
+    std::string freePartId(const rocket::Branch& b) const;
+    void hang(int what);
+    void hangMenu();
+    void sidePanel();
+    void removeSide(int i);
+    void removeSidePart(int k);
+    double metres(const Vec3& at) const;
+    void dragSide();
+    void handles();
+    void shapeSettings(rocket::Part& p, float& y);
+    bool holding() const { return ui_.dragging() || handle_ >= 0 || sideHeld_; }
     void remove(int i, bool whole = false);                // whole: everything of the real piece it belongs to
     void copy(int i);
     void move(int from, int to);
@@ -167,6 +190,11 @@ private:
     double idle_ = 0;
     std::function<void()> later_;                           // a change that moves parts around waits until everything is drawn
     int selected_ = -1, hovered_ = -1;
+    int side_ = -1, sideNo_ = 0, seat_ = 0;                 // a branch that is picked instead, its part, and the copy somebody clicked
+    Hit over_;                                             // what is under the mouse
+    bool sideHeld_ = false, hanging_ = false, uneven_ = false;
+    int handle_ = -1, point_ = 0;                          // a point of the shape that is being pulled, and the one in the panel
+    float sideScroll_ = 0, column_ = -1;                   // column_: where the settings go, below 0: on the right
 
     Hall hall_;
     RocketModel padModel_, ghost_, studio_;

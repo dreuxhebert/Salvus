@@ -1268,10 +1268,10 @@ bool apply(Rocket& r, const Note& n) {
     size_t at = r.parts.size();
     for (size_t i = 0; i < r.parts.size(); ++i) if (r.parts[i].id == n.part) at = i;
     if (n.fix.what == Fix::Balance) { r = balanced(r, n.fix.stage); return true; }
+    if (n.fix.what == Fix::Size) { r = lightest(r, n.part); return true; }     // also for a part that hangs beside
     if (at == r.parts.size()) return false;
     Part& p = r.parts[at];
     switch (n.fix.what) {
-        case Fix::Size: r = lightest(r, n.part); return true;
         case Fix::Foam: p.foam = true; return true;
         case Fix::Length: p.L = n.fix.value; return true;
         case Fix::MoreEngines: p.n = n.fix.value; return true;

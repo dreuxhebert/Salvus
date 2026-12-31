@@ -133,9 +133,11 @@ void Builder::openSaved(size_t i) {
 
 void Builder::refresh() {
     tidy(design_);
-    const bool still = live_ && ui_.dragging();            // the walls wait until the slider is let go
+    const bool still = live_ && holding();            // the walls wait until the slider is let go
     if (!settled_ && mode_ != Mode::Welcome) { settle(design_, walls_ && !still); settled_ = !still; }
     if (selected_ >= int(design_.parts.size())) selected_ = -1;
+    if (side_ >= int(design_.branches.size())) side_ = -1;
+    if (side_ >= 0) sideNo_ = std::min(std::max(0, sideNo_), int(design_.branches[size_t(side_)].parts.size()) - 1);
     report_ = analyze(design_);
     model_.make(design_, report_, false);
     dirty_ = !settled_ && mode_ != Mode::Welcome;
@@ -145,12 +147,12 @@ void Builder::refresh() {
 // ---- Changing things -----------------------------------------------------------------------------
 
 void Builder::edit(const std::string& label, const std::function<void()>& change) {
-    if (!(live_ && ui_.dragging() && liveLabel_ == label)) {
+    if (!(live_ && holding() && liveLabel_ == label)) {
         past_.push_back({design_, label});
         if (past_.size() > 200) past_.pop_front();
         future_.clear();
     }
-    live_ = ui_.dragging(); liveLabel_ = label;
+    live_ = holding(); liveLabel_ = label;
     change();
     dirty_ = unsaved_ = true; settled_ = false; idle_ = 0;
 }
@@ -162,8 +164,10 @@ void Builder::undo(bool back) {
     a.pop_back();
     b.push_back({design_, s.label});
     const std::string id = part() ? part()->id : "";
+    const int branch = side_;
     design_ = std::move(s.design);
-    selected_ = at(id);
+    choose(id);
+    if (side_ < 0 && selected_ < 0 && branch >= 0 && branch < int(design_.branches.size())) chooseSide(branch, 0);
     dirty_ = unsaved_ = settled_ = true; idle_ = 0;
     lift_.clear(); landing_.clear();
     ui_.toast((back ? "Undid: " : "Again: ") + s.label);
@@ -222,7 +226,9 @@ void Builder::build(Scene& scene, const HomeScene& people, double dt, Frame& f) 
     for (const Part& p : design_.parts) most = std::max(most, p.d + (p.fins.n > 0 ? 2 * p.fins.span : 0));
     for (const Built& o : report_.parts) most = std::max(most, o.wide * 2);
     for (const rocket::Hung& h : report_.branches) for (const rocket::Hung::Seat& s : h.seats) for (const Built& o : h.built.parts) most = std::max(most, 2 * (std::hypot(s.foot.x, s.foot.z) + o.wide));
-    const double high = std::max(report_.height, n ? 6.0 : 3.0) + mountNow_;
+    double peak = report_.height;                          // boosters can reach higher than the nose
+    for (const rocket::Hung& h : report_.branches) for (const rocket::Hung::Seat& s : h.seats) peak = std::max(peak, s.foot.y + s.up.y * h.built.height);
+    const double high = std::max(peak, n ? 6.0 : 3.0) + mountNow_;
     hall_.fit(high + (held_.on && held_.slot >= 0 ? held_.height : 0), most / 2, n ? model_.stand() : 1.6, n ? design_.parts.back().d / 2 : 1.6, mountNow_);
     hall_.pass(dt);
     settleDown(dt);
@@ -230,7 +236,7 @@ void Builder::build(Scene& scene, const HomeScene& people, double dt, Frame& f) 
     // The camera walks round the rocket. What is in the middle of the free part of the screen stays there
     double up = 0;
     for (int i = 0; i < n; ++i) up = std::max(up, lift(size_t(i)));
-    const double tall = std::max(n ? 9.0 : 11.0, report_.height + up + mountNow_ * 0.8 + (held_.on && held_.slot == 0 ? held_.height : 0)), ease = std::min(1.0, dt * 4);
+        const double tall = std::max(n ? 9.0 : 11.0, peak + up + mountNow_ * 0.8 + (held_.on && held_.slot == 0 ? held_.height : 0)), ease = std::min(1.0, dt * 4);
     height_ += (tall - height_) * ease;
     wide_ += (most - wide_) * ease;
     const double W = ui_.width(), x0 = cut(0), x1 = cut(1), y1 = details_ && n ? 740 : 1000;
@@ -262,9 +268,14 @@ void Builder::build(Scene& scene, const HomeScene& people, double dt, Frame& f) 
     const RocketModel::Look look = model_.look();
     const double cut = std::atan2(v.pos.z - Hall::kAt.z, v.pos.x - Hall::kAt.x);
     model_.add(f, {foot(), {}}, 0, 0, n - 1, model_.motors(), cut, [&](int i, DrawItem& d) {
-        if (i < n) d.pos.y += lift(size_t(i));
+        const RocketModel::Side* s = nullptr;
+        if (i >= n) for (const RocketModel::Side& q : model_.sides()) if (i >= q.first && i <= q.last) s = &q;
+        if (i < n) d.pos.y += lift(size_t(i)); else if (s && s->host < n) d.pos.y += lift(size_t(s->host));
         if (look == RocketModel::Look::Strength) { d.tint = report_.climb.any ? RocketModel::color(std::min(9.0, model_.report().parts[size_t(i)].worst * 1.4)) : Vec3{0.2, 0.2, 0.22}; d.tinted = 0.88; }
-        else if (i == selected_ || (held_.on && i == held_.onto)) { d.tint = {0.16, 0.42, 0.85}; d.tinted = 0.16; }
+        else if (s) {
+            if (s->branch == side_) { d.tint = {0.16, 0.42, 0.85}; d.tinted = i - s->first == sideNo_ ? 0.16 : 0.05; }
+            else if (s->branch == over_.branch && side_ < 0) { d.tint = {0.5, 0.6, 0.8}; d.tinted = 0.12; }
+        } else if (i == selected_ || (held_.on && i == held_.onto)) { d.tint = {0.16, 0.42, 0.85}; d.tinted = 0.16; }
         else if (i == hovered_) { d.tint = {0.5, 0.6, 0.8}; d.tinted = 0.12; }
     }, &model_.sides());
     // What hangs from the crane, and the slings it hangs by
@@ -303,29 +314,14 @@ bool Builder::project(const Vec3& p, Vector2& out) const {
     out = {float((dot(q, right) / z / t / aspect_ * 0.5 + 0.5) * ui_.width()), float((0.5 - dot(q, up) / z / t * 0.5) * 1080)};
     return true;
 }
-int Builder::pick(Vector2 m) const {              // the first part a line from the eye through the mouse goes into
-    const Vec3 right = normalize(cross(view_.forward, view_.up)), up = cross(right, view_.forward);
-    const double t = std::tan(view_.fov * kDeg / 2);
-    const Vec3 d = normalize(view_.forward + right * ((m.x / ui_.width() * 2 - 1) * t * aspect_) + up * ((1 - m.y / 540) * t)), o = view_.pos - foot();
-    int best = -1;
-    double near = 1e18;
-    for (size_t i = 0; i < report_.parts.size(); ++i) {
-        const Built& b = report_.parts[i];
-        const double R = std::max({b.R, b.wide, 0.4}), a = d.x * d.x + d.z * d.z, h = o.x * d.x + o.z * d.z, c = o.x * o.x + o.z * o.z - R * R, s = h * h - a * c;
-        const double low = b.y0 - (b.hasEngine ? std::max(0.0, b.e.len - (b.y1 - b.y0) * 0.35) : 0);
-        if (s < 0) continue;
-        const double k = (-h - std::sqrt(s)) / a, y = o.y + d.y * k;
-        if (k > 0 && k < near && y >= low + lift(i) && y <= b.y1 + lift(i)) { near = k; best = int(i); }
-    }
-    return best;
-}
+int Builder::pick(Vector2 m) const { const Hit h = aim(m); return h.branch < 0 ? h.part : -1; }
 
 // ---- The screen -------------------------------------------------------------------------------------
 
 void Builder::draw(Hud& hud) {
     aspect_ = double(hud.width) / hud.height;
     ui_.begin(hud, in_);
-    if (!ui_.dragging()) live_ = false;
+    if (!holding()) live_ = false;
     if (flight_.on()) {
         flight_.keys([&](int k) { return in_.hit(k); });
         const FlightView::Wish w = in_.hit(KEY_ESCAPE) || in_.hit(KEY_BACKSPACE) ? FlightView::Wish::Back : in_.hit(KEY_R) ? FlightView::Wish::Again : flight_.draw(ui_);
@@ -342,21 +338,26 @@ void Builder::draw(Hud& hud) {
         }
     } else {
         const bool open = dialog_ != Dialog::None;                 // the click that opens a window is not one inside it
-        hovered_ = -1;
+        hovered_ = -1; over_ = {};
+        if (selected_ >= 0 || slot_ >= 0 || held_.on || flightSettings_ || mode_ == Mode::Welcome) side_ = -1;
+        if (!part()) hanging_ = false;
         if (mode_ == Mode::Welcome) { welcome(); topBar(); }
         else {
             const bool building = mode_ == Mode::Free || step_ >= 7, empty = design_.parts.empty();
             if (empty && !held_.on && mode_ == Mode::Free) emptyStand();
             // The space in between belongs to the rocket
             const bool free = ui_.onNothing() && !open;
-            if (free && !turning_ && !held_.on) hovered_ = pick(ui_.mouse());
+            if (free && !turning_ && !held_.on && !sideHeld_) { over_ = aim(ui_.mouse()); if (over_.branch < 0) hovered_ = over_.part; }
             labels();
             floating();
             plusses();
-            if (selected_ >= 0 || slot_ >= 0) { if (building) shelfPanel(); } else if (mode_ == Mode::Guided) guidePanel(); else if (shelfOpen_) shelfPanel();
+            handles();
+            if (hanging_ && building) hangMenu();
+            else if (side_ >= 0) sidePanel();
+            else if (selected_ >= 0 || slot_ >= 0) { if (building) shelfPanel(); } else if (mode_ == Mode::Guided) guidePanel(); else if (shelfOpen_) shelfPanel();
             else if (!empty) { const Ui::Box b{12, 80, 130, 44}; ui_.area(b); if (ui_.button(b, "Add parts", Ui::Style::Main, true, 21)) shelfOpen_ = true; }
-            if (selected_ >= 0 || flightSettings_) inspector();
-            seenPart_ = selected_;
+            if (part() || flightSettings_) inspector();
+            seenPart_ = shown();
             if (!empty) views();
             footer();
             topBar();
@@ -365,7 +366,12 @@ void Builder::draw(Hud& hud) {
             if (open) dialog();
             else if (!ui_.typing() && !ui_.listOpen() && !held_.on) shortcuts();
             // A press on a part takes hold of it, a press beside it turns the picture
-            if (in_.pressed && free && !held_.on) { moved_ = 0; grabbedAt_ = in_.at; pressed_ = building ? pick(ui_.mouse()) : -1; turning_ = pressed_ < 0; }
+            if (in_.pressed && free && !held_.on) { moved_ = 0; grabbedAt_ = in_.at; const Hit h = building ? aim(ui_.mouse()) : Hit{}; pressed_ = h.branch < 0 ? h.part : -1; turning_ = h.part < 0; if (h.branch >= 0) { chooseSide(h.branch, h.part); seat_ = h.seat; sideHeld_ = true; } }
+            if (sideHeld_) {
+                moved_ += std::abs(in_.moved.x) + std::abs(in_.moved.y);
+                if (!in_.down) { sideHeld_ = false; live_ = false; dirty_ = true; }
+                else if (moved_ > 10 * ui_.unit()) dragSide();
+            }
             if (turning_ || pressed_ >= 0 || (in_.turning && free)) {
                 moved_ += std::abs(in_.moved.x) + std::abs(in_.moved.y);
                 if (pressed_ >= 0 && in_.down && moved_ > 14 * ui_.unit()) { const int i = pressed_; pressed_ = -1; if (i < int(design_.parts.size()) && landing_.empty()) takeOff(i); }
@@ -375,8 +381,8 @@ void Builder::draw(Hud& hud) {
                 }
             }
             if (!in_.down) {
-                if (pressed_ >= 0) { selected_ = pressed_; slot_ = -1; flightSettings_ = false; }
-                else if (turning_ && moved_ <= 5) { selected_ = slot_ = -1; notesOpen_ = false; }
+                if (pressed_ >= 0) { selected_ = pressed_; slot_ = side_ = -1; flightSettings_ = false; }
+                else if (turning_ && moved_ <= 5) { selected_ = slot_ = side_ = -1; notesOpen_ = false; }
                 turning_ = false; pressed_ = -1;
             }
             if (in_.wheel != 0 && free) zoom_ = clamp(zoom_ * std::pow(0.88, in_.wheel), 0.06, 4);
@@ -392,15 +398,16 @@ void Builder::shortcuts() {
     if (in_.ctrl) {
         if (in_.hit(KEY_Z)) undo(!in_.shift);
         if (in_.hit(KEY_Y)) undo(false);
-        if (in_.hit(KEY_D) && part()) copy(selected_);
+        if (in_.hit(KEY_D) && selected_ >= 0) copy(selected_);
         return;
     }
     const int n = int(design_.parts.size());
-    if (in_.hit(KEY_DOWN) && n) selected_ = std::min(n - 1, selected_ + 1);
+    if (side_ >= 0 && (in_.hit(KEY_DOWN) || in_.hit(KEY_UP))) sideNo_ = std::clamp(sideNo_ + (in_.hit(KEY_DOWN) ? 1 : -1), 0, std::max(0, int(design_.branches[size_t(side_)].parts.size()) - 1));
+    else if (in_.hit(KEY_DOWN) && n) selected_ = std::min(n - 1, selected_ + 1);
     if (in_.hit(KEY_UP) && n) selected_ = std::max(0, selected_ - 1);
-    if (in_.hit(KEY_DELETE)) remove(selected_);
+    if (in_.hit(KEY_DELETE)) { if (side_ >= 0) removeSide(side_); else remove(selected_); }
     if (in_.hit(KEY_ENTER)) { if (mode_ == Mode::Guided && report_.state != Report::Good) dialog_ = Dialog::Before; else testFlight(++seed_); }
-    if (in_.hit(KEY_ESCAPE)) { if (selected_ >= 0 || slot_ >= 0 || flightSettings_) { selected_ = slot_ = -1; flightSettings_ = false; } else wantsHome = true; }
+    if (in_.hit(KEY_ESCAPE)) { if (hanging_) hanging_ = false; else if (selected_ >= 0 || side_ >= 0 || slot_ >= 0 || flightSettings_) { selected_ = slot_ = side_ = -1; flightSettings_ = false; } else wantsHome = true; }
 }
 
 // How to look at it, above the rocket
@@ -417,25 +424,25 @@ void Builder::views() {
 // ---- Right: settings ------------------------------------------------------------------------------------
 
 bool Builder::number(const std::string& id, float& y, const std::string& label, double& v, double lo, double hi, double step, const std::string& unit, const std::string& hint, int digits) {
-    const float x = ui_.width() - 384 + 18, w = 372 - 36;
+    const float x = (column_ >= 0 ? column_ : ui_.width() - 384) + 18, w = 372 - 36;
     if (v > hi) hi = v * 1.2;                     // typed further than the slider goes
     double q = v;
     const Ui::Change c = ui_.slider(id, {x, y, w, 54}, label, q, lo, hi, step, unit, digits);
     ui_.hint({x, y, 210, 28}, hint);
     y += 60;
     if (c == Ui::Change::None) return false;
-    edit(label + (part() ? " of " + part()->name : ""), [&] { v = q; });
+    edit(label + (column_ >= 0 && side() ? " of " + side()->name : part() ? " of " + part()->name : ""), [&] { v = q; });
     return true;
 }
 void Builder::heading(float& y, const std::string& s) {
-    const float x = ui_.width() - 384;
+    const float x = column_ >= 0 ? column_ : ui_.width() - 384;
     y += 8;
     ui_.line(x + 18, y, x + 354, y, kLine);
     ui_.text(s, x + 18, y + 10, 23, kText, true);
     y += 44;
 }
 void Builder::line(float& y, const std::string& a, const std::string& b, Color c) {
-    const float x = ui_.width() - 384;
+    const float x = column_ >= 0 ? column_ : ui_.width() - 384;
     ui_.text(a, x + 18, y, 20, kDim);
     ui_.text(b, x + 354, y, 20, c, false, 1);
     y += 26;
@@ -445,7 +452,7 @@ void Builder::inspector() {
     const float x = ui_.width() - 384;
     const Ui::Box b{x, 80, 372, 988};
     ui_.area(b); ui_.rect(b, kPanel, 10);
-    if (selected_ != seenPart_) rightScroll_ = 0;
+    if (shown() != seenPart_) rightScroll_ = 0;
     Part* p = part();
     std::string name = p ? p->name : design_.name;
     if (ui_.field(p ? "part-" + p->id : "rocket", {x + 12, 90, 348, 42}, name) == Ui::Change::Done && !name.empty() && name != (p ? p->name : design_.name))
@@ -501,10 +508,11 @@ void Builder::rocketPanel(float& y) {
 void Builder::partPanel(Part& p, float& y) {
     const float x = ui_.width() - 384, ix = x + 18, iw = 336;
     const int i = selected_;
-    const Built& o = report_.parts[size_t(i)];
-    ui_.text(std::string(name(p.kind)) + (report_.stages.size() > 1 ? ", stage " + std::to_string(o.stage) : ""), ix, y + 4, 19, kFaint);
+    if (!built()) return;
+    const Built& o = *built();
+    ui_.text(std::string(name(p.kind)) + (side_ >= 0 ? " of " + ui_.cut(side()->name, 19, 130) : report_.stages.size() > 1 ? ", stage " + std::to_string(o.stage) : ""), ix, y + 4, 19, kFaint);
     const float bx = x + 354;
-    if (ui_.button({bx - 90, y - 2, 90, 34}, "Delete", Ui::Style::Bad, true, 19)) remove(i);
+    if (ui_.button({bx - 90, y - 2, 90, 34}, "Delete", Ui::Style::Bad, true, 19)) { if (side_ >= 0) removeSidePart(sideNo_); else remove(i); }
     y += 36;
     y += ui_.paragraph(about(p), ix, y, 20, iw, kText) + 5;
     y += ui_.paragraph(whatIf(p), ix, y, 20, iw, kDim) + 4;
@@ -516,6 +524,11 @@ void Builder::partPanel(Part& p, float& y) {
         ui_.hint({ix, y, iw, 62}, hint);
         y += 70;
     };
+    if (mode_ != Mode::Guided || step_ >= 7) {
+        if (ui_.button({ix, y + 2, iw, 40}, "Hang something beside it", Ui::Style::Plain, true, 20)) hanging_ = true;
+        ui_.hint({ix, y + 2, iw, 40}, "Boosters, tanks, engines or pods, on any part, at any height and angle.");
+        y += 50;
+    }
     // ---- what it is
     if (p.kind == Kind::Tank) {
         heading(y, "Tank");
@@ -583,6 +596,8 @@ void Builder::partPanel(Part& p, float& y) {
         number("d", y, "Width at the bottom", p.d, 1, 12, 0.1, "m", wide);
     }
 
+    if (mode_ != Mode::Guided || step_ >= 7) shapeSettings(p, y);
+
     // ---- what it is made of
     heading(y, "Wall");
     if (bool on = walls_; ui_.check({ix, y, iw, 30}, "Work out how thick for me", on)) { walls_ = on; if (on) edit("Walls worked out", [] {}); }
@@ -602,7 +617,7 @@ void Builder::partPanel(Part& p, float& y) {
     ui_.hint({ix, y, iw, 38}, "Plain sheet is simple. Ribs cut into a thicker plate stop it from crumpling. A sandwich has a light honeycomb between two thin sheets.");
     if (build != int(p.wall.build)) edit("Wall type of " + p.name, [&] { p.wall.build = Build(build); });
     y += 48;
-    if (!ui_.dragging() && thinnest_ < 0 && report_.canFly()) thinnest_ = lightest(design_, p.id).parts[size_t(i)].wall.t;
+    if (!holding() && thinnest_ < 0 && report_.canFly()) { Rocket thin = lightest(design_, p.id); if (const Part* q = partIn(thin, p.id)) thinnest_ = q->wall.t; }
     {
         double t = p.wall.t;
         const Ui::Change c = ui_.slider("t", {ix, y, iw, 54}, p.wall.build == Build::Sandwich ? "Each sheet" : p.wall.build == Build::Ribbed ? "Skin between the ribs" : "Thickness", t, 0.3, std::max(12.0, std::ceil(p.wall.t * 1.3)), 0.1, "mm", -1, p.wall.build == Build::Ribbed ? -1 : thinnest_);
@@ -745,7 +760,7 @@ void Builder::dock() {
         const float fx = q.fix.what != Fix::None ? 138.0f : 0.0f, tw = pw - 54 - fx;
         const float h = ui_.paragraph(q.text, 0, 0, 18, tw, BLANK) + 30;
         const Ui::Box r{x + 10, ny, pw - 20 - fx, h};
-        if (ui_.hover(r) && !q.part.empty()) { ui_.rect({x + 10, ny, pw - 20, h}, {40, 45, 51, 255}, 6); if (in_.pressed) selected_ = at(q.part); }
+        if (ui_.hover(r) && !q.part.empty()) { ui_.rect({x + 10, ny, pw - 20, h}, {40, 45, 51, 255}, 6); if (in_.pressed) choose(q.part); }
         ui_.disc(x + 21, ny + 14, 5, q.stop ? kBad : kWarn);
         ui_.text(ui_.cut(q.title, 20, tw, true), x + 34, ny + 3, 20, kText, true);
         ui_.paragraph(q.text, x + 34, ny + 25, 18, tw, kDim);
@@ -829,7 +844,6 @@ void Builder::dialog() {
 void Builder::materialsDialog(const Ui::Box& b) {
     Part* p = part();
     if (!p) { dialog_ = Dialog::None; return; }
-    const int i = selected_;
     std::vector<const Material*> all;
     for (const Material& m : materials()) all.push_back(&m);
     for (const Material& m : design_.own) all.push_back(&m);
@@ -839,12 +853,13 @@ void Builder::materialsDialog(const Ui::Box& b) {
             Choice c{m->id};
             if (report_.canFly()) {
                 Rocket r = design_;
-                r.parts[size_t(i)].wall.mat = m->id;
+                partIn(r, p->id)->wall.mat = m->id;
                 r = lightest(r, p->id);
                 const Report R = analyze(r);
+                const Built& o = side_ >= 0 ? R.branches[size_t(side_)].built.parts[size_t(sideNo_)] : R.parts[size_t(selected_)];
                 bool ok = true;
-                for (const rocket::Check& k : R.parts[size_t(i)].checks) if (k.what == rocket::Check::Burst || k.what == rocket::Check::Crush) ok &= k.ratio >= 0.99;
-                if (ok) { c.kg = R.parts[size_t(i)].dry; c.t = r.parts[size_t(i)].wall.t; }
+                for (const rocket::Check& k : o.checks) if (k.what == rocket::Check::Burst || k.what == rocket::Check::Crush) ok &= k.ratio >= 0.99;
+                if (ok) { c.kg = o.dry; c.t = partIn(r, p->id)->wall.t; }
             }
             choices_.push_back(c);
         }
@@ -897,9 +912,11 @@ void Builder::materialsDialog(const Ui::Box& b) {
     if (ui_.button({x, b.y + b.h - 62, w, 44}, chosen_ == p->wall.mat ? "Keep it" : "Use " + ui_.cut(m.name, 21, w - 80), Ui::Style::Main, ok)) {
         const std::string id = chosen_;
         dialog_ = Dialog::None;
-        later_ = [this, i, id] {
+        later_ = [this, part = p->id, id] {
+            Part* q = partIn(design_, part);
+            if (!q) return;
             const double was = report_.dry;
-            edit(design_.parts[size_t(i)].name + ": " + materialOf(design_, id).name, [&] { design_.parts[size_t(i)].wall.mat = id; if (resize_ && report_.canFly()) design_ = lightest(design_, design_.parts[size_t(i)].id); });
+            edit(q->name + ": " + materialOf(design_, id).name, [&] { q->wall.mat = id; if (resize_ && report_.canFly()) design_ = lightest(design_, part); });
             refresh();
             const double d = report_.dry - was;
             ui_.toast(materialOf(design_, id).name + (std::abs(d) < 3 ? ". Same weight" : ". " + weight(std::abs(d)) + (d < 0 ? " lighter" : " heavier")));
