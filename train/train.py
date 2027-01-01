@@ -51,6 +51,7 @@ def save(path, state):
 
 class Trainer:
     GAMMA, LAMBDA, CLIP, EPOCHS, BATCHES = 0.998, 0.97, 0.2, 4, 8
+    ENOUGH = 0.45                    # lands this share of the practice flights: on to higher ones. The rules land 75 % of whole flights
     KL = 0.012                       # how far one round may move the AI from what it was
 
     def __init__(self, a):
@@ -163,7 +164,7 @@ class Trainer:
         rows = np.concatenate(self.recent) if self.recent else np.empty((0, len(RESULT)))
         self.recent = []
         low, whole = rows[rows[:, FROM] > 0], rows[rows[:, FROM] == 0]
-        if len(low) >= 100 and low[:, LANDED].mean() > 0.6:
+        if len(low) >= 100 and low[:, LANDED].mean() > self.ENOUGH:
             self.reach = min(60000.0, self.reach * 1.1)
             self.set_practice(self.fleet)
         mean = lambda r, c: float(r[:, c].mean()) if len(r) else float("nan")

@@ -41,6 +41,10 @@ It sees gauges only. An engine that died while it was off looks fine until it do
 
 Of 128 input numbers, 11 describe the rocket itself and 18 are still empty. They are the same on every flight for now, and leave room for training on other rockets later.
 
+## What to expect
+
+It starts with about the last kilometre, after the fixed rules have flown down to there. Once it lands 45 % of those, it takes over from higher up, step by step to the full 65 km. So the lines "lands 30 % from up to 1.0 km" climb first, and the score on whole flights, which is what the tests measure, stays at 0 for a long time. That is normal. Leave the computer alone meanwhile: other heavy programs slow the simulation down a lot.
+
 ## The scripts
 
 | | |
