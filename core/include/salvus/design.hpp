@@ -40,6 +40,7 @@ struct ModuleDesign {
     std::vector<Engine> engines;
     std::vector<Parachute> chutes;
     std::vector<Flap> flaps;
+    std::vector<Vane> vanes;
     std::vector<Jet> jets;
     double finArea = 0, finY = 0;
     bool hasShield = false, hasLegs = false;
@@ -51,6 +52,7 @@ struct Design {
 };
 
 const Design& salvusDesign();                              // the rocket as it is
+const ModuleDesign& landingBooster();                      // its first stage with the gear to come home and land
 Module build(const ModuleDesign& d, const Guesses& g = {});
 
 }  // namespace salvus

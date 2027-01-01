@@ -28,6 +28,8 @@ enum class Guess {
     FatalForce, PatchHolds, RightSensor, BatteryLife, ShortedCell, ElectronicsLimit,
     // Knowing where it is, and touching the station
     NavError, PortError, StationHarm,
+    // A booster coming home engines first
+    EntryPressure,
     Count
 };
 

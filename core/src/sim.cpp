@@ -40,6 +40,9 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
     drawErrors();
     spared_ = !Rng(seed ^ 0x4117ull).chance(scenario.hitChance);
     outcome_ = {};
+    touch_ = {};
+    bellOff_ = {};
+    vaneOff_ = {};
     outcome_.delivery = scenario.station;
     pad_ = {}; nav_ = {};
     duties_.clear(); notes_.clear();
@@ -59,6 +62,8 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
         b.pos = planet::toInertial(b.groundPos, 0);
         b.vel = planet::airVelocity(b.pos);
         b.rot = b.groundRot;
+    } else if (scenario.landing) {
+        b = comingHome();
     } else {
         b.modules = {build(scenario.design.ship, guesses_), build(scenario.design.capsule, guesses_)};
         b.modules[0].fill(14000);
@@ -84,7 +89,7 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
 }
 
 const Body* Sim::stack() const {
-    for (const Body& b : bodies_) if (b.has(ModuleKind::Ship) && b.status != BodyStatus::Destroyed) return &b;
+    for (const Body& b : bodies_) if (b.has(scenario_.landing ? ModuleKind::Booster : ModuleKind::Ship) && b.status != BodyStatus::Destroyed) return &b;
     return nullptr;
 }
 const Body* Sim::capsule() const {
@@ -117,8 +122,8 @@ void Sim::emit(EventType type, const Body& b, const std::string& text, double si
 void Sim::step() {
     if (useMixer) mixSwitches(command, controls);
     handleSwitches();
-    updateSystems();
-    if (scenario_.strike) {
+    if (!scenario_.landing) updateSystems();
+    if (scenario_.strike && !scenario_.landing) {
         const Body* s = stack();
         if (!spared_ && strikeAt_ > 1e17 && grain_.size <= 0 && s && orbitOf(s->pos, s->vel).perigee > 150000) drawStrike();
         if (time_ >= strikeAt_ - 3) launchStrike();
@@ -149,7 +154,7 @@ void Sim::step() {
     // Bodies can be added while stepping (a capsule thrown clear), so index, don't iterate.
     for (size_t i = 0; i < bodies_.size(); ++i) {
         const bool isCapsule = bodies_[i].modules.size() == 1 && bodies_[i].has(ModuleKind::Capsule);
-        const int seat = bodies_[i].has(ModuleKind::Ship) ? kStack : isCapsule ? kCapsule : kNobody;
+        const int seat = bodies_[i].has(ModuleKind::Ship) || scenario_.landing ? kStack : isCapsule ? kCapsule : kNobody;
         bodies_[i].prevPos = bodies_[i].pos;
         bodies_[i].prevRot = bodies_[i].rot;
         if (bodies_[i].status == BodyStatus::Destroyed) continue;
@@ -180,6 +185,7 @@ void Sim::step() {
     updateOutcome();
     readGauges();
     updateNavigation();
+    if (scenario_.landing) { updateSeen(); return; }
     updateNav();
     if (++panelTick_ % 5 == 0) { updatePanel(); updateDuties(); }
     updateSeen();
@@ -193,13 +199,14 @@ void Sim::stepBody(Body& b, int seat) {
     }
     Vec3 force, torque;  // body frame, constant over the step
     // Without a running computer nothing steers and nothing burns. The ship's own valves need power too.
-    const bool answers = !scenario_.strike || (systems_.computer() && (seat == kCapsule || systems_.power()));
+    const bool answers = !scenario_.strike || scenario_.landing || (systems_.computer() && (seat == kCapsule || systems_.power()));
     if (!answers) seat = kNobody;
     if (useMixer) {
         const Body* known = seat == kNobody ? &b : seen(Seat(seat));
         mixFlight(known ? *known : b, seat == kNobody ? nullptr : &command[seat], rng_, controls);
     }
     runEngines(b, seat, force, torque);
+    if (scenario_.landing) watchBooster(b);
     force += b.sloshForce;
     torque += b.sloshTorque;
 
@@ -457,7 +464,7 @@ void Sim::checkGround(Body& b) {
     // Lowest corner of the stack
     double lowest = 1e9, base = 0;
     for (const Module& m : b.modules) {
-        const double legs = m.kind == ModuleKind::Ship && m.legsDeployed && base == 0 ? 2.5 : 0;
+        const double legs = m.hasLegs && m.legsDeployed && base == 0 ? 2.5 : 0;
         const Vec3 axis = rot.rotate({0, 1, 0});
         const double tilt = std::sqrt(std::max(0.0, 1 - dot(axis, up) * dot(axis, up)));
         for (double y : {base - legs, base + m.length}) {
@@ -472,7 +479,8 @@ void Sim::checkGround(Body& b) {
     const double down = -dot(v, up), slide = length(reject(v, up)), speed = length(v);
     const double tilt = angleBetween(rot.rotate({0, 1, 0}), up);
     const bool water = planet::isWater(g);
-    const int cap = b.find(ModuleKind::Capsule), ship = b.find(ModuleKind::Ship);
+    const int cap = b.find(ModuleKind::Capsule), ship = scenario_.landing ? 0 : b.find(ModuleKind::Ship);
+    if (!touch_.happened) touch_ = {true, water, down, slide, tilt, std::hypot(g.x - planet::kLandingSite.x, g.z - planet::kLandingSite.z)};
 
     auto hurtCrew = [&](double safe, double fatal) {
         if (cap < 0) return;
@@ -503,12 +511,13 @@ void Sim::checkGround(Body& b) {
     }
     if (ship == 0) {
         Module& m = b.modules[0];
+        const std::string who = name(m.kind);
         const bool upright = tilt < 14 * kDeg;
         if (water) {
             if (down < 9 && slide < 8 && tilt < 30 * kDeg) {
                 hurtCrew(9, 24);
                 rest(BodyStatus::Floating);
-                emit(EventType::Splashdown, b, format("Ship ditched at %.1f m/s", speed));
+                emit(EventType::Splashdown, b, who + format(" ditched at %.1f m/s", speed));
                 return;
             }
         } else if (m.legsDeployed && upright && down < 10 && slide < 5) {
@@ -517,14 +526,14 @@ void Sim::checkGround(Body& b) {
             if (firm < 2.0 && !(m.legs < 0.35 && rng_.chance(0.7))) {
                 hurtCrew(10, 24);
                 rest(BodyStatus::Landed);
-                emit(EventType::Touchdown, b, format("Ship touchdown at %.1f m/s", speed));
+                emit(EventType::Touchdown, b, who + format(" touchdown at %.1f m/s", speed));
                 return;
             }
             // Legs gave way: it topples. Slow enough that the cabin may hold.
             if (cap >= 0) outcome_.crewHealth = std::max(0.0, outcome_.crewHealth - 0.35);
         }
-        emit(EventType::Crash, b, format("Ship crashed at %.0f m/s", speed), 1e6);
-        explode(b, "Ship destroyed");
+        emit(EventType::Crash, b, who + format(" crashed at %.0f m/s", speed), 1e6);
+        explode(b, who + " destroyed");
         return;
     }
     emit(EventType::Crash, b, std::string(name(b.modules[0].kind)) + format(" hit the surface at %.0f m/s", speed), 1e6);
@@ -533,6 +542,13 @@ void Sim::checkGround(Body& b) {
 
 void Sim::updateOutcome() {
     if (outcome_.finished) return;
+    if (scenario_.landing) {
+        const Body* b = stack();
+        outcome_.finished = !b || b->atRest() || time_ > 1000;
+        if (!b || b->status == BodyStatus::Floating) outcome_.ship = ShipFate::Lost;
+        else if (b->status == BodyStatus::Landed) outcome_.ship = b->modules[0].hull > 0.7 && b->modules[0].legs > 0.6 ? ShipFate::Recovered : ShipFate::Damaged;
+        return;
+    }
     if (scenario_.station) {
         outcome_.delivered = station_.unloaded;
         outcome_.stationHull = station_.hull;

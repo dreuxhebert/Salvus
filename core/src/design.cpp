@@ -114,6 +114,29 @@ const Design& salvusDesign() {
     return d;
 }
 
+// The same booster as in every launch, with the gear it lands with. The typed in empty weight stays: it is already 10 t
+// above that of Falcon 9, which carries its legs, fins and gas bottles in its 25.6 t.
+const ModuleDesign& landingBooster() {
+    static const ModuleDesign d = [] {
+        ModuleDesign x = booster();
+        for (Engine& e : x.engines) e.lights = 2;                  // igniter fluid for two more starts each, as Falcon 9 has left after turning back
+        // Four fins at the top, as on New Glenn, which like this booster has fixed ones at the bottom. They have to
+        // outweigh those, or it would swap ends
+        for (int i = 0; i < 4; ++i) x.vanes.push_back({kPi / 4 + i * kPi / 2, 40.5, 4.2, 9});
+        // Cold nitrogen, for where the air is too thin for fins
+        for (int i = 0; i < 4; ++i) {
+            const double a = i * kPi / 2;
+            const Vec3 out{std::cos(a), 0, std::sin(a)}, round{-std::sin(a), 0, std::cos(a)}, pod = out * 3.0 + Vec3{0, 42.5, 0};
+            for (const Vec3& push : {round, -round, -out}) { Jet j{pod, push, 1500}; j.isp = 70; x.jets.push_back(j); }
+        }
+        x.thrusterFuel = 600;
+        x.hasLegs = true;
+        x.limits.legSpeed = 6;
+        return x;
+    }();
+    return d;
+}
+
 // A guess only stands in for what nobody has calculated
 Module build(const ModuleDesign& d, const Guesses& g) {
     auto guessed = [&](const Figure& f, Guess by) { return f.calculated ? f.value : f.value * g[by]; };
@@ -131,6 +154,7 @@ Module build(const ModuleDesign& d, const Guesses& g) {
     }
     m.chutes = d.chutes;
     m.flaps = d.flaps;
+    m.vanes = d.vanes;
     m.jets = d.jets;
     m.finArea = d.finArea; m.finY = d.finY;
     m.rcsProp = d.thrusterFuel;

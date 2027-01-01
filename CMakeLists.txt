@@ -35,7 +35,7 @@ endfunction()
 # The simulation. Depends on nothing but the standard library.
 add_library(salvus_core STATIC
     core/src/planet.cpp core/src/weather.cpp core/src/guesses.cpp core/src/design.cpp core/src/vehicle.cpp core/src/sim.cpp core/src/mixer.cpp core/src/propulsion.cpp
-    core/src/aero.cpp core/src/damage.cpp core/src/crew.cpp core/src/gauges.cpp core/src/panel.cpp core/src/sensors.cpp core/src/systems.cpp core/src/strike.cpp core/src/procedures.cpp core/src/autopilot.cpp core/src/scenarios.cpp core/src/station.cpp core/src/rendezvous.cpp core/src/choices.cpp core/src/timeline.cpp core/src/navigation.cpp core/src/flex.cpp
+    core/src/aero.cpp core/src/damage.cpp core/src/crew.cpp core/src/gauges.cpp core/src/panel.cpp core/src/sensors.cpp core/src/systems.cpp core/src/strike.cpp core/src/procedures.cpp core/src/autopilot.cpp core/src/scenarios.cpp core/src/station.cpp core/src/rendezvous.cpp core/src/choices.cpp core/src/timeline.cpp core/src/navigation.cpp core/src/flex.cpp core/src/landing.cpp
     core/src/worlds.cpp core/src/voyage.cpp
     core/src/rocket_parts.cpp core/src/rocket_shelf.cpp core/src/rocket_build.cpp core/src/engine_inside.cpp core/src/rocket_real.cpp core/src/testflight.cpp)
 target_include_directories(salvus_core PUBLIC core/include)

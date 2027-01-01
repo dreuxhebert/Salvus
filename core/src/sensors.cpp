@@ -98,6 +98,7 @@ void Sim::resetPanel() {
     lastBurn_ = nextSlot_ = turned_ = -1e9;
     hasSeen_ = {};
     starved_ = false;
+    if (scenario_.landing) { updateSeen(); return; }
     updatePanel();
     for (size_t r = 0; r < size_t(Read::Count); ++r) { smooth_[r] = panel_.reading(Read(r)).value; past_[r].fill(smooth_[r]); }
     updateSeen();
@@ -437,6 +438,7 @@ void Sim::updateSeen() {
             b.wind = alt < 100000 ? fromLocal(b.pos, weather_.forecast(alt, time_)) : Vec3{};
             b.thick = 1;
         }
+        if (scenario_.landing) { seeBooster(b); continue; }
         // A gyro that is off by a little turns the whole ship with it
         double* const spin[3] = {&b.spin.x, &b.spin.y, &b.spin.z};
         for (int i = 0; i < 3; ++i) {

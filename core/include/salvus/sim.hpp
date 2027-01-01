@@ -70,6 +70,7 @@ struct Command {
     bool separateStage = false, separateCapsule = false;
     bool drogues = false, mains = false, legs = false;
     bool dumpPropellant = false, isolateRcs = false;
+    unsigned avoid = 0;         // one bit for each engine to leave alone as long as others work
 };
 enum Seat { kNobody = -1, kStack = 0, kCapsule = 1 };  // the capsule seat only matters once it is free
 
@@ -105,7 +106,16 @@ struct Outcome {
     double score() const;       // 0..100, crew first
 };
 
-enum class StartPoint { Pad, Orbit };
+enum class StartPoint { Pad, Orbit, Return };
+// A booster alone, falling back to the base
+struct Falling {
+    double height = 65000;      // m
+    double down = 1000;         // m/s
+    double along = 150;         // m/s over the ground
+    double heading = kPi;       // which way, rad from east towards south
+    double missEast = 0, missSouth = 0;    // m: where it would come down without steering, from the middle of the landing pad
+    double fuel = 22000;        // kg left
+};
 struct Scenario {
     std::string id, title, summary;
     StartPoint start = StartPoint::Pad;
@@ -116,6 +126,8 @@ struct Scenario {
     bool strike = false;
     bool station = false;       // there is a space station up there, and supplies for it on board
     double hitChance = 1;       // of being hit at all. Really about 1 in 10,000 for a day up there: AI training needs flights without
+    bool landing = false;       // only the booster, on its way home. See landing.hpp
+    Falling falling = {};
     bool vary = false;          // draw every number nobody can look up from its range, a new set for each seed
     Guesses guesses = {};       // those numbers, when `vary` is off
     Design design = salvusDesign();     // the rocket
@@ -236,6 +248,9 @@ public:
 
     // The weather. A pilot may ask it for the forecast() only.
     const Weather& weather() const { return weather_; }
+    // How a stage first touched the ground. For the score, never for a pilot
+    struct Touch { bool happened = false, water = false; double down = 0, slide = 0, tilt = 0, off = 0; };   // m/s, rad, m from the middle of the pad
+    const Touch& touch() const { return touch_; }
     const Guesses& guesses() const { return guesses_; }    // the values this flight really has
 
     const Station* station() const { return scenario_.station ? &station_ : nullptr; }
@@ -317,6 +332,12 @@ private:
     void updateOutcome();
     void readGauges();
     Body* findById(int id);
+    Body comingHome() const;                    // landing.cpp
+    void watchBooster(Body& b);
+    void seeBooster(Body& b) const;
+    Touch touch_;
+    std::array<double, 9> bellOff_{};           // s an engine bell, and a fin, has not been where it was told to be
+    std::array<double, 4> vaneOff_{};
 
     Scenario scenario_;
     Guesses guesses_;

@@ -28,8 +28,10 @@ struct Engine {
     double throttleCmd = 0;
     bool starting = false;     // spooling up from cold
     double gimbalX = 0, gimbalZ = 0;
+    int lights = -1;           // times it can still be started, < 0 = as often as wanted
 
     bool usable() const { return health >= 0.5; }
+    bool ready() const { return usable() && (lights != 0 || throttle > 0.01); }    // burning, or able to start
     double maxThrust(double pressure) const {
         return usable() ? (thrustVac - (thrustVac - thrustSea) * pressure / 101325.0) * std::min(1.0, health * 1.25) : 0;
     }
@@ -51,6 +53,18 @@ struct Flap {
     double fold() const { return kNeutral - kTravel * deflection; }  // away from the belly, rad
 };
 
+// A steering fin near the top of a booster that comes home engines first. It turns about the line that sticks
+// out of the hull.
+struct Vane {
+    static constexpr double kTravel = 20 * kDeg, kRate = 40 * kDeg;
+    double angle = 0;          // where round the hull, rad
+    double y = 0, out = 0;     // m above the module base, and from the middle line to its centre of pressure
+    double area = 0;           // m^2
+    double deflection = 0;     // -1..1 of its travel
+    double health = 1;
+    bool jammed = false;
+};
+
 // A small thruster, on or off. Those of a pod share its fuel valve.
 struct Jet {
     Vec3 pos, push;            // module frame; push is the way it shoves the vehicle
@@ -58,6 +72,7 @@ struct Jet {
     double health = 1;         // below 0.5 it will not fire
     bool stuck = false;        // jammed open: fires until its pod is shut
     bool firing = false;
+    double isp = 300;          // s
 };
 
 constexpr size_t podOf(size_t jet) { return jet < 12 ? jet / 3 : (jet - 12) / 2; }
@@ -127,6 +142,7 @@ struct Module {
     std::vector<Engine> engines;
     std::vector<Parachute> chutes;
     std::vector<Flap> flaps;                 // order as in Controls::flaps
+    std::vector<Vane> vanes;                 // only on a booster that lands. Order as in Controls::vanes
     std::vector<Jet> jets;                   // four pods of three, then on the ship one ahead and one back for each pod
     std::array<bool, 4> podClosed{};
 

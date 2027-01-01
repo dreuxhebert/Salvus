@@ -52,6 +52,9 @@ inline void addFlapLoads(const Module& m, double base, const Vec3& v, const Vec3
     for (const Flap& f : m.flaps) addFlapLoad(f, f.deflection, base, v, spin, rho, F, T);
 }
 
+// The same for a steering fin. `deflection` is -1..1
+void addVaneLoad(const Vane& f, double deflection, double base, const Vec3& v, const Vec3& spin, double rho, Vec3& F, Vec3& T);
+
 // ---- Burns -------------------------------------------------------------------------------------
 
 constexpr double kSettleTime = 22;                               // s the thrusters push before the main engines light in orbit

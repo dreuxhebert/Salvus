@@ -44,7 +44,8 @@ const GuessInfo& info(Guess g) {
         {"electronics-limit", "C", 70, 55, 85, "Bay temperature at which computers shut down"},
         {"nav-error", "x", 1, 0.5, 2, "Size of the navigation errors: 7 m, 3 cm/s and 0.03 degrees with satellites"},
         {"port-error", "x", 1, 0.5, 2, "Size of the docking sensors' errors: 1 cm and 0.1 degrees close in"},
-        {"station-harm", "x", 1, 0.5, 2, "Damage from bumping into the station"}};
+        {"station-harm", "x", 1, 0.5, 2, "Damage from bumping into the station"},
+        {"entry-pressure", "kPa", 90, 70, 120, "Air pressure from below that starts to tear at a booster's engines. Why real ones brake before the thick air"}};
     static_assert(std::size(table) == size_t(Guess::Count));
     return table[size_t(g)];
 }

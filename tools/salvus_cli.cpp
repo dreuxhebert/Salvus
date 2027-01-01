@@ -12,6 +12,7 @@
 #include <thread>
 #include <vector>
 #include "salvus/autopilot.hpp"
+#include "salvus/landing.hpp"
 #include "salvus/testflight.hpp"
 
 using namespace salvus;
@@ -264,7 +265,69 @@ static int partsMode() {
     return 0;
 }
 
+// The damaged booster coming home, flown by the fixed rules: one flight with a log, or many for the odds to beat.
+static int landingMode(int argc, char** argv) {
+    uint64_t seed = 1;
+    int batch = 0;
+    double trouble = 0.8;
+    bool verbose = false;
+    for (int i = 2; i < argc; ++i) {
+        const std::string a = argv[i];
+        const bool more = i + 1 < argc;
+        if (a == "--seed" && more) seed = std::strtoull(argv[++i], nullptr, 10);
+        else if (a == "--batch" && more) batch = std::atoi(argv[++i]);
+        else if (a == "--trouble" && more) trouble = std::atof(argv[++i]);
+        else if (a == "--verbose") verbose = true;
+        else { std::puts("salvus_cli landing [--seed N] [--trouble SHARE] [--batch N [--verbose]]"); return 1; }
+    }
+    if (batch <= 0) {
+        LandingFlight f(seed, trouble);
+        LandingPilot pilot;
+        size_t told = 0;
+        for (int i = 0; !f.over(); ++i) {
+            const LandingOrder o = pilot.decide(f);
+            f.fly(o);
+            for (; told < f.sim().events().size(); ++told) if (!f.sim().events()[told].text.empty()) std::printf("%7.1f  * %s\n", f.sim().events()[told].time, f.sim().events()[told].text.c_str());
+            const LandingFlight::Known& k = f.known();
+            const Body* b = f.sim().stack();
+            if (b && (i % 15 == 0 || k.height < 200)) std::printf("%7.1f  up %7.0f  off %6.0f %6.0f  falls %6.0f %6.0f  v %6.1f %7.1f %6.1f  q %5.0f  tilt %5.1f  off path %4.1f  push %.2f felt %5.2f  fuel %6.0f  bay %4.0f\n", f.sim().time(), k.height, k.pos.x, k.pos.z, k.falls.x, k.falls.z,
+                k.vel.x, k.vel.y, k.vel.z, b->dynamicPressure, angleBetween(k.nose, {0, 1, 0}) / kDeg, angleBetween(k.nose, k.back) / kDeg, o.push, b->felt.y, k.fuel, b->modules[0].bayTemp);
+        }
+        const LandingScore s = f.score();
+        std::printf("Score %.0f: standing %.0f, on target %.0f, soft %.0f, can fly again %.0f, crash %.0f\n", s.total, s.standing, s.onTarget, s.soft, s.reusable, s.crash);
+        return 0;
+    }
+    std::vector<LandingScore> all(static_cast<size_t>(batch));
+    std::vector<double> took(static_cast<size_t>(batch));
+    std::vector<Sim::Touch> touch(static_cast<size_t>(batch));
+    std::atomic<int> next{0};
+    std::vector<std::thread> workers;
+    const auto start = std::chrono::steady_clock::now();
+    for (unsigned w = 0; w < std::max(1u, std::thread::hardware_concurrency()); ++w) workers.emplace_back([&] {
+        for (int i = next++; i < batch; i = next++) {
+            LandingFlight f(seed + uint64_t(i), trouble);
+            LandingPilot pilot;
+            while (!f.over()) f.fly(pilot.decide(f));
+            all[size_t(i)] = f.score(); took[size_t(i)] = f.sim().time(); touch[size_t(i)] = f.sim().touch();
+        }
+    });
+    for (std::thread& w : workers) w.join();
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    int landed[2] = {}, count[2] = {};
+    double sum = 0, flown = 0;
+    for (int i = 0; i < batch; ++i) {
+        const size_t k = size_t(i);
+        const Scenario s = landingScenario(seed + uint64_t(i), trouble);
+        const bool hurt = !s.hazards.empty();
+        ++count[hurt]; landed[hurt] += all[k].landed; sum += all[k].total; flown += took[k];
+        if (verbose) std::printf("seed %-5llu %5.1f  %s  down %5.1f slide %5.1f off %6.0f  %5.1f s  %s\n", (unsigned long long)(seed + uint64_t(i)), all[k].total, all[k].landed ? "stands" : "lost  ", touch[k].down, touch[k].slide, touch[k].off, took[k], describe(s).c_str());
+    }
+    std::printf("%d flights in %.1f s, %.0f x real time\nStanding: %d of %d healthy, %d of %d damaged\nMean score %.1f\n", batch, secs, flown / secs, landed[0], count[0], landed[1], count[1], sum / batch);
+    return 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::string(argv[1]) == "landing") return landingMode(argc, argv);
     if (argc > 1 && std::string(argv[1]) == "parts") return partsMode();
     if (argc > 1 && std::string(argv[1]) == "weights") return weightsMode(argc > 2 && std::string(argv[2]) == "--parts");
     if (argc > 1 && std::string(argv[1]) == "rocket") return rocketMode(argc, argv);
@@ -287,6 +350,7 @@ int main(int argc, char** argv) {
         else if (a == "--list") { for (const Scenario& s : scenarios()) std::printf("%-15s %s\n", s.id.c_str(), s.summary.c_str()); return 0; }
         else if (a[0] != '-') id = a;
         else { std::puts("salvus_cli [scenario|random] [--seed N] [--log SECONDS] [--no-hit] [--vary] [--plan judge|carry-on|escape|hold|split] [--batch N [--verbose]] [--list]\n"
+                         "salvus_cli landing ...           the damaged booster coming home, what the AI trains on\n"
                          "salvus_cli rocket DESIGN ...     checks and flies a design from the rocket builder\n"
                          "salvus_cli rockets < designs     the same for many designs at once, one on each line\n"
                          "salvus_cli parts                 pieces of real rockets with their published weights\n"
