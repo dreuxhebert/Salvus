@@ -76,8 +76,8 @@ class LandingPilot {
 public:
     LandingOrder decide(const LandingFlight& flight);
 private:
-    static constexpr double kAirPush = 65000;      // Pa
-    bool entry_ = false, lit_ = false;
+    static constexpr double kAirPush = 48000;      // Pa
+    bool entry_ = false, slowed_ = false, lit_ = false;
 };
 
 // The rules fly until the booster is `from` metres up. Practice for the last part without waiting for the first.

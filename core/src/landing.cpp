@@ -335,21 +335,21 @@ LandingOrder LandingPilot::decide(const LandingFlight& f) {
     const Body* b = f.sim().seen(kStack);
     if (!b) return o;
     const double down = std::max(0.0, -k.vel.y), lean = f.mostLean(), air = b->dynamicPressure, area = kPi * 9;
-    // Plan on two thirds of the push of three engines, so that there is some left
-    const double each = k.engines ? k.strongest / k.engines : 0, plan = std::max(1.5, 0.67 * std::min(3.0, double(k.engines)) * each / k.mass / planet::kG0);
+    // Plan on a gentle push with some in reserve, but on no less than the engines that are left can give without tipping it over
+    const double weight = k.mass * planet::kG0, plan = clamp(2.2, std::min(1.25 * k.weakest, 0.8 * k.strongest) / weight, std::max(1.3, 0.7 * k.strongest / weight));
     const Vec3 off = flat(k.falls);
 
     // First burn: slow down until the thick air will not press harder than the engines can take
     const double worst = 1.3 * k.mass / (1.05 * area) * dot(k.vel, k.vel) / (2 * 2.718 * 7000);
-    if (k.height < 52000 && k.height > 15000 && worst > (entry_ ? kAirPush : kAirPush * 1.05) && k.fuel > 9000) {
+    if (!slowed_ && k.height < 52000 && k.height > 15000 && worst > kAirPush && k.fuel > 9000) {
         entry_ = true;
         o.push = 4;
         o.nose = normalize(k.back - normalize(off, Vec3{}) * std::tan(lean * std::min(1.0, length(off) / 1500)));
         return o;
     }
-    entry_ = false;
+    if (entry_) slowed_ = true;                       // once only: each engine has two starts left
 
-    const double drag = air * 1.05 * area / k.mass / planet::kG0, wait = lit_ ? 0 : 2.2 * down;      // g, and m it falls before the engines push
+    const double drag = air * 1.05 * area / k.mass / planet::kG0, wait = lit_ ? 0 : 2.6 * down;      // g, and m it falls before the engines push
     const double need = 1 + down * down / (2 * std::max(1.0, k.height - wait)) / planet::kG0 - 0.4 * drag;
     if (!lit_ && k.height < 6000 && (need > plan || k.height < wait)) lit_ = true;
     // How hard the air pushes the hull sideways for each rad it leans. Always away from the side the nose leans to
@@ -361,11 +361,13 @@ LandingOrder LandingPilot::decide(const LandingFlight& f) {
     // Come down ever slower: what a steady push still stops, and 1.5 m/s at the ground
     const double h = std::max(0.3, k.height);
     o.push = clamp(1 + (down * down - 2.25) / (2 * h) / planet::kG0 - 0.4 * drag, 1, 6);
-    if (k.vel.y > 1 && k.height > 5) o.push = 0;
+    if ((k.vel.y > 1 && k.height > 5) || (h < 1.5 && down < 1)) o.push = 0;
     // Sideways: be over the pad, and stand still there, when the ground comes. Engines push to the side the nose leans to
     const double left = clamp(2 * h / std::max(3.0, down), 1.5, 12), side = std::max(1.0, o.push) * k.mass * planet::kG0 - lift;
-    const Vec3 want = (flat(k.pos) * (-6 / (left * left)) - flat(k.vel) * (4 / left)) * k.mass;      // N
-    const double most = lerp(3, 15, clamp(h / 150, 0, 1)) * kDeg;
+    // In the last metres standing still matters more than the middle of the pad
+    const double there = smoothstep(15, 120, h);
+    const Vec3 want = (flat(k.pos) * (-6 * there / (left * left)) - flat(k.vel) * (lerp(1.6, 4, there) / left)) * k.mass;      // N
+    const double most = lerp(4, 15, clamp(h / 100, 0, 1)) * kDeg;
     Vec3 tip = want / (std::abs(side) < 2e5 ? 1e9 : side);
     if (length(tip) > most) tip = normalize(tip) * most;
     o.nose = normalize(Vec3{0, 1, 0} + tip);
