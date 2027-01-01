@@ -335,6 +335,7 @@ private:
     Body comingHome() const;                    // landing.cpp
     void watchBooster(Body& b);
     void seeBooster(Body& b) const;
+    Module onPaper_;                            // the booster as its data sheet has it, without this flight's guesses
     Touch touch_;
     std::array<double, 9> bellOff_{};           // s an engine bell, and a fin, has not been where it was told to be
     std::array<double, 4> vaneOff_{};

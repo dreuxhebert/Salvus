@@ -112,7 +112,7 @@ void Sim::watchBooster(Body& b) {
 // `b` starts as the truth. Take out all that no gauge shows.
 void Sim::seeBooster(Body& b) const {
     Module& m = b.modules[0];
-    const Module design = scenario_.vary ? build(scenario_.design.booster) : m;
+    const Module& design = onPaper_;
     m.dryMass = design.dryMass;
     m.hull = m.legs = m.fins = m.avionics = 1;
     m.fire = m.leak = m.brokenLines = 0;
@@ -201,6 +201,7 @@ void LandingFlight::act(const float action[kActions]) {
 
 void LandingFlight::fly(const LandingOrder& order) {
     const double lean = mostLean();
+    burning_ = order.push > 0;
     for (int i = 0; i < kStepsEach && !over(); ++i) {
         const Body* b = sim_.seen(kStack);
         if (!b) break;

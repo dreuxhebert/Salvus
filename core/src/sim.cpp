@@ -64,6 +64,7 @@ void Sim::reset(const Scenario& scenario, uint64_t seed) {
         b.rot = b.groundRot;
     } else if (scenario.landing) {
         b = comingHome();
+        onPaper_ = build(scenario.design.booster);
     } else {
         b.modules = {build(scenario.design.ship, guesses_), build(scenario.design.capsule, guesses_)};
         b.modules[0].fill(14000);

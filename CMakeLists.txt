@@ -45,6 +45,18 @@ add_executable(salvus_cli tools/salvus_cli.cpp)
 target_link_libraries(salvus_cli PRIVATE salvus_core Threads::Threads)
 salvus_warnings(salvus_cli)
 
+# What Python opens to train the AI. Put next to the scripts in train/, where they look for it
+add_library(salvus_python SHARED core/src/python.cpp)
+target_link_libraries(salvus_python PRIVATE salvus_core Threads::Threads)
+set_target_properties(salvus_python PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden)
+if(WIN32)
+    set_target_properties(salvus_python PROPERTIES SUFFIX ".dll")
+else()
+    set_target_properties(salvus_python PROPERTIES SUFFIX ".so")
+endif()
+add_custom_command(TARGET salvus_python POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:salvus_python> ${CMAKE_SOURCE_DIR}/train/)
+salvus_warnings(salvus_python)
+
 add_executable(salvus_lines EXCLUDE_FROM_ALL tools/voices/lines.cpp app/talk.cpp)      # what has to be recorded
 target_include_directories(salvus_lines PRIVATE app)
 target_link_libraries(salvus_lines PRIVATE salvus_core Threads::Threads)

@@ -2,3 +2,8 @@ build*/
 *.png
 !docs/*.png
 !app/assets/*.png
+train/*.so
+train/*.dll
+train/runs/
+train/.venv/
+__pycache__/
