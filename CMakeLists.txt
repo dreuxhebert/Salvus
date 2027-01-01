@@ -103,7 +103,7 @@ if(SALVUS_BUILD_TESTS)
         SOURCE_SUBDIR do_not_configure)
     FetchContent_MakeAvailable(doctest)
     enable_testing()
-    add_executable(salvus_tests tests/test_core.cpp tests/test_physics.cpp tests/test_apollo.cpp tests/test_rocket.cpp tests/test_nature.cpp tests/test_controls.cpp tests/test_mission.cpp tests/test_strike.cpp tests/test_voyage.cpp
+    add_executable(salvus_tests tests/test_core.cpp tests/test_physics.cpp tests/test_apollo.cpp tests/test_rocket.cpp tests/test_nature.cpp tests/test_controls.cpp tests/test_mission.cpp tests/test_strike.cpp tests/test_voyage.cpp tests/test_landing.cpp
         tests/test_player.cpp tests/test_shelf.cpp tests/test_station.cpp tests/test_work.cpp app/player.cpp tests/test_talk.cpp app/talk.cpp tests/test_sound.cpp app/synth.cpp app/soundscape.cpp)
     target_include_directories(salvus_tests PRIVATE app)
     target_include_directories(salvus_tests SYSTEM PRIVATE ${doctest_SOURCE_DIR}/doctest)

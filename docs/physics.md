@@ -46,6 +46,23 @@ Everything nobody can look up is in one table, `core/src/guesses.cpp`, with the 
 
 Two more things are choices, not physics. A hit that matters happens on every flight; really it is about one in many thousand (`Scenario::hitChance`). And the capsule is hit in about a third of flights, far more often than its size and shield would give.
 
+## The booster that comes home
+
+What the AI trains on (`core/src/landing.cpp`). It is the booster of every launch with the gear to land, in the same wind, air, sloshing fuel and varied guesses as the station flight.
+
+| What | Where it comes from |
+| --- | --- |
+| Weight | The same 35.6 t as at launch. That is already 10 t above Falcon 9's 25.6 t, which carries its legs and fins |
+| Engines | The same nine, 40 to 100 % power. Nearly empty, one engine at 40 % still pushes 1.2 times the weight, so it cannot hover, like Falcon 9 |
+| Two more starts for each engine | A choice. Real engines carry igniter fluid for a few starts, and Falcon 9 only for three of its nine |
+| Four fins at the top, 9 m² each | Sized here so that it does not swap ends with the fixed fins at the bottom. New Glenn has both kinds too |
+| Cold gas thrusters | 1,500 N each, 70 s: a guess. They matter only above the air |
+| Where it starts | 58 to 70 km up at 850 to 1,200 m/s downwards. A choice, made to look like a Falcon 9 that flew back to its launch site |
+| Air pressure from below | Over 90 kPa (70 to 120) starts to tear at the engines. A guess, in the table. It is why the booster has to brake before the thick air |
+| Damage | How often each fault happens is a choice, made to learn from, not a real failure rate |
+
+Engine faults are found out the way a real controller does: when a running engine quits, or when one does not answer a start. A stuck engine bell or fin is found when it does not go where it is told.
+
 ## The rocket itself
 
 `core/src/design.cpp` is the data sheet. Weights, strengths and heat limits are typed in there, not worked out from a material yet. Each is a `Figure` with a mark that says so. The missions with a crew still fly this one rocket. The builder below works its numbers out.
