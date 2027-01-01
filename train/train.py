@@ -32,6 +32,7 @@ def arguments():
     a.add_argument("--decisions", type=float, default=0, help="stop after this many, 0 = never")
     a.add_argument("--flights", type=int, default=2048, help="how many fly at once")
     a.add_argument("--steps", type=int, default=64, help="decisions of each flight between two rounds of learning")
+    a.add_argument("--width", type=int, default=256, help="size of the networks. 64 for a try without a graphics card")
     a.add_argument("--threads", type=int, default=0, help="processor threads for the simulation, 0 = all")
     a.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a.add_argument("--test-every", type=float, default=10, help="minutes between two tests against the rules")
@@ -58,7 +59,7 @@ class Trainer:
         torch.manual_seed(a.seed)
         if a.device == "cpu":
             torch.set_num_threads(a.threads or os.cpu_count() or 1)
-        self.pilot = Pilot().to(a.device)
+        self.pilot = Pilot(a.width).to(a.device)
         self.adam = torch.optim.Adam(self.pilot.parameters(), lr=a.rate, eps=1e-5)
         self.decisions, self.flown, self.seconds, self.best, self.reach, self.tested = 0, 0, 0.0, -1.0, 1000.0, -1e9
         latest = self.folder / "latest.pt"
@@ -86,6 +87,8 @@ class Trainer:
         s = torch.load(path, map_location=self.a.device, weights_only=True)
         if s["version"] != salvus.VERSION:
             raise SystemExit(f"Run '{self.a.run}' belongs to another version of the simulation. Use --run with a new name.")
+        if s["width"] != self.pilot.width:
+            raise SystemExit(f"Run '{self.a.run}' uses --width {s['width']}.")
         self.pilot.load_state_dict(s["pilot"])
         self.adam.load_state_dict(s["adam"])
         self.decisions, self.flown, self.seconds, self.best, self.reach = s["decisions"], s["flown"], s["seconds"], s["best"], s["reach"]

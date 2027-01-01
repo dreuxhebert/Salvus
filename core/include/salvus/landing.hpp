@@ -80,7 +80,4 @@ private:
     bool entry_ = false, slowed_ = false, lit_ = false;
 };
 
-// The rules fly until the booster is `from` metres up. Practice for the last part without waiting for the first.
-void flyDownTo(LandingFlight& flight, double from);
-
 }  // namespace salvus

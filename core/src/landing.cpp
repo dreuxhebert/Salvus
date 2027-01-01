@@ -375,9 +375,4 @@ LandingOrder LandingPilot::decide(const LandingFlight& f) {
     return o;
 }
 
-void flyDownTo(LandingFlight& flight, double from) {
-    LandingPilot pilot;
-    while (!flight.over() && flight.known().height > from) flight.fly(pilot.decide(flight));
-}
-
 }  // namespace salvus

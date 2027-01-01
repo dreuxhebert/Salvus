@@ -74,21 +74,46 @@ void resultOf(const LandingFlight& f, uint64_t seed, double from, double* out) {
 
 struct Fleet {
     Crew crew;
-    struct Place { LandingFlight flight; uint64_t seed = 0, flown = 0; double from = 0, hope = 0; };
+    // Practice from low down: the rules fly one flight, and the AI gets to take over at `kShares` heights of it, one
+    // after the other. Flying down anew each time would take nearly all the time there is.
+    static constexpr int kShares = 12;
+    struct Start { LandingFlight flight; uint64_t seed; double from; };
+    struct Place { LandingFlight flight; uint64_t seed = 0, flown = 0, begun = 0; double from = 0, hope = 0; std::vector<Start> starts; };
     std::vector<Place> places;
     uint64_t first;
     double trouble, lowShare = 0, lowest = 300, highest = 20000, gamma = 0.998;
     Fleet(int n, int threads, uint64_t seed, double t) : crew(threads), places(size_t(n)), first(seed), trouble(t) {}
 
+    void prepare(Place& p, size_t i, Rng& r) {
+        const uint64_t seed = first + i + places.size() * p.flown++;
+        LandingFlight f(seed, trouble);
+        LandingPilot pilot;
+        std::vector<double> heights(kShares);
+        for (double& h : heights) h = lowest * std::pow(highest / lowest, r.uniform());
+        std::sort(heights.rbegin(), heights.rend());
+        for (double h : heights) {
+            while (!f.over() && f.known().height > h) f.fly(pilot.decide(f));
+            if (f.over()) break;
+            p.starts.push_back({f, seed, h});
+        }
+    }
+
     // Every place has its own row of seeds, so the flights do not depend on which core is faster
     void begin(Place& p, size_t i) {
-        for (;;) {
+        Rng r((first + i) * 0x9E3779B97F4A7C15ull ^ p.begun++);
+        r.next();
+        if (r.chance(lowShare)) {
+            while (p.starts.empty()) prepare(p, i, r);
+            const size_t k = size_t(r.index(int(p.starts.size())));
+            std::swap(p.starts[k], p.starts.back());
+            p.flight = std::move(p.starts.back().flight);
+            p.seed = p.starts.back().seed;
+            p.from = p.starts.back().from;
+            p.starts.pop_back();
+        } else {
             p.seed = first + i + places.size() * p.flown++;
             p.flight.reset(p.seed, trouble);
-            Rng r(p.seed ^ 0xC0A57ull);
             p.from = 0;
-            if (r.chance(lowShare)) { p.from = lowest * std::pow(highest / lowest, r.uniform()); flyDownTo(p.flight, p.from); }
-            if (!p.flight.over()) break;
         }
         p.hope = p.flight.promise();
     }
