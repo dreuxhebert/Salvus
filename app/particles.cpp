@@ -252,19 +252,20 @@ void Particles::follow(const Sim& sim, double dt) {
     }
 }
 
-void Particles::burst(const Event& e) {
+void Particles::burst(const Event& e, double share) {
     const double air = density(e.pos);
     const bool thick = air > 0.01;
     const Vec3 up = upOf(e.pos), carry = e.vel * (thick ? 0.75 : 1.0);
     struct Cloud { int n; double speed, size, life, heat, cool, shade, alpha, rise = 0, hollow = 0; };
+    auto some = [&](int n) { return share >= 1 ? n : int(std::ceil(n * share)); };
     auto cloud = [&](const Cloud& c) {
-        for (int i = 0; i < c.n; ++i) {
+        for (int i = 0; i < some(c.n); ++i) {
             Particle p;
             const Vec3 d = rng_.direction();
             const double r = lerp(std::cbrt(rng_.uniform()), 1.0, c.hollow);
             p.pos = e.pos + d * (c.size * 0.35 * r);
             p.vel = carry + d * (c.speed * r * rng_.range(0.8, 1.15));
-            p.life = random(c.life * 0.5, c.life * 1.3); p.size0 = float(c.size * random(0.22, 0.42)); p.size1 = float(c.size * random(0.7, 1.4));
+            p.life = random(c.life * 0.5, c.life * 1.3) * (share < 1 ? 0.45f : 1.0f); p.size0 = float(c.size * random(0.22, 0.42)); p.size1 = float(c.size * random(0.7, 1.4));
             p.heat = float(c.heat * random(0.8, 1.15)); p.cool = float(c.cool * random(0.5, 1.4)); p.alpha = float(c.alpha);
             p.shade = float(c.shade * random(0.7, 1.3)); p.clean = 0.5f; p.seed = random(0, 1); p.swirl = thick ? float(c.speed * 0.10) : 0;
             p.drag = float(0.15 + 2.1 * std::min(1.0, air * 2)); p.rise = air > 0.05 ? float(c.rise) : 0;
@@ -272,7 +273,7 @@ void Particles::burst(const Event& e) {
         }
     };
     auto sparks = [&](int n, double speed, double life) {
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < some(n); ++i) {
             Particle p;
             p.spark = true; p.carry = carry;
             p.pos = e.pos; p.vel = carry + rng_.direction() * (speed * std::pow(rng_.uniform(), 0.6));
@@ -281,7 +282,7 @@ void Particles::burst(const Event& e) {
         }
     };
     auto scatter = [&](int n, double speed, double size) {
-        for (int i = 0; i < n; ++i) {
+        for (int i = 0; i < some(n); ++i) {
             Wreck w;
             const Vec3 d = rng_.direction();
             w.pos = e.pos + d * 3; w.vel = e.vel * (thick ? 0.9 : 1.0) + d * random(speed * 0.2, speed); w.axis = rng_.direction();

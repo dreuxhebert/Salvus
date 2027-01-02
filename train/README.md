@@ -15,6 +15,28 @@ cmake -S . -B build -DSALVUS_BUILD_APP=OFF -DSALVUS_BUILD_TESTS=OFF
 cmake --build build --config Release --parallel
 ```
 
+## Watch it learn
+
+`.\watch_all.bat` shows a hundred attempts at once in 3D, from its very first tries to its newest save. Everybody flies the last 2 km, and every save gets the same hundred landings, which training never uses.
+
+It also works while training runs, but slows it down meanwhile. Saves from before this version only have the newest state to show.
+
+| Key | |
+| --- | --- |
+| Left, right | The save before, the next save. Or click a bar |
+| 1, 2, 3 | From around, from the ground, riding along with the best one |
+| Mouse | Drag to look around, scroll to zoom |
+| Space, comma, period | Pause, slower, faster |
+| H, C | Hide the numbers, cinema bars |
+
+| Option | |
+| --- | --- |
+| `--saves 6` | Fewer points in its training, for a shorter video |
+| `--rockets 50` | Fewer at once, for a slower computer |
+| `--from 0` | The whole way down from 65 km, about two and a half minutes for each save |
+| `--steady` | Without the trying out it does while training, so it lands more often |
+| `--video clip` | Writes every picture to the folder `clip`, smooth on any computer. Turn them into a video with `ffmpeg -framerate 60 -i clip/frame_%05d.png -i clip/sound.wav -pix_fmt yuv420p clip.mp4` |
+
 ## What counts as a good flight
 
 | Points | For |
@@ -51,6 +73,7 @@ It starts with about the last kilometre, after the fixed rules have flown down t
 | --- | --- |
 | `train.py` | Trains. Everything goes to `runs/first/`: `best.pt`, `latest.pt` and `progress.csv`. Use `--run name` for another try. What it could do along the way stays in `history/`, for looking back at it later |
 | `compare.py` | The best AI against the fixed rules on 2,000 flights neither has seen, split by what was broken |
+| `watch_all.py` | Many attempts at once in 3D, from the first save to the newest |
 | `watch.py --seed 7` | One flight as a log |
 | `speed.py` | How fast this computer trains |
 | `test_python.py` | Checks that Python and the simulation agree |

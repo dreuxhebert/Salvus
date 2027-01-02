@@ -30,7 +30,7 @@ public:
     void update(double dt);
     void follow(const Seen& flight, double dt); // smoke from engines, fires, leaks and entry
     void follow(const Sim& sim, double dt);     // the same, and what only that simulation has
-    void burst(const Event& e);                 // explosions, hits, splashes
+    void burst(const Event& e, double share = 1);     // explosions, hits, splashes. `share`: fewer pieces that are sooner gone, for many at once
     void shed(const Vec3& pos, const Vec3& vel, const Vec3& out, double spread, int count);   // heat shield tiles coming off
     // `lag`: seconds to step back, since vehicles are drawn between two sim steps
     void collect(Frame& frame, double lag, const Mesh* panel, const Mesh* rock, const Mesh* tile) const;

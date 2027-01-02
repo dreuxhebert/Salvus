@@ -45,6 +45,29 @@ def test_single_flight_equals_fleet():
     assert step.results[0, 1] == one.result()["score"]
 
 
+def test_show_flies_the_same_landings():
+    """What the 3D view plays back is what the fleet and a single flight would do, every time again."""
+    show, one = salvus.Show(3, first=20, threads=2), salvus.Landing(21)
+    steps = np.random.default_rng(4).uniform(-1, 1, (2000, 3, 3)).astype(np.float32)
+    rounds = []
+    for _ in range(2):
+        show.restart()
+        left, n = 3, 0
+        while left:
+            left, n = show.act(steps[n]), n + 1
+        rounds.append((show.results(), show.look()[1]))
+    assert np.array_equal(rounds[0][0], rounds[1][0]) and np.array_equal(rounds[0][1], rounds[1][1])
+    n = 0
+    while not one.over:
+        one.act(steps[n][1])
+        n += 1
+    r = one.result()
+    assert rounds[0][0][1, 1] == r["score"] and rounds[0][0][1, salvus.RESULT.index("time")] == r["time"]
+    low = salvus.Show(4, first=20, height=2000)
+    pictures = low.look()[1]
+    assert (pictures[:, 1] < 2100).all() and (pictures[:, 1] > 1500).all() and (pictures[:, 26] == 0).all()
+
+
 def test_hints_cancel_out():
     """All rewards of a flight together are its score plus how it began, whatever happened in between."""
     fleet = salvus.Fleet(16, seed=100)
