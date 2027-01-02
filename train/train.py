@@ -49,6 +49,22 @@ def save(path, state):
     os.replace(temporary, path)
 
 
+def only_one(folder):
+    """Two trainings in one folder would overwrite each other and share the processor. The system lets go of the lock by itself."""
+    f = open(folder / "running.lock", "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        raise SystemExit(f"'{folder.name}' is already training in another window. Stop that one first, or pick another --run name.")
+    return f
+
+
 class Trainer:
     GAMMA, LAMBDA, CLIP, EPOCHS, BATCHES = 0.998, 0.97, 0.2, 4, 8
     ENOUGH = 0.45                    # lands this share of the practice flights: on to higher ones. The rules land 75 % of whole flights
@@ -57,6 +73,7 @@ class Trainer:
     def __init__(self, a):
         self.a, self.folder = a, Path(__file__).resolve().parent / "runs" / a.run
         self.folder.mkdir(parents=True, exist_ok=True)
+        self.lock = only_one(self.folder)
         torch.manual_seed(a.seed)
         if a.device == "cpu":
             torch.set_num_threads(a.threads or os.cpu_count() or 1)
