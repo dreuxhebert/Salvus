@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+import card
 import compare
 import salvus
 from pilot import Pilot
@@ -259,4 +260,7 @@ class Trainer:
 
 
 if __name__ == "__main__":
-    Trainer(arguments()).run()
+    a = arguments()
+    if a.device.startswith("cuda") and (wrong := card.problem()):
+        raise SystemExit(wrong)
+    Trainer(a).run()

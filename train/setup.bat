@@ -13,9 +13,11 @@ call .venv\Scripts\activate.bat
 python -m pip install --upgrade pip
 python -m pip install numpy
 if errorlevel 1 exit /b 1
-rem CUDA 12.6 also runs with older graphics drivers. About 2.5 GB.
-python -m pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cu126
+rem CUDA 13.0 runs on RTX 20 cards and newer, the 50 series too. With +cu130 in the name pip also replaces another build of 2.14.1.
+python -m pip install torch==2.14.1+cu130 --index-url https://download.pytorch.org/whl/cu130
 if errorlevel 1 exit /b 1
 python test_python.py
+if errorlevel 1 exit /b 1
+python card.py
 if errorlevel 1 exit /b 1
 python speed.py
