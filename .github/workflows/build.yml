@@ -75,6 +75,13 @@ jobs:
           python train.py --run check --flights 128 --width 64 --decisions 60000 --test-flights 50
           python compare.py check --flights 50
           python watch.py check --seed 3
+          python watch_all.py check --rockets 12 --no-window
+      - name: The 3D view beside it              # so that one download can train and show it
+        if: runner.os == 'Windows'
+        run: |
+          cmake -S . -B view -DCMAKE_BUILD_TYPE=Release -DSALVUS_BUILD_TESTS=OFF
+          cmake --build view --config Release --parallel --target salvus
+          cp view/bin/salvus.exe train/
       - uses: actions/upload-artifact@v4
         with:
           name: salvus-training-${{ matrix.name }}

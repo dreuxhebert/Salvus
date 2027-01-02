@@ -213,6 +213,76 @@ SALVUS_API int landing_story(void* f, int from, char* out, int room) {
     return int(all.size());
 }
 
+// ---- Many attempts side by side, for the 3D view ------------------------------------------------
+
+namespace {
+// The same flights for every save of the AI: flown down to the start by the rules once, then copied for each round.
+struct Show {
+    Crew crew;
+    std::vector<LandingFlight> starts, flights;
+    std::vector<uint64_t> seeds;
+    Show(int n, int threads) : crew(threads), starts(size_t(n)), seeds(size_t(n)) {}
+};
+// What a picture needs. Same order as Attempts::Pose in app/attempts.cpp: place from the middle of the pad, speed, turn
+// (x y z w), nine engines, two bell angles, four fins, legs, 0 flying 1 standing 2 gone, fire, middle of mass, fuel
+constexpr int kPicture = 30;
+void pictureOf(const Sim& sim, float* out) {
+    const Body& b = sim.bodies()[0];
+    const Module& m = b.modules[0];
+    const Quat ground = planet::groundRotation(sim.time()).conj();
+    const Vec3 at = planet::toGround(b.pos, sim.time()) - planet::kLandingSite, v = ground.rotate(b.vel - planet::airVelocity(b.pos));
+    const Quat q = normalize(ground * b.rot);
+    int n = 0;
+    auto put = [&](double x) { out[n++] = float(x); };
+    for (double x : {at.x, at.y, at.z, v.x, v.y, v.z, q.x, q.y, q.z, q.w}) put(x);
+    for (size_t i = 0; i < 9; ++i) put(i < m.engines.size() ? m.engines[i].throttle : 0);
+    put(m.engines[0].gimbalX); put(m.engines[0].gimbalZ);
+    for (size_t i = 0; i < 4; ++i) put(i < m.vanes.size() && m.vanes[i].health > 0.1 ? m.vanes[i].deflection : 0);
+    put(m.legsDeployed); put(b.status == BodyStatus::Destroyed ? 2 : b.status == BodyStatus::Landed ? 1 : 0);
+    put(m.fire); put(b.cg); put(m.prop);
+}
+}  // namespace
+
+// `height` metres above the ground is where the AI takes over, 0 for the whole way down
+SALVUS_API void* show_make(int flights, int threads, uint64_t first, double trouble, double height) {
+    if (flights < 1) return nullptr;
+    if (threads < 1) threads = int(std::max(1u, std::thread::hardware_concurrency()));
+    Show* s = new Show(flights, threads);
+    s->crew.each(flights, [&](int i) {
+        for (uint64_t seed = first + uint64_t(i);; seed += uint64_t(flights)) {        // not every one gets that far
+            LandingFlight f(seed, trouble);
+            LandingPilot pilot;
+            while (height > 0 && !f.over() && f.known().height > height) f.fly(pilot.decide(f));
+            if (f.over()) continue;
+            s->starts[size_t(i)] = f;
+            s->seeds[size_t(i)] = seed;
+            break;
+        }
+    });
+    s->flights = s->starts;
+    return s;
+}
+SALVUS_API void show_free(void* s) { delete static_cast<Show*>(s); }
+SALVUS_API int show_picture() { return kPicture; }
+SALVUS_API void show_restart(void* s) { Show& a = *static_cast<Show*>(s); a.flights = a.starts; }
+SALVUS_API void show_look(void* s, float* seen, float* pictures) {
+    Show& a = *static_cast<Show*>(s);
+    a.crew.each(int(a.flights.size()), [&](int i) {
+        a.flights[size_t(i)].observe(seen + i * LandingFlight::kObservation);
+        pictureOf(a.flights[size_t(i)].sim(), pictures + i * kPicture);
+    });
+}
+// One decision for everybody still in the air. Returns how many of them are left
+SALVUS_API int show_act(void* s, const float* actions) {
+    Show& a = *static_cast<Show*>(s);
+    a.crew.each(int(a.flights.size()), [&](int i) { if (!a.flights[size_t(i)].over()) a.flights[size_t(i)].act(actions + i * LandingFlight::kActions); });
+    return int(std::count_if(a.flights.begin(), a.flights.end(), [](const LandingFlight& f) { return !f.over(); }));
+}
+SALVUS_API void show_results(void* s, double* results) {
+    Show& a = *static_cast<Show*>(s);
+    for (size_t i = 0; i < a.flights.size(); ++i) resultOf(a.flights[i], a.seeds[i], a.starts[i].sim().time(), results + i * kResult);
+}
+
 // ---- Any other mission, one flight at a time -----------------------------------------------------
 
 SALVUS_API void* sim_make(const char* scenario, uint64_t seed, int vary) {

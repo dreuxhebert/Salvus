@@ -9,6 +9,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "attempts.hpp"
 #include "builder.hpp"
 #include "cabin.hpp"
 #include "voices.hpp"
@@ -28,6 +29,7 @@ namespace {
 
 struct Options {
     std::string scenario;          // empty: start on the home page
+    std::string attempts;          // a recording of the AI learning to land
     std::string to;                // a trip to another world instead of a mission
     bool build = false, test = false, expert = false;      // the rocket builder, and a test flight from it
     std::string design, look;      // which rocket, and how to look at it
@@ -79,6 +81,8 @@ void usage() {
         "  --test                with --build: fly it straight away\n"
         "  --look NAME           with --build: painted, bare, inside or strength\n"
         "  --part N --expert     with --build: which part is selected, and all settings\n"
+        "  --attempts FILE       watch the AI learn to land, with a file that\n"
+        "                        train/watch_all.py wrote\n"
         "  --leg NAME --after S  with --to: begin at depart, cruise, arrive, orbit, lower,\n"
         "                        entry, brake, land, down or past, S seconds into it\n"
         "  --eye NAME            with --to: third, down, up, ground, rover, drone or auto\n"
@@ -150,6 +154,8 @@ bool parse(int argc, char** argv, Options& o) {
         else if (a == "--demo") o.demo = true;
         else if (a == "--autosteer") o.autosteer = true;
         else if (a == "--to" && left) { o.to = argv[++i]; if (!findDestination(o.to)) { usage(); return false; } }
+        else if (a == "--attempts" && left) o.attempts = argv[++i];
+        else if (a.ends_with(".flights")) o.attempts = a;              // dropped onto the program
         else if (a == "--build") { o.build = true; if (left && argv[i + 1][0] != '-') o.design = argv[++i]; }
         else if (a == "--test") o.build = o.test = true;
         else if (a == "--look" && left) o.look = argv[++i];
@@ -227,7 +233,14 @@ public:
         menu_.sound = o.sound;
         if (o.record.empty()) speaker_.open(); else speaker_.startFile();
         setVolume();
-        if (!o.to.empty()) { start(scenarios()[0]); travel(*findDestination(o.to)); beginAt(o); }
+        if (!o.attempts.empty()) {
+            goHome();
+            std::string error;
+            if (attempts_.load(o.attempts, error)) watchAttempts(); else { std::puts(error.c_str()); quit = failed = true; }
+            attempts_.look(-o.yaw, o.pitch);
+            attempts_.zoom(o.zoom);
+        }
+        else if (!o.to.empty()) { start(scenarios()[0]); travel(*findDestination(o.to)); beginAt(o); }
         else if (o.build) {
             goHome();
             if (!openBuilder(o.design)) { std::puts(builderError_.c_str()); quit = true; }
@@ -251,6 +264,11 @@ public:
         start(scenarios()[0]);
         return builder_.open(design, builderError_);
     }
+    void watchAttempts() {
+        start(scenarios()[0]);
+        setFlier(Flier::Crew);
+        attempts_.open();
+    }
     // Off to another world. The mission stays loaded underneath but does not run.
     void travel(const Destination& d) {
         voyage_.start(d);
@@ -268,6 +286,7 @@ public:
     void start(const Scenario& s) {
         voyage_.stop();
         builder_.close();
+        attempts_.close();
         scenario_ = s;
         sim_.reset(s, seed_);
         if (opt_.calm) sim_.spare();
@@ -329,7 +348,7 @@ public:
         }
         menu_.flier = flier_;
     }
-    bool byHand() const { return flier_ == Flier::You && !atHome_ && !voyage_.on() && !builder_.on(); }
+    bool byHand() const { return flier_ == Flier::You && !atHome_ && !voyage_.on() && !builder_.on() && !attempts_.on(); }
 
     // The menu fades away, then the picture goes through black to whatever `next` sets up.
     void fadeTo(std::function<void()> next) { next_ = std::move(next); leaving_ = 0; }
@@ -364,6 +383,7 @@ public:
         } else arrived_ += dt;
         if (atHome_) { home_.update(dt); scene_.idle(sim_, dt); }
         else if (builder_.on()) builder_.pass(dt);
+        else if (attempts_.on()) { if (!next_) attempts_.pass(dt); }
         else if (voyage_.on()) { if (!paused_ && !menu_.isOpen() && !next_) voyage_.pass(dt); }
         else if (!paused_ && !menu_.isOpen() && !next_) advance(dt * warp());
     }
@@ -586,7 +606,7 @@ public:
         director_.pick(s);
     }
     static bool inside(Shot s) { return s == Shot::Cabin || s == Shot::Seat; }
-    bool inCabin() const { return !atHome_ && !voyage_.on() && !builder_.on() && inside(director_.shot) && cabin_.available(sim_); }
+    bool inCabin() const { return !atHome_ && !voyage_.on() && !builder_.on() && !attempts_.on() && inside(director_.shot) && cabin_.available(sim_); }
     bool inSeat() const { return inCabin() && director_.shot == Shot::Seat; }
 
     // The mouse in the seat. Pressing and letting go in one place touches what is there; dragging looks round.
@@ -689,6 +709,16 @@ public:
             setVolume();
             return;
         }
+        if (attempts_.on()) {
+            if (hit(KEY_ESCAPE)) { act({Choice::Home, 0}); return; }
+            if (hit(KEY_H)) opt_.hud = !opt_.hud;
+            if (hit(KEY_C)) bars_ = !bars_;
+            attempts_.keys([this](int key) { return hit(key); });
+            if (opt_.hud && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) attempts_.click(GetMousePosition(), hud_);
+            if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) attempts_.look(GetMouseDelta().x * 0.004, GetMouseDelta().y * 0.004);
+            if (const float wheel = GetMouseWheelMove(); wheel != 0) attempts_.zoom(std::pow(0.88, wheel));
+            return;
+        }
         if (hit(KEY_F1)) help_ = !help_;
         if (hit(KEY_ESCAPE)) { if (help_) help_ = false; else menu_.open(Menu::Page::Paused); return; }
         if (hit(KEY_M)) { help_ = false; menu_.openMissions(); return; }
@@ -761,11 +791,11 @@ public:
     // What the camera at `v` hears
     void listen(const View& v, double dt) {
         // The next voice, put together before the sound is locked
-        const Talk::Line* line = atHome_ || voyage_.on() ? nullptr : cabin_.talk.speaking();
+        const Talk::Line* line = atHome_ || voyage_.on() || attempts_.on() ? nullptr : cabin_.talk.speaking();
         Synth::Speech next;
         if (line && line->id != spoken_) { spoken_ = line->id; next = {voices_.make(line->who, line->text), line->radio, line->who == Voice::Control}; }
         const FlightView& test = builder_.flight();
-        const int tested = builder_.flying() ? test.number() : 0;
+        const int tested = builder_.flying() ? test.number() : attempts_.on() ? -attempts_.number() : 0;
         const bool another = std::exchange(tested_, tested) != tested;
         const Listener ear{v.pos, v.forward, v.up, v.ear == Ear::Hull, v.ear == Ear::Cabin};
         speaker_.with([&](Soundscape& s) {
@@ -774,6 +804,7 @@ public:
             if (another) s.reset();
             if (builder_.on() && !next_) { if (!tested) { s.waiting(ear, dt); if (builder_.snaps() != snaps_ && builder_.sounds()) s.lock(builder_.tune()); snaps_ = builder_.snaps(); } else if (test.paused()) s.setPaused(true); else s.update(test.seen(), ear, test.warp(), dt); }
             else if (atHome_) s.waiting(ear, dt);
+            else if (attempts_.on()) { if (attempts_.paused() || next_) s.setPaused(true); else s.update(attempts_.seen(), ear, attempts_.speed(), dt); }
             else if (voyage_.on()) s.setPaused(true);       // no air out there to carry a sound
             else if (paused_ || menu_.isOpen() || next_) s.setPaused(!menu_.tuning());   // the settings hold the last sound, to judge the volume by
             else s.update(sim_, pilot_, ear, warp(), dt);
@@ -813,6 +844,9 @@ public:
             if (slice == 0) { builder_.hurry = !opt_.record.empty(); builder_.photograph(home_, small_); }
             builder_.build(scene_, home_, slice == 0 ? dt : 0, f);
             listen(f.view, dt);
+        } else if (attempts_.on()) {
+            attempts_.build(scene_, attempts_.paused() ? 0 : dt, f);
+            listen(f.view, dt);
         } else if (voyage_.on()) {
             voyage_.build(scene_, menu_.isOpen() || paused_ ? 0.0001 : dt, f);
             listen(f.view, dt);
@@ -841,10 +875,11 @@ public:
         hud_.width = canvas_.id ? int(w) : GetScreenWidth();
         hud_.height = canvas_.id ? int(h) : GetScreenHeight();
         if (canvas_.id) BeginTextureMode(canvas_);
-        const bool mission = !atHome_ && !voyage_.on() && !builder_.on();
+        const bool mission = !atHome_ && !voyage_.on() && !builder_.on() && !attempts_.on();
         if (mission) hud_.drawStatic(director_, sim_.time());
         if (voyage_.on()) { if (opt_.hud && !menu_.isOpen()) voyage_.draw(hud_, flier_ == Flier::You, paused_); }
         else if (builder_.on()) { if (opt_.hud) builder_.draw(hud_); }
+        else if (attempts_.on()) attempts_.draw(hud_, opt_.hud);
         else if (opt_.hud && mission && !menu_.isOpen()) {
             hud_.inside = inCabin();
             hud_.seat = inSeat();
@@ -901,9 +936,11 @@ public:
         canvas_ = LoadRenderTexture(opt_.width ? opt_.width : 1280, opt_.height ? opt_.height : 720);
         renderer_.output = canvas_.id;
         const double dt = 1 / opt_.fps;
-        arrived_ = opt_.scenario.empty() && opt_.to.empty() && !opt_.build ? 0 : 1;           // a mission starts straight away, without the fade
+        arrived_ = opt_.scenario.empty() && opt_.to.empty() && !opt_.build && opt_.attempts.empty() ? 0 : 1;           // a mission starts straight away, without the fade
         if (builder_.flying()) builder_.flight().runTo(opt_.from);
-        while (!atHome_ && !voyage_.on() && !builder_.on() && sim_.time() < opt_.from && !sim_.outcome().finished) advance(Sim::kStep);
+        for (double t = 0; attempts_.on() && t < opt_.from; t += 1.0 / 60) attempts_.pass(1.0 / 60);
+        if (attempts_.on() && opt_.seconds <= 0) opt_.seconds = attempts_.length() - opt_.from;       // all of it
+        while (!atHome_ && !voyage_.on() && !builder_.on() && !attempts_.on() && sim_.time() < opt_.from && !sim_.outcome().finished) advance(Sim::kStep);
         const int frames = std::max(1, int(std::lround(opt_.seconds * opt_.fps)));
         auto run = [&](double left) {      // small slices keep smoke and warp changes smooth
             while (left > 1e-9) { const double s = std::min(left, 1.0 / 60); pass(s); left -= s; }
@@ -932,7 +969,7 @@ public:
         if (opt_.sound && !speaker_.save((std::filesystem::path(opt_.record) / "sound.wav").string())) std::puts("Could not save the sound.");
     }
 
-    bool quit = false;
+    bool quit = false, failed = false;
 
 private:
     Options opt_;
@@ -954,6 +991,7 @@ private:
     int spoken_ = 0;                  // the last line that was given to the sound
     VoyageView voyage_;
     Builder builder_;
+    Attempts attempts_;
     int snaps_ = 0;
     std::string builderError_;
     int tested_ = 0;               // the test flight that is being heard
@@ -995,6 +1033,7 @@ int main(int argc, char** argv) {
     if (!recording && !o.window) ToggleBorderlessWindowed();
     {
         Game game(o);
+        if (game.failed) { CloseWindow(); return 1; }
         if (recording) game.record(); else game.loop();
     }
     CloseWindow();

@@ -36,6 +36,8 @@ for _name, _back, _takes in [
     ("landing_make", _p, [_u, _d]), ("landing_free", None, [_p]), ("landing_act", _i, [_p, _f32]),
     ("landing_observe", None, [_p, _f32]), ("landing_result", None, [_p, _f64]), ("landing_state", None, [_p, _f64]),
     ("landing_story", _i, [_p, _i, C.c_char_p, _i]),
+    ("show_make", _p, [_i, _i, _u, _d, _d]), ("show_free", None, [_p]), ("show_picture", _i, []), ("show_restart", None, [_p]),
+    ("show_look", None, [_p, _f32, _f32]), ("show_act", _i, [_p, _f32]), ("show_results", None, [_p, _f64]),
     ("sim_make", _p, [C.c_char_p, _u, _i]), ("sim_free", None, [_p]), ("sim_step", _i, [_p, _i, _i]),
     ("sim_observe", None, [_p, _f32]), ("sim_command", None, [_p, _i, _f64, C.c_uint]), ("sim_outcome", None, [_p, _f64]),
 ]:
@@ -138,6 +140,40 @@ class Landing:
     def __del__(self):
         if getattr(self, "_h", None):
             _lib.landing_free(self._h)
+            self._h = None
+
+
+class Show:
+    """The same landings again and again, for one save of the AI after the other. With what a picture of each needs."""
+
+    PICTURE = _lib.show_picture()
+
+    def __init__(self, flights, first, height=0.0, trouble=0.8, threads=0):
+        self.n, self._h = flights, _lib.show_make(flights, threads, first, trouble, height)
+        if not self._h:
+            raise ValueError("a show needs at least one flight")
+
+    def restart(self):
+        _lib.show_restart(self._h)
+
+    def look(self):
+        seen, pictures = np.empty((self.n, SEEN), np.float32), np.empty((self.n, self.PICTURE), np.float32)
+        _lib.show_look(self._h, seen, pictures)
+        return seen, pictures
+
+    def act(self, actions):
+        """Returns how many are still in the air."""
+        return _lib.show_act(self._h, np.ascontiguousarray(actions, np.float32).reshape(self.n, ACTIONS))
+
+    def results(self):
+        """Columns as in RESULT, but `from_height` is the time the AI took over."""
+        out = np.empty((self.n, _RESULT))
+        _lib.show_results(self._h, out)
+        return out
+
+    def __del__(self):
+        if getattr(self, "_h", None):
+            _lib.show_free(self._h)
             self._h = None
 
 

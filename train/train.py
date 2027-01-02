@@ -86,6 +86,10 @@ class Trainer:
         self.seen, self.truth = (torch.from_numpy(x).to(a.device) for x in self.fleet.reset())
         self.recent = []
         self.rules = None
+        self.history = self.folder / "history"
+        self.history.mkdir(exist_ok=True)
+        kept = [int(f.stem) for f in self.history.glob("*.pt") if f.stem.isdigit()]
+        self.keep_next = self.after(max(kept)) if kept else 0
 
     def new_fleet(self):
         # New flights on every start, never ones it has flown before
@@ -120,6 +124,20 @@ class Trainer:
         if self.a.device.startswith("cuda"):
             s["random_gpu"] = torch.cuda.get_rng_state()
         return s
+
+    @staticmethod
+    def after(decisions):
+        # Close together at first, when it changes fastest: about 50 saves for a whole night, 1 MB each
+        return max(250_000, int(decisions * 1.2))
+
+    def keep(self):
+        """Puts aside what it can do by now. watch_all.py shows these next to each other."""
+        if self.decisions < self.keep_next:
+            return
+        actor = {k: v.half() for k, v in self.pilot.state_dict().items() if not k.startswith("critic")}
+        save(self.history / f"{self.decisions:013d}.pt", dict(version=salvus.VERSION, width=self.pilot.width, actor=actor,
+             decisions=self.decisions, flown=self.flown, seconds=self.seconds, reach=self.reach))
+        self.keep_next = self.after(self.decisions)
 
     def fly(self):
         """A stretch of every flight, with what the AI saw, did and got."""
@@ -214,9 +232,11 @@ class Trainer:
         (self.folder / "settings.json").write_text(json.dumps(vars(a), indent=1))
         told, mark, tested = time.time(), self.decisions, time.time()
         try:
+            self.keep()                  # the very first one has learned nothing yet
             while not (a.hours and time.time() - began > a.hours * 3600) and not (a.decisions and self.decisions >= a.decisions):
                 kl = self.learn(self.fly())
                 self.seconds = before + time.time() - began
+                self.keep()
                 if time.time() - told < 30:
                     continue
                 row = dict(self.practice(), hours=self.seconds / 3600, decisions=self.decisions, reach=self.reach, kl=kl,

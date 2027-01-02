@@ -4,6 +4,8 @@ build*/
 !app/assets/*.png
 train/*.so
 train/*.dll
-train/runs/
+train/*.exe
+*.flights
+train/runs
 train/.venv/
 __pycache__/
