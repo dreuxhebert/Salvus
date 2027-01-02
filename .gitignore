@@ -6,6 +6,6 @@ train/*.so
 train/*.dll
 train/*.exe
 *.flights
-train/runs/
+train/runs
 train/.venv/
 __pycache__/

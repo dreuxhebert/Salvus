@@ -33,7 +33,7 @@ It also works while training runs, but slows it down meanwhile. Saves from befor
 | --- | --- |
 | `--saves 6` | Fewer points in its training, for a shorter video |
 | `--rockets 50` | Fewer at once, for a slower computer |
-| `--from 0` | The whole way down from 65 km, about two and a half minutes for each save |
+| `--from 0` | The whole way down from 65 km, well over a minute for each save |
 | `--steady` | Without the trying out it does while training, so it lands more often |
 | `--video clip` | Writes every picture to the folder `clip`, smooth on any computer. Turn them into a video with `ffmpeg -framerate 60 -i clip/frame_%05d.png -i clip/sound.wav -pix_fmt yuv420p clip.mp4` |
 
