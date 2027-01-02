@@ -73,7 +73,6 @@ class Trainer:
     def __init__(self, a):
         self.a, self.folder = a, Path(__file__).resolve().parent / "runs" / a.run
         self.folder.mkdir(parents=True, exist_ok=True)
-        self.lock = only_one(self.folder)
         torch.manual_seed(a.seed)
         if a.device == "cpu":
             torch.set_num_threads(a.threads or os.cpu_count() or 1)
@@ -209,6 +208,7 @@ class Trainer:
             w.writerow(row)
 
     def run(self):
+        lock = only_one(self.folder)     # held until the program ends
         a, began, before = self.a, time.time(), self.seconds
         print(f"{a.flights} flights at once, {self.fleet.threads} threads, learning on {a.device}. Ctrl+C saves and stops.", flush=True)
         (self.folder / "settings.json").write_text(json.dumps(vars(a), indent=1))

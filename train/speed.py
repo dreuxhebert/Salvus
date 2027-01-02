@@ -1,6 +1,7 @@
 """How fast this computer trains. Takes about two minutes.   python speed.py"""
 import os
 import platform
+import shutil
 import sys
 import time
 
@@ -34,5 +35,7 @@ for flights in (1024, 2048, 4096):
     best = max(best, (speed, flights))
     print(f"Training with {flights} flights at once: {speed:,.0f} decisions a second, {flying / (flying + learning):.0%} of the time flying")
     del t
-(t := train.Path(train.__file__).parent / "runs" / ".speed").exists() and t.rmdir()
+    if (flying + learning) / rounds > 15:
+        break                              # without a graphics card, more flights only take longer
+shutil.rmtree(train.Path(train.__file__).parent / "runs" / ".speed", ignore_errors=True)
 print(f"\nFastest here: --flights {best[1]}. 100 million decisions take about {1e8 / best[0] / 3600:.1f} hours.")
