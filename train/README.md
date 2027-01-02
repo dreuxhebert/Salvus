@@ -5,7 +5,7 @@ The first job: land a booster that may be broken. It falls back to the base engi
 ## On Windows
 
 1. Download `salvus-training-windows.zip` from the [releases](https://github.com/dreuxhebert/Salvus/releases/latest) and unzip it. No compiler needed.
-2. Open a terminal in that folder and run `.\setup.bat`. It installs PyTorch (about 2.5 GB), checks the simulation and measures how fast this PC trains.
+2. Open a terminal in that folder and run `.\setup.bat`. It installs PyTorch (about 2.5 GB), checks the simulation and measures how fast this PC trains. The graphics card has to be an RTX 20 or newer with a driver of version 580 or newer. If it can't be used, setup says so and stops.
 3. Run `.\train.bat`. Ctrl+C saves and stops, and the same command goes on from there. `.\train.bat --hours 6` stops by itself.
 
 On Linux or Mac, build the library first, then run the scripts with any Python that has `numpy` and `torch`:

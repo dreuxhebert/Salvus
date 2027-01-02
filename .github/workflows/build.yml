@@ -68,6 +68,20 @@ jobs:
           python -m pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
       - name: Check
         run: python train/test_python.py ${{ matrix.cli }}
+      - name: The PyTorch that setup.bat installs exists
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          line=$(grep -o 'torch==.*' train/setup.bat | tr -d '\r')
+          for python in 3.12 3.13 3.14; do
+            python -m pip install --no-deps --only-binary=:all: --python-version $python --target none --dry-run $line
+          done
+      - name: No graphics card gives a plain message
+        shell: bash
+        run: |
+          if python train/card.py 2> message.txt; then exit 1; fi
+          cat message.txt
+          grep -q "no NVIDIA graphics card" message.txt
       - name: Train, stop, go on, compare
         working-directory: train
         run: |
