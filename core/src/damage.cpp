@@ -38,7 +38,7 @@ void Sim::updateDamage(Body& b) {
         if (scenario_.strike) starveEngines(m, m.kind == ModuleKind::Ship);
         if (m.cabinLeak > 0) m.cabinPressure = std::max(0.0, m.cabinPressure - m.cabinLeak * kStep);
         if ((controls.dumpPropellant || pressed(Switch::DumpFuel)) && m.kind == ModuleKind::Ship) m.burn(1400 * kStep);
-        if (m.kind == ModuleKind::Ship && (controls.legs || pressed(Switch::Legs)) && !m.legsDeployed) { m.legsDeployed = true; flipped(Switch::Legs); }
+        if (m.hasLegs && (controls.legs || pressed(Switch::Legs)) && !m.legsDeployed) { m.legsDeployed = true; flipped(Switch::Legs); }
     }
     for (const Module& m : b.modules) {
         if (m.hull > 0) continue;
@@ -282,6 +282,14 @@ void Sim::hit(Body& b, const Incoming& in) {
         m.fins = std::max(0.0, m.fins - 0.6 * harm(std::max(0.0, std::abs(local.y - m.finY) - 3)));
         if (before - m.fins > 0.1) say("Control surfaces damaged");
     }
+    for (Vane& f : m.vanes) {
+        const Vec3 at{f.out * std::cos(f.angle), f.y, f.out * std::sin(f.angle)};
+        const double before = f.health;
+        f.health = std::max(0.0, f.health - harm(std::max(0.0, length(at - local) - 1.5)));
+        if (before - f.health < 0.1) continue;
+        f.jammed = f.jammed || rng_.chance(0.3);
+        say("Steering fin damaged");
+    }
     for (size_t i = 0; i < m.flaps.size(); ++i) {
         Flap& f = m.flaps[i];
         const double before = f.health;
@@ -317,9 +325,10 @@ void Sim::apply(const Hazard& h) {
     Body* body = nullptr;
     int mi = -1;
     ModuleKind target = h.target;
-    if (h.type == HazardType::ParachuteFault || h.type == HazardType::CabinLeak) target = ModuleKind::Capsule;
-    if (h.type == HazardType::LandingGearFault || h.type == HazardType::AvionicsFault) target = ModuleKind::Ship;
-    if (h.type == HazardType::StuckThruster && target == ModuleKind::Booster) target = ModuleKind::Ship;  // it has no jets
+    if (scenario_.landing) target = ModuleKind::Booster;
+    else if (h.type == HazardType::ParachuteFault || h.type == HazardType::CabinLeak) target = ModuleKind::Capsule;
+    if (!scenario_.landing && (h.type == HazardType::LandingGearFault || h.type == HazardType::AvionicsFault)) target = ModuleKind::Ship;
+    if (h.type == HazardType::StuckThruster && target == ModuleKind::Booster && !scenario_.landing) target = ModuleKind::Ship;  // it has no jets
     for (Body& b : bodies_) if (b.active() && b.has(target)) { body = &b; mi = b.find(target); }
     if (!body) for (Body& b : bodies_) if (b.active() && b.has(ModuleKind::Ship)) { body = &b; mi = 0; }
     if (!body) return;
@@ -357,7 +366,7 @@ void Sim::apply(const Hazard& h) {
         case HazardType::TankLeak: {
             const Tank& last = m.tanks[m.tanks[1].capacity > 0 ? 1 : 0];
             const double y = lerp(m.tanks[0].base, last.base + last.height, h.height);
-            const double across = lerp(0.04, 0.18, h.severity) * (m.kind == ModuleKind::Capsule ? 0.1 : 1);
+            const double across = (h.hole > 0 ? h.hole : lerp(0.04, 0.18, h.severity)) * (m.kind == ModuleKind::Capsule ? 0.1 : 1);
             puncture(*nearestTank(m, y, 1e9), across, Vec3{std::cos(h.azimuth), 0, std::sin(h.azimuth)} * m.radius + Vec3{0, y, 0});
             say(who + format(" tank leaking through a %.0f cm hole", across * 100));
             break;
@@ -377,7 +386,11 @@ void Sim::apply(const Hazard& h) {
             break;
         }
         case HazardType::FinLoss:
-            if (m.flaps.empty()) {
+            if (!m.vanes.empty()) {
+                Vane& f = m.vanes[size_t(rng_.index(int(m.vanes.size())))];
+                if (rng_.chance(0.5)) { f.jammed = true; say(who + ": a steering fin is stuck"); }
+                else { f.health = std::max(0.0, f.health - 0.3 - 0.7 * h.severity); say(who + format(": %.0f%% of a steering fin left", f.health * 100)); }
+            } else if (m.flaps.empty()) {
                 m.fins = std::max(0.0, m.fins - 0.3 - 0.7 * h.severity);
                 say(who + format(" fins down to %.0f%%", m.fins * 100));
             } else {
@@ -479,7 +492,7 @@ void Sim::explode(Body& b, const std::string& why) {
 
 void Sim::breakUp(Body& b) {
     // The spent booster coming down is part of the plan, not a loss
-    const bool spent = scenario_.strike && b.modules.size() == 1 && b.modules.front().kind == ModuleKind::Booster;
+    const bool spent = scenario_.strike && !scenario_.landing && b.modules.size() == 1 && b.modules.front().kind == ModuleKind::Booster;
     emit(EventType::Breakup, b, spent ? std::string("The empty booster breaks up as it falls back") : std::string(name(b.modules.front().kind)) + " broke apart", 5e5);
     explode(b, spent ? "" : "Vehicle lost");
 }

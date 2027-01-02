@@ -39,7 +39,7 @@ Not everything is that close. The builder's weights for a rocket stage are usual
 
 1. **Fly your own rocket.** Rockets from the builder only do test flights so far. The plan is to take them on missions with a crew.
 2. **More missions.** The station flight is the finished one. Older missions, and trips to the Moon and Mars, are in the code but grayed out in the menu until they are just as good.
-3. **The AI.** It gets the same gauges the crew has and never sees what actually broke. It has to beat the hand-written crew, which in 100 flights lost nobody, brought 91 ships home and delivered all the supplies in 72.
+3. **The AI.** Its first job is ready to train: [landing a damaged booster](train/README.md). Later it takes over the crew's flights. It gets the same gauges the crew has and never sees what actually broke. It has to beat the hand-written crew, which in 100 flights lost nobody, brought 91 ships home and delivered all the supplies in 72.
 
 ## Download
 
@@ -70,7 +70,7 @@ Then run `build/bin/salvus`, or `build\bin\salvus.exe` on Windows.
 
 ## The code
 
-It's written in C++20. The simulation in `core/` uses only the standard library and runs without graphics, so it can fly thousands of times faster than real time. That's what the AI will train on. The 3D part in `app/` uses [raylib](https://www.raylib.com) and custom shaders. The [manual](docs/manual.md) covers every key, the command line, recording clips and how the code is laid out.
+It's written in C++20. The simulation in `core/` uses only the standard library and runs without graphics, so it can fly thousands of times faster than real time. That's what the AI will train on. The 3D part in `app/` uses [raylib](https://www.raylib.com) and custom shaders. Python flies it through [`train/`](train/README.md), where the AI learns. The [manual](docs/manual.md) covers every key, the command line, recording clips and how the code is laid out.
 
 ## Credits
 

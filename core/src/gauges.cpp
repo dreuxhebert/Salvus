@@ -13,12 +13,13 @@ void Sim::readGauges() {
         if (b.status == BodyStatus::Destroyed) continue;
         for (const Module& m : b.modules) {
             const bool capsule = m.kind == ModuleKind::Capsule;
-            for (size_t i = 0; i < m.jets.size(); ++i) (capsule ? gauges_.capsuleJets : gauges_.shipJets)[i] = m.jets[i].firing;
+            for (size_t i = 0; i < m.jets.size(); ++i) (capsule ? gauges_.capsuleJets : m.kind == ModuleKind::Booster ? gauges_.boosterJets : gauges_.shipJets)[i] = m.jets[i].firing;
             for (size_t i = 0; i < m.flaps.size(); ++i) gauges_.flaps[i] = m.flaps[i].deflection;
+            for (size_t i = 0; i < m.vanes.size(); ++i) gauges_.vanes[i] = m.vanes[i].deflection;
             for (size_t i = 0; i < m.engines.size(); ++i) {
                 const Engine& e = m.engines[i];
                 (capsule ? gauges_.escape[i] : *engineSlot(gauges_, m.kind, i)) = EngineGauge{e.throttle, e.throttle > 0.05,
-                    scenario_.strike && m.kind == ModuleKind::Ship ? systems_.engineFailed[9 + i] : !e.usable()};
+                    scenario_.landing ? systems_.engineFailed[i] : scenario_.strike && m.kind == ModuleKind::Ship ? systems_.engineFailed[9 + i] : !e.usable()};
             }
             if (capsule) { gauges_.cabinPressure = m.cabinPressure; continue; }
             const bool booster = m.kind == ModuleKind::Booster;

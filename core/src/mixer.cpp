@@ -38,8 +38,28 @@ struct FlapSet {
     }
 };
 
+// The steering fins of a booster that falls engines first.
+struct VaneSet {
+    const Module* m = nullptr;
+    Vec3 gain[4];
+    explicit VaneSet(const Body& b) {
+        if (b.modules[0].vanes.empty() || b.dynamicPressure < 30) return;
+        m = &b.modules[0];
+        const double rho = planet::atmosphere(planet::altitude(b.pos)).density;
+        const Vec3 v = b.rot.unrotate(airspeed(b));
+        for (size_t k = 0; k < 4; ++k) {
+            const Vane& f = m->vanes[k];
+            if (f.jammed) continue;
+            Vec3 force, up, down;
+            addVaneLoad(f, std::min(1.0, f.deflection + 0.3), -b.cg, v, b.spin, rho, force, up);
+            addVaneLoad(f, std::max(-1.0, f.deflection - 0.3), -b.cg, v, b.spin, rho, force, down);
+            gain[k] = perInertia(b, up - down) / (std::min(1.0, f.deflection + 0.3) - std::max(-1.0, f.deflection - 0.3));
+        }
+    }
+};
+
 // Hardest the vehicle can be turned right now about each body axis, rad/s^2.
-Vec3 authority(const Body& b, const FlapSet& flaps, double pressure) {
+Vec3 authority(const Body& b, const FlapSet& flaps, const VaneSet& vanes, double pressure) {
     Vec3 t;
     const Module& m = b.modules[0];
     for (const Engine& e : m.engines) {
@@ -63,6 +83,7 @@ Vec3 authority(const Body& b, const FlapSet& flaps, double pressure) {
         base += c.length;
     }
     Vec3 a = perInertia(b, t);
+    for (const Vec3& g : vanes.gain) a += Vec3{std::abs(g.x), std::abs(g.y), std::abs(g.z)} * 0.4;
     for (const Vec3& g : flaps.gain) a += Vec3{std::abs(g.x), std::abs(g.y), std::abs(g.z)} * 0.4;
     return a;
 }
@@ -138,13 +159,16 @@ Vec3 controlTorque(const Body& b, const Command& cmd, const Vec3& limit, double 
 // it can meet the demand, and as many as possible share the work.
 std::vector<bool> chooseEngines(const Module& m, const Command& cmd, double demand, double pressure) {
     const size_t n = m.engines.size();
+    // Leave out the ones to avoid, as long as there are others
+    unsigned shun = 0;
+    for (size_t i = 0; i < n; ++i) if (m.engines[i].ready() && !(cmd.avoid >> i & 1)) shun = cmd.avoid;
     std::vector<bool> chosen(n, false);
     std::vector<size_t> usable;
     double most = 0, least = 0, all = 0;
     for (size_t i = 0; i < n; ++i) {
         const Engine& e = m.engines[i];
         const bool allowed = e.group == EngineGroup::Main ? cmd.useMain : e.group == EngineGroup::Landing ? cmd.useLanding : cmd.useAbort;
-        if (!allowed || !e.usable()) continue;
+        if (!allowed || !e.ready() || (shun >> i & 1)) continue;
         usable.push_back(i);
         const double T = e.maxThrust(pressure);
         all += T;
@@ -204,6 +228,29 @@ void throttleSteer(const Module& m, const Vec3& want, double pressure, std::vect
 
 // ---- Flaps ----------------------------------------------------------------------------
 
+// Damped least squares, again without the ones that ran out of travel.
+void solveMoves(const Vec3 (&gain)[4], const double (&now)[4], bool (&free)[4], Vec3& need, double (&move)[4]) {
+    for (int pass = 0; pass < 3; ++pass) {
+        const double damp = 4e-6;
+        double A[3][3] = {{damp, 0, 0}, {0, damp, 0}, {0, 0, damp}};
+        for (size_t i = 0; i < 4; ++i) if (free[i]) {
+            const double g[3] = {gain[i].x, gain[i].y, gain[i].z};
+            for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) A[r][c] += g[r] * g[c];
+        }
+        const Vec3 r0{A[0][0], A[0][1], A[0][2]}, r1{A[1][0], A[1][1], A[1][2]}, r2{A[2][0], A[2][1], A[2][2]};
+        const double det = dot(r0, cross(r1, r2));
+        const Vec3 y = (cross(r1, r2) * need.x + cross(r2, r0) * need.y + cross(r0, r1) * need.z) / det;
+        bool stopped = false;
+        for (size_t i = 0; i < 4; ++i) if (free[i]) {
+            const double to = now[i] + move[i] + dot(gain[i], y), held = clamp(to, -1, 1);
+            need -= gain[i] * (held - now[i] - move[i]);
+            move[i] = held - now[i];
+            if (held != to) { free[i] = false; stopped = true; }
+        }
+        if (!stopped) break;
+    }
+}
+
 // Moves the flaps to add `need` (rad/s^2) and returns what they cannot do.
 Vec3 steerFlaps(const FlapSet& set, Vec3 need, Controls& out) {
     if (!set.ship) return need;
@@ -222,32 +269,23 @@ Vec3 steerFlaps(const FlapSet& set, Vec3 need, Controls& out) {
         if (free[i]) move[i] = -0.1 * now[i];                 // drift to the middle when it costs nothing
         need -= set.gain[i] * move[i];
     }
-    // Damped least squares, again without the flaps that ran out of travel.
-    for (int pass = 0; pass < 3; ++pass) {
-        const double damp = 4e-6;
-        double A[3][3] = {{damp, 0, 0}, {0, damp, 0}, {0, 0, damp}};
-        for (size_t i = 0; i < 4; ++i) if (free[i]) {
-            const double g[3] = {set.gain[i].x, set.gain[i].y, set.gain[i].z};
-            for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) A[r][c] += g[r] * g[c];
-        }
-        const Vec3 r0{A[0][0], A[0][1], A[0][2]}, r1{A[1][0], A[1][1], A[1][2]}, r2{A[2][0], A[2][1], A[2][2]};
-        const double det = dot(r0, cross(r1, r2));
-        const Vec3 y = (cross(r1, r2) * need.x + cross(r2, r0) * need.y + cross(r0, r1) * need.z) / det;
-        bool stopped = false;
-        for (size_t i = 0; i < 4; ++i) if (free[i]) {
-            const double to = now[i] + move[i] + dot(set.gain[i], y), held = clamp(to, -1, 1);
-            need -= set.gain[i] * (held - now[i] - move[i]);
-            move[i] = held - now[i];
-            if (held != to) { free[i] = false; stopped = true; }
-        }
-        if (!stopped) break;
-    }
+    solveMoves(set.gain, now, free, need, move);
     // They all turn at the same speed. Shorten the moves together, or the ones that arrive
     // first would throw the ship about while the others are still on their way.
     double longest = 0;
     for (double d : move) longest = std::max(longest, std::abs(d));
     const double share = std::min(1.0, Flap::kRate / Flap::kTravel * Sim::kStep / std::max(longest, 1e-9));
     for (size_t i = 0; i < 4; ++i) out.flaps[i] = now[i] + move[i] * share;
+    return need;
+}
+
+Vec3 steerVanes(const VaneSet& set, Vec3 need, Controls& out) {
+    if (!set.m) { out.vanes = {}; return need; }
+    double move[4] = {}, now[4] = {};
+    bool free[4] = {};
+    for (size_t i = 0; i < 4; ++i) { now[i] = set.m->vanes[i].deflection; free[i] = length(set.gain[i]) > 0; }
+    solveMoves(set.gain, now, free, need, move);
+    for (size_t i = 0; i < 4; ++i) out.vanes[i] = now[i] + move[i];
     return need;
 }
 
@@ -308,9 +346,10 @@ void mixFlight(const Body& b, const Command* cmd, Rng& rng, Controls& out) {
     for (const Module& c : b.modules) if (c.kind != ModuleKind::Booster) { avionics = c.avionics; break; }
 
     const FlapSet flaps(b);
+    const VaneSet vanes(b);
     Vec3 want;
     if (cmd && b.status == BodyStatus::Flying) {
-        want = controlTorque(b, *cmd, authority(b, flaps, pressure), pressure);
+        want = controlTorque(b, *cmd, authority(b, flaps, vanes, pressure), pressure);
         want -= b.disturbance * avionics;  // healthy gyros cancel wind loads
         if (avionics < 0.95) {
             const double noise = (1 - avionics) * 0.5;
@@ -358,8 +397,9 @@ void mixFlight(const Body& b, const Command* cmd, Rng& rng, Controls& out) {
     const bool flying = cmd && b.status == BodyStatus::Flying;
     Vec3 rest = perInertia(b, left);
     if (flying) rest = steerFlaps(flaps, rest, out);
+    if (flying) rest = steerVanes(vanes, rest, out);
     // In thick air the flaps do it. A jet that jumps in while they are still on their way only burns fuel
-    if (flaps.steering) {
+    if (flaps.steering || vanes.m) {
         const double leave = 0.03 * clamp(b.dynamicPressure / 1000, 0, 1);
         for (double* r : {&rest.x, &rest.y, &rest.z}) *r -= clamp(*r, -leave, leave);
     }
@@ -376,7 +416,8 @@ void mixFlight(const Body& b, const Command* cmd, Rng& rng, Controls& out) {
             if (ship && flying && &c == &m && cmd->thrust > 1000 && cmd->useMain && c.settled < 0.6 &&
                 std::none_of(c.engines.begin(), c.engines.end(), [](const Engine& e) { return e.throttle > 0.05; })) shove = {0, 0.045, 0};
             if (flying && (ship || b.modules.size() == 1)) steerJets(b, c, base, rest, shove, ship && cmd->fine, fire);
-            if (ship) std::copy(fire, fire + 20, out.shipJets.begin());
+            if (c.kind == ModuleKind::Booster) std::copy(fire, fire + 12, out.boosterJets.begin());
+            else if (ship) std::copy(fire, fire + 20, out.shipJets.begin());
             else std::copy(fire, fire + 12, out.capsuleJets.begin());
         }
         base += c.length;

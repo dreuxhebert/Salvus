@@ -44,10 +44,48 @@ jobs:
             build/bin/salvus*
             !build/bin/salvus_tests*
             !build/bin/salvus_cockpit_tests*
+  # The simulation for Python, and a very short training to see that all of it works together.
+  training:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux, cli: build/bin/salvus_cli }
+          - { os: windows-latest, name: windows, cli: build/bin/salvus_cli.exe }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DSALVUS_BUILD_APP=OFF -DSALVUS_BUILD_TESTS=OFF
+          cmake --build build --config Release --parallel
+      - name: Python packages
+        run: |
+          python -m pip install numpy
+          python -m pip install torch==2.14.1 --index-url https://download.pytorch.org/whl/cpu
+      - name: Check
+        run: python train/test_python.py ${{ matrix.cli }}
+      - name: Train, stop, go on, compare
+        working-directory: train
+        run: |
+          python train.py --run check --flights 128 --width 64 --decisions 30000 --test-flights 50
+          python train.py --run check --flights 128 --width 64 --decisions 60000 --test-flights 50
+          python compare.py check --flights 50
+          python watch.py check --seed 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: salvus-training-${{ matrix.name }}
+          path: |
+            train/
+            !train/runs/
+            !train/**/__pycache__/
   # Every push to main that builds and passes its tests on all three systems becomes the newest download.
   release:
     if: github.ref == 'refs/heads/main'
-    needs: build
+    needs: [build, training]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -66,6 +104,7 @@ jobs:
             chmod +x salvus-$system/*
             (cd salvus-$system && zip -r ../salvus-$system.zip .)
           done
+          (cd salvus-training-windows && zip -r ../salvus-training-windows.zip .)
       - name: Publish
         run: |
           cat > notes.md <<'EOF'

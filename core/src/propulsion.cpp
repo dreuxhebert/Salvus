@@ -5,7 +5,6 @@
 
 namespace salvus {
 namespace {
-constexpr double kJetIsp = 300;   // s
 constexpr double kMainsNeed = 150000;   // Pa in the ship's tanks, or the main engines' pumps run dry
 }
 
@@ -51,14 +50,17 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
         if (m.kind != ModuleKind::Capsule) {
             const int first = int(m.kind == ModuleKind::Booster ? Switch::Booster1 : Switch::Main1);
             if (!pressed(Switch(first + int(i)))) wanted = 0;
+            if (scenario_.landing && m.tankPressure() * Tank::kPressure < kMainsNeed) wanted = 0;
             if (scenario_.strike && m.kind == ModuleKind::Ship && e.group == EngineGroup::Main && m.tankPressure() * Tank::kPressure < kMainsNeed) wanted = 0;
             // Their pumps would swallow gas. The backups and the thrusters drink from bladders
             if (scenario_.strike && m.kind == ModuleKind::Ship && e.group == EngineGroup::Main && e.throttle < 0.01 && m.settled < 0.5) wanted = 0;
         }
+        if (!e.ready()) wanted = 0;
         e.throttleCmd = wanted > 0 && e.usable() && m.fed() ? clamp(wanted, e.minThrottle, 1.0) : 0;
         const bool wasOn = e.throttle > 0.05;
         if (e.throttleCmd <= 0) e.starting = false;
         else if (e.throttle < 0.01) {
+            if (!e.starting && e.lights > 0) --e.lights;
             // Now and then a healthy one does not light
             if (!e.starting && scenario_.strike && !spared_ && luck_.chance(guesses_[Guess::EngineWear])) { e.health = 0; e.throttleCmd = 0; }
             e.starting = e.usable();
@@ -104,8 +106,12 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
             if (!f.jammed && seat != kNobody)
                 f.deflection = approach(f.deflection, clamp(controls.flaps[i], -1, 1), Flap::kRate / Flap::kTravel * kStep);
         }
-        const bool ship = c.kind == ModuleKind::Ship;
-        if (!c.jets.empty()) {
+        for (size_t i = 0; i < c.vanes.size(); ++i) {
+            Vane& f = c.vanes[i];
+            if (!f.jammed && seat != kNobody) f.deflection = approach(f.deflection, clamp(controls.vanes[i], -1, 1), Vane::kRate / Vane::kTravel * kStep);
+        }
+        const bool ship = c.kind == ModuleKind::Ship, home = c.kind == ModuleKind::Booster;
+        if (!c.jets.empty() && !home) {
             c.podClosed = ship ? controls.shipPodClosed : controls.capsulePodClosed;
             for (size_t p = 0; p < 4; ++p) c.podClosed[p] = c.podClosed[p] || !pressed(Switch(int(ship ? Switch::PodA : Switch::CapsulePod1) + int(p)));
             // A cut line spills, and what streams out pushes a little
@@ -119,11 +125,11 @@ void Sim::runEngines(Body& b, int seat, Vec3& force, Vec3& torque) {
         }
         for (size_t i = 0; i < c.jets.size(); ++i) {
             Jet& j = c.jets[i];
-            const bool asked = seat != kNobody && (ship ? controls.shipJets[i] : controls.capsuleJets[i]);
+            const bool asked = seat != kNobody && (home ? controls.boosterJets[i] : ship ? controls.shipJets[i] : controls.capsuleJets[i]);
             j.firing = (asked || j.stuck) && j.health >= 0.5 && !c.podClosed[podOf(i)] && c.rcsProp > 0;
             if (!j.firing) continue;
-            c.rcsProp = std::max(0.0, c.rcsProp - j.thrust / (kJetIsp * planet::kG0) * kStep);
-            if (ship && asked) jetsUsed_ += j.thrust / (kJetIsp * planet::kG0) * kStep / 12;
+            c.rcsProp = std::max(0.0, c.rcsProp - j.thrust / (j.isp * planet::kG0) * kStep);
+            if (ship && asked) jetsUsed_ += j.thrust / (j.isp * planet::kG0) * kStep / 12;
             force += j.push * j.thrust;
             torque += cross(j.pos + Vec3{0, base, 0}, j.push * j.thrust);
         }
@@ -140,6 +146,16 @@ void addFlapLoad(const Flap& f, double deflection, double base, const Vec3& v, c
     const double into = dot(local, normal);
     // Lift slope along the hull, plate drag across it.
     const Vec3 push = normal * (-0.5 * rho * f.area * f.health * (2.6 * std::abs(local.y) + 1.1 * std::hypot(local.x, local.z)) * into);
+    F += push;
+    T += cross(arm, push);
+}
+
+void addVaneLoad(const Vane& f, double deflection, double base, const Vec3& v, const Vec3& spin, double rho, Vec3& F, Vec3& T) {
+    const double turn = deflection * Vane::kTravel, c = std::cos(f.angle), s = std::sin(f.angle);
+    const Vec3 arm{f.out * c, base + f.y, f.out * s};
+    const Vec3 normal = Vec3{-s, 0, c} * std::cos(turn) + Vec3{0, std::sin(turn), 0};
+    const Vec3 local = v + cross(spin, arm);
+    const Vec3 push = normal * (-0.5 * rho * f.area * f.health * (2.6 * std::abs(local.y) + 1.1 * std::hypot(local.x, local.z)) * dot(local, normal));
     F += push;
     T += cross(arm, push);
 }
