@@ -49,7 +49,7 @@ It starts with about the last kilometre, after the fixed rules have flown down t
 
 | | |
 | --- | --- |
-| `train.py` | Trains. Everything goes to `runs/first/`: `best.pt`, `latest.pt` and `progress.csv`. Use `--run name` for another try |
+| `train.py` | Trains. Everything goes to `runs/first/`: `best.pt`, `latest.pt` and `progress.csv`. Use `--run name` for another try. What it could do along the way stays in `history/`, for looking back at it later |
 | `compare.py` | The best AI against the fixed rules on 2,000 flights neither has seen, split by what was broken |
 | `watch.py --seed 7` | One flight as a log |
 | `speed.py` | How fast this computer trains |
